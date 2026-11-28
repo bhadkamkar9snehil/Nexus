@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { receive, sendMessage } from './peers.mjs';
+import { receive, sendMessage, peerFleetInventory } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
 import { emit } from './events.mjs';
 import { accepts, loadWebhookConfig } from './webhook-config.mjs';
@@ -57,7 +57,12 @@ export async function startWebhook(root, options = {}) {
   const secret = Buffer.from(await webhookSecret(root));
   const server = createServer((req, res) => {
     const done = (status) => { res.writeHead(status).end(); };
-    if (req.method === 'POST' && req.url === '/peer/message') {
+    if(req.method==='POST'&&req.url==='/peer/fleet'){
+      req.resume();
+      peerFleetInventory(root,req.headers.authorization).then(result=>res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(result.json))).catch(()=>done(500));
+      return;
+    }
+    if (req.method === 'POST' && (req.url === '/peer/message'||req.url==='/peer/agent-message')) {
       let size = 0; const chunks = [];
       req.on('data', (c) => { size += c.length; if (size > 128 * 1024) req.destroy(); else chunks.push(c); });
       req.on('end', async () => {
@@ -68,7 +73,7 @@ export async function startWebhook(root, options = {}) {
             // Minimal payload: the body stays in the mailbox (nexus_mail).
             emit(root, { name: 'peer.message', eventId: m.id, data: { messageId: m.id, from: m.peer, kind: m.kind, subject: m.subject ?? '' } }).catch(() => {});
             options.onMessage?.(m);
-          }));
+          },{fleet:req.url==='/peer/agent-message'}));
         } catch { done(400); }
       });
       return;

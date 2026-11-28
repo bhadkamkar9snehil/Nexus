@@ -50,6 +50,10 @@ Call `nexus_start_task` with `command`, `shell` (powershell or cmd), optional `c
 
 Modern extension-capable hosts can declare `io.modelcontextprotocol/tasks` per request and receive a task handle; poll `tasks/get` and request cancellation with `tasks/cancel`. `tasks/update` acknowledges unused input responses; interactive input requests are not implemented. No remote task dispatch or task notifications yet. SDK 2.4.0's stock client does not decode the new task result; use the ordinary terminal-session fallback unless the host supports it. The desktop Tasks page shows observed state and links to Observability; cancellation is a request until the worker confirms it.
 
+### Time and task timing (`nexus_time`)
+
+`nexus_time` is a read-only tool that reports `now` in UTC (and an optional requested IANA `timezone`, e.g. `Asia/Kolkata`), a same-process monotonic `process.uptime_ms` baseline (`performance.now()`), `elapsed` from a caller-supplied offset-bearing ISO-8601 `since` timestamp (`Z` or `±HH:MM`, 4-digit years `0000`–`9999`), `remaining` to a caller-supplied offset-bearing `deadline`, and authorized local task timing for `task_id` via the local task storage and owner boundary (`taskMeta`). Timestamps without an explicit UTC offset are rejected, and missing or unauthorized tasks return `Task not found or expired` without exposing filesystem paths. Every timing section reports its `source`, `monotonic` flag (`true` only for the same-process monotonic clock), and `uncertainty`. Unavailable schedules such as task execution deadlines, `milestone`, and `quota_reset` return explicit `status: "unknown"` rather than inventing telemetry or querying peers.
+
 ## Skills over MCP
 
 Nexus implements the MCP **Skills** extension (`io.modelcontextprotocol/skills`, SEP-2640, beta) in full, using the SDK's `@modelcontextprotocol/server/ext/skills`. Every folder under `skills\` that holds a `SKILL.md` is served as an [Agent Skill](https://agentskills.io/specification); today that is `shared-harness`. Add a folder and restart the server to publish another skill.
@@ -150,6 +154,17 @@ Device status uses Tailscale presence when the saved address matches a Tailscale
 `nexus_webhooks` configures the GitLab receiver. In GitLab add a webhook with the `receiver_url` from `status` and the secret token from `secrets\webhook-secret.txt` (never returned by the tool). `configure` chooses the accepted event kinds (`release`, `pipeline`, `merge_request`, `push`, `tag_push`, `note`, `issue`), the GitLab projects (paths such as `ssm/shared-computer-use`; empty means all), which kinds raise a Windows notification, and which peers (`forward`) receive each accepted event as mail. Events that are not accepted get HTTP 202 and are dropped; the Updates page shows the accepted events. A forwarded event goes only to peers that are on and allowed mail; failures never fail GitLab's delivery.
 
 `jev_desktop` runs one task at a time across every agent on the computer. A second agent receives "Desktop is in use by another agent" naming the holder; the lock is refreshed every two seconds and taken over ten seconds after a crashed holder stops refreshing it.
+
+### Agent fleet and bounded delegation
+
+`nexus_fleet` actions: `inventory`, `preview`, `dispatch`, `jobs`, `status`. A preview or dispatch takes `goal`, `acceptance`, optional `kind` (chat/research/plan/implement/test/review/other), `target` (peer/agent), `runtime`, `model`, ISO-8601 offset-bearing `deadline`, `full`, and `require_known_quota`. Dispatch requires `confirm:true` and a stable `idempotency_key` of 16–128 characters. Status takes `job_id`. The monitor rechecks eligibility before execution. Duplicate requests with the same key return the existing job; conflicting requests fail.
+
+Profiles default to disabled; Full requires a workspace and local grant. Receiving owner peers must also grant Full. New targeted messages use `nexus_mail` with `to: "peer/agent"`; old peers reject the separate endpoint rather than execute the wrong agent. Safe profile adapters do not load arbitrary MCP tools. Use Full only for explicitly authorized owner work. No team-wide escalation. The normal delegation depth is bounded at three, and chat retains its hop limit.
+
+Routing uses capability, explicit runtime/model/target, availability, busy state, priority, prompt size, deadline and per-profile hourly turn count. Optional `strategy` selects priority, observed fastest, or observed lowest tokens. Observed medians require at least three samples in the last hour; no samples fall back to priority. Optional reported-token budgets block new turns when usage is incomplete or the estimated prompt exceeds the remaining local budget; one running turn may exceed its estimate. Prompt-token estimate uses characters / 3 and excludes hidden context/output. Actual provider-reported tokens are stored when present. Provider subscription allowances and reset times are not inferred. Observed quota and authentication errors temporarily block the profile (15 and 5 minutes respectively); these are local cooldowns, not provider reset times. If known quota is required, unknown quota blocks selection. Use `nexus_time` to check deadline remaining; use existing Jev ranking only on authorized excerpts to advise a route, never as authority to execute.
+
+Job states include running, dispatching, dispatched, completed, failed, blocked, unconfirmed and delivery_unknown. A completion is a reported answer, not independent validation. Unconfirmed/unknown jobs require reconciliation before another dispatch. Ledger files stay in ignored local secrets; this is not a transactional distributed queue, worktree lock, DAG scheduler or guarantee of exactly-once external effects.
+
 
 ## Network investigation
 

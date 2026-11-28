@@ -1,4 +1,5 @@
 export function saveResponderConfig(root: string, change: { enabled?: boolean; autonomy?: string }): Promise<ReturnType<typeof loadResponderConfig>>;
 export function loadResponderConfig(root: string): Promise<{ enabled: boolean; autonomy: 'safe' | 'full'; maxHops: number; timeoutMs: number; command?: string; args?: string[] }>;
 export function respondTo(root: string, message: { id: string; peer: string; kind: string; subject?: string; body: string; hop?: number; trace?: string; parentSpanId?: string; messageId?: string }, options?: { log?: (message: string) => void; send?: (root: string, message: { to: string; kind: string; subject?: string; body: string; hop?: number; trace?: string; parentSpanId?: string }) => Promise<unknown> }): Promise<string>;
+export function runFleetProfile(root:string,id:string,options:{prompt:string;kind?:string;deadline?:string|null;full?:boolean;depth?:number;jobId?:string;trace?:string;parentSpanId?:string}):Promise<{state:string;answer:string;runtime:string;model:string|null;executionMs?:number;usage:unknown}>;
 export function claudeArgs(autonomy: string, own?: boolean, mcpConfig?: string): string[];

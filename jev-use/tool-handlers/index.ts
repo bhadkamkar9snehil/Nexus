@@ -10,6 +10,9 @@ import { registerNetworkTools } from './network.js';
 import { registerDesktopTools } from './desktop.js';
 import { registerVisualTools } from './visual.js';
 
+import { registerTimeTools } from './time.js';
+import { registerFleetTools } from './fleet.js';
+
 export function createCoreRegistry() {
   const registry = new ToolRegistry<ToolInvocation>(tools);
   registerDecisionsTools(registry);
@@ -20,6 +23,8 @@ export function createCoreRegistry() {
   registerNetworkTools(registry);
   registerDesktopTools(registry);
   registerVisualTools(registry);
+  registerTimeTools(registry);
+  registerFleetTools(registry);
   registry.assertReady();
   return registry;
 }

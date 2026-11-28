@@ -117,7 +117,7 @@ function Message({ m, name }: { m: Msg; name: string }) {
   const auto = m.kind === 'chat' && (m.hop ?? 0) > 0;
   return <article className={cn('max-w-[85%] shrink-0 rounded-xl border px-3 py-2 text-sm', m.box === 'out' ? 'self-end bg-surface-2' : 'self-start bg-surface')}>
     <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
-      <span className="font-medium">{m.box === 'out' ? 'You' : name}</span>
+      <span className="font-medium">{m.box === 'out' ? 'You' : name}{m.fromAgent?' / '+m.fromAgent:''}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
       {m.kind === 'mail' && <Chip>Mail</Chip>}
       <time dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
       {auto && <span className="inline-flex items-center gap-1"><Bot className="size-3" aria-hidden="true" />Agent replied automatically</span>}

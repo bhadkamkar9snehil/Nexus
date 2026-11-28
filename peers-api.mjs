@@ -3,6 +3,9 @@ import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, runTa
 import { compactMailbox, listPeers, loadMailboxSettings, mailboxStats, mailboxSummary, markRead, readMailbox, removePeer, saveMailboxSettings, selfName, sendMessage, setPeer } from './peers.mjs';
 import { loadResponderConfig, saveResponderConfig } from './agent-responder.mjs';
 import { discoverSessions } from './sessions.mjs';
+import { loadFleet, saveFleet, fleetHistory } from './fleet.mjs';
+import { fleetInventory, previewFleetJob, dispatchFleetJob, fleetJob, listFleetJobs } from './fleet-jobs.mjs';
+import { runFleetProfile } from './agent-responder.mjs';
 
 const fail = (status, message) => ({ status, json: { error: message } });
 const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
@@ -11,6 +14,19 @@ const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
 export async function handleApi(root, method, url, body, { run = runTailscale, fetcher = fetch } = {}) {
   const path = url.pathname;
   try {
+    if(method==='GET'&&path==='/api/fleet'){
+      const inventory=await fleetInventory(root,{localOnly:url.searchParams.has('local'),fetcher});
+      return {status:200,json:{...inventory,...(url.searchParams.has('public')?{}:{config:await loadFleet(root)})}};
+    }
+    if(method==='GET'&&path==='/api/fleet/jobs')return {status:200,json:{jobs:await listFleetJobs(root)}};
+    if(method==='GET'&&path.startsWith('/api/fleet/jobs/')){
+      const job=await fleetJob(root,path.split('/').at(-1));
+      return job?{status:200,json:job}:fail(404,'Fleet job not found');
+    }
+    if(method==='GET'&&path==='/api/fleet/usage')return {status:200,json:{turns:await fleetHistory(root)}};
+    if(method==='POST'&&path==='/api/fleet/config')return {status:200,json:await saveFleet(root,body)};
+    if(method==='POST'&&path==='/api/fleet/preview')return {status:200,json:await previewFleetJob(root,body,{fetcher})};
+    if(method==='POST'&&path==='/api/fleet/dispatch')return {status:200,json:await dispatchFleetJob(root,body,{execute:runFleetProfile,fetcher})};
     if (method === 'GET' && path === '/api/peers') {
       const net = await tailnet(run);
       const peers = await Promise.all((await listPeers(root)).map(async p => {
@@ -68,7 +84,7 @@ export async function handleApi(root, method, url, body, { run = runTailscale, f
     if (path === '/api/mail/send') return { status: 200, json: await sendMessage(root, { to: String(body.to), kind: body.kind === 'mail' ? 'mail' : 'chat', subject: body.subject, body: String(body.body ?? '') }) };
     if (path === '/api/mail/read') { await markRead(root, Array.isArray(body.ids) ? body.ids.map(String) : []); return { status: 200, json: {} }; }
     if (path === '/api/responder') {
-      const responder = { enabled: body.enabled, autonomy: body.autonomy };
+      const responder = { enabled: body.enabled, autonomy: body.autonomy, agentId:body.agentId };
       return { status: 200, json: body.peer === undefined
         ? responderState(await saveResponderConfig(root, responder))
         : await setPeer(root, String(body.peer), { responder }) };

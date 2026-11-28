@@ -1,0 +1,190 @@
+// Fleet profiles and deterministic routing. No model call, secret sharing or execution in this module.
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { access, appendFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { basename, isAbsolute, join } from 'node:path';
+
+export const runtimes = ['claude','codex','antigravity','hermes'];
+export const kinds = ['chat','research','plan','implement','test','review','other'];
+const idPattern = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
+const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,119}$/;
+const effortValues = ['low','medium','high','max','xhigh'];
+const rootDir = root => process.env.NEXUS_PEERS_DIR || join(root,'secrets');
+const configPath = root => join(rootDir(root),'agents.json');
+const usagePath = root => join(rootDir(root),'fleet-turns.jsonl');
+const active = new Map();
+const locks = new Map();
+const cache = new Map();
+const defaults = { schema: 1, revision: 0, defaultAgent: null, autoRoute: false, profiles: [] };
+const runtimeNames = { claude:['claude.exe','claude'], codex:['codex.exe','codex'], antigravity:['agy.exe','agy'], hermes:['hermes.exe','hermes'] };
+export const validAgentId = value => typeof value === 'string' && idPattern.test(value);
+
+function boundedInt(value, fallback, min, max, field) {
+  if (value === undefined) return fallback;
+  if (!Number.isInteger(value) || value < min || value > max) throw new Error('Invalid '+field);
+  return value;
+}
+function textValue(value, pattern, field) {
+  if (value === undefined || value === null || value === '') return null;
+  if (typeof value !== 'string' || !pattern.test(value)) throw new Error('Invalid '+field);
+  return value;
+}
+function profile(value) {
+  if (!value || !validAgentId(value.id) || !runtimes.includes(value.runtime)) throw new Error('Invalid agent ID or runtime');
+  const runtime = value.runtime;
+  const model = textValue(value.model,modelPattern,'model');
+  if (value.effort && !effortValues.includes(value.effort)) throw new Error('Invalid effort');
+  if (value.workspace && (typeof value.workspace !== 'string' || !isAbsolute(value.workspace) || value.workspace.length > 1000)) throw new Error('Invalid workspace');
+  if (value.allowFull===true&&!value.workspace) throw new Error('Full execution requires an explicit workspace');
+  if (value.executable && (typeof value.executable !== 'string' || !isAbsolute(value.executable) || !runtimeNames[runtime].includes(basename(value.executable).toLowerCase()))) throw new Error('Invalid runtime executable');
+  const capabilities = value.capabilities ?? kinds;
+  if (!Array.isArray(capabilities) || !capabilities.length || capabilities.some(k => !kinds.includes(k))) throw new Error('Invalid capabilities');
+  return { id:value.id, runtime, model, effort:value.effort || null, workspace:value.workspace || null,
+    executable:value.executable || null, enabled:value.enabled === true, allowFull:value.allowFull === true,
+    capabilities:[...new Set(capabilities)], priority:boundedInt(value.priority,50,0,100,'priority'),
+    maxPromptChars:boundedInt(value.maxPromptChars,12000,200,60000,'prompt limit'),
+    maxDurationMs:boundedInt(value.maxDurationMs,300000,1000,900000,'duration limit'),
+    maxTurnsPerHour:boundedInt(value.maxTurnsPerHour,12,1,100,'hourly turn limit'),
+    maxReportedTokensPerHour:value.maxReportedTokensPerHour==null?null:boundedInt(value.maxReportedTokensPerHour,null,1,100000000,'hourly reported token limit') };
+}
+export function validateFleet(raw) {
+  if (!raw || raw.schema !== 1 || !Array.isArray(raw.profiles) || raw.profiles.length > 24) throw new Error('Invalid fleet configuration');
+  const profiles=raw.profiles.map(profile);
+  if (new Set(profiles.map(p=>p.id)).size!==profiles.length) throw new Error('Duplicate agent ID');
+  const defaultAgent=raw.defaultAgent??null;
+  if (defaultAgent!==null && !profiles.some(p=>p.id===defaultAgent&&p.enabled)) throw new Error('Default agent must be enabled');
+  return {schema:1,revision:boundedInt(raw.revision,0,0,Number.MAX_SAFE_INTEGER,'revision'),defaultAgent,autoRoute:raw.autoRoute===true,profiles};
+}
+export async function loadFleet(root) {
+  try { return validateFleet(JSON.parse(await readFile(configPath(root),'utf8'))); }
+  catch(e) { if(e.code==='ENOENT') return {...defaults,profiles:[]}; throw e; }
+}
+export async function saveFleet(root, raw) {
+  const next=validateFleet(raw);
+  const previous=locks.get(root)??Promise.resolve();
+  const work=previous.catch(()=>{}).then(async()=>{
+    const current=await loadFleet(root);
+    if(next.revision!==current.revision) throw new Error('Fleet configuration changed; refresh before saving');
+    next.revision++;
+    await mkdir(rootDir(root),{recursive:true});
+    const temp=configPath(root)+'.'+randomUUID()+'.tmp';
+    try { await writeFile(temp,JSON.stringify(next,null,2),{mode:0o600}); await rename(temp,configPath(root)); }
+    finally { await rm(temp,{force:true}).catch(()=>{}); }
+    cache.clear();
+    return next;
+  });
+  locks.set(root,work);
+  try{return await work;}finally{if(locks.get(root)===work)locks.delete(root);}
+}
+async function executableFile(path) { try { return (await stat(path)).isFile()?path:null; } catch { return null; } }
+const where = name => new Promise(resolve=>execFile(process.platform==='win32'?'where.exe':'which',[name],{windowsHide:true,timeout:2500},(e,out)=>resolve(e?[]:out.trim().split(/\r?\n/).filter(Boolean))));
+export async function resolveRuntime(runtime, explicit) {
+  if(!runtimes.includes(runtime))return null;
+  if(explicit)return executableFile(explicit);
+  const now=Date.now(), cached=cache.get(runtime);
+  if(cached && now-cached.at<15000)return cached.path;
+  const home=homedir(), local=process.env.LOCALAPPDATA||join(home,'AppData','Local');
+  const choices=await where(runtimeNames[runtime][0]);
+  if(runtime==='claude') choices.push(join(home,'.local','bin','claude.exe'),join(local,'Microsoft','WinGet','Links','claude.exe'));
+  if(runtime==='codex') {
+    const bin=join(local,'OpenAI','Codex','bin');
+    const entries=await readdir(bin,{withFileTypes:true}).catch(()=>[]);
+    const dated=await Promise.all(entries.filter(e=>e.isDirectory()).map(async e=>({path:join(bin,e.name,'codex.exe'),at:(await stat(join(bin,e.name,'codex.exe')).catch(()=>null))?.mtimeMs||0})));
+    choices.push(...dated.sort((a,b)=>b.at-a.at).map(e=>e.path),join(bin,'codex.exe'),join(home,'.codex','.sandbox-bin','codex.exe'));
+  }
+  if(runtime==='hermes')choices.push(join(local,'hermes','bin','hermes.exe'));
+  if(runtime==='antigravity')choices.push(join(home,'.local','bin','agy.exe'),join(home,'.gemini','antigravity-cli','bin','agy.exe'));
+  let path=null;
+  for(const choice of choices)if((path=await executableFile(choice)))break;
+  cache.set(runtime,{at:now,path}); return path;
+}
+export async function runtimeInventory(){
+  return Promise.all(runtimes.map(async runtime=>({runtime,available:Boolean(await resolveRuntime(runtime)),adapter:['claude','codex'].includes(runtime)?'supported':'experimental',modelCatalog:'unknown',quota:'unknown'})));
+}
+async function recentRows(root){
+  let handle;
+  try{
+    handle=await open(usagePath(root),'r');
+    const size=(await handle.stat()).size, length=Math.min(size,1024*1024), bytes=Buffer.alloc(length);
+    await handle.read(bytes,0,length,size-length);
+    const lines=bytes.toString('utf8').split('\n');if(size>length){lines.shift();let first;try{first=JSON.parse(lines[0]||'{}');}catch{}if(!Number.isFinite(first?.at)||first.at>Date.now()-3600000)throw new Error('Fleet usage window exceeds read limit; execution blocked');}
+    return lines.flatMap(line=>{try{return [JSON.parse(line)];}catch{return [];}});
+  }catch(e){if(e.code==='ENOENT')return [];throw e;}finally{await handle?.close();}
+}
+const key=(root,id)=>root+'|'+id;
+function usageSummary(rows,id,since){
+  const recent=rows.filter(r=>r.agent===id&&r.at>=since);
+  const ends=recent.filter(r=>r.state!=='started');
+  const complete=ends.filter(r=>r.state==='completed');
+  const latest=ends.at(-1);const cooldownUntil=latest?.failure==='quota'?latest.at+15*60_000:latest?.failure==='authentication'?latest.at+5*60_000:null;
+  const reported=ends.filter(r=>r.usage?.status==='reported'&&Number.isSafeInteger(r.usage.inputTokens)&&Number.isSafeInteger(r.usage.outputTokens));
+  const total=r=>r.usage.inputTokens+r.usage.outputTokens+(r.runtime==='claude'?(r.usage.cacheReadTokens??0)+(r.usage.cacheCreationTokens??0):0);
+  const median=values=>{const a=values.sort((x,y)=>x-y);return a.length>=3?a[Math.floor(a.length/2)]:null;};
+  return {cooldownUntil, recentTurns:recent.filter(r=>r.state==='started').length,reportedTokens:reported.reduce((n,r)=>n+total(r),0),unknownUsageTurns:ends.length-reported.length+recent.filter(r=>r.state==='started'&&!ends.some(e=>e.id===r.id)).length,
+    durationSamples:complete.length,medianDurationMs:median(complete.map(r=>r.durationMs).filter(Number.isFinite)),medianTokens:median(reported.filter(r=>r.state==='completed').map(total))};
+}
+export async function publicFleet(root,{config,own=true}={}){
+  config??=await loadFleet(root);
+  const rows=await recentRows(root), since=Date.now()-3600000;
+  return Promise.all(config.profiles.map(async p=>({
+    id:p.id,runtime:p.runtime,model:p.model,effort:p.effort,enabled:p.enabled,
+    available:Boolean(await resolveRuntime(p.runtime,p.executable)),capabilities:p.capabilities,
+    priority:p.priority,maxPromptChars:p.maxPromptChars,maxDurationMs:p.maxDurationMs,maxTurnsPerHour:p.maxTurnsPerHour,
+    ...usageSummary(rows,p.id,since),maxReportedTokensPerHour:p.maxReportedTokensPerHour,
+    busy:active.has(key(root,p.id)),quota:{status:'unknown',source:'not reported'},
+    ...(own?{allowFull:p.allowFull}:{}),
+    adapter:['claude','codex'].includes(p.runtime)?'supported':'experimental'
+  })));
+}
+// Estimated tokens are advisory, not a provider quota or measured consumption.
+export function routeFleet(candidates,request={},now=Date.now()){
+  const kind=request.kind??'chat';
+  if(!kinds.includes(kind))throw new Error('Invalid task kind');
+  const chars=request.promptChars??0;
+  if(!Number.isInteger(chars)||chars<0||chars>60000)throw new Error('Invalid prompt size');
+  const deadline=request.deadline===undefined||request.deadline===null?null:Date.parse(request.deadline);
+  if(deadline!==null&&(!Number.isFinite(deadline)||typeof request.deadline!=='string'||!/(Z|[+-]\d\d:\d\d)$/i.test(request.deadline)))throw new Error('Deadline needs an ISO timestamp with offset');
+  const strategy=request.strategy??'priority';if(!['priority','fastest','lowest_tokens'].includes(strategy))throw new Error('Invalid routing strategy');
+  const decisions=candidates.map(c=>{
+    const reasons=[];
+    if(request.target && c.address!==request.target)reasons.push('not pinned target');
+    if(request.runtime&&c.runtime!==request.runtime)reasons.push('runtime mismatch');
+    if(request.model&&c.model!==request.model)reasons.push('model mismatch');
+    if(!c.enabled)reasons.push('disabled');
+    if(!c.available)reasons.push('runtime unavailable');
+    if(c.adapter!=='supported')reasons.push('adapter not verified');
+    if(request.full&&!c.allowFull)reasons.push('full execution not permitted');
+    if(!c.capabilities?.includes(kind))reasons.push('capability mismatch');
+    if(c.busy)reasons.push('agent busy');
+    if(c.cooldownUntil>now)reasons.push('recent provider block; local cooldown active');
+    if(c.recentTurns>=c.maxTurnsPerHour)reasons.push('hourly Nexus turn limit');
+    if(chars>c.maxPromptChars)reasons.push('prompt exceeds configured limit');
+    if(c.maxReportedTokensPerHour!=null){if(c.unknownUsageTurns>0)reasons.push('hourly token accounting incomplete');if((c.reportedTokens??0)+Math.ceil(chars/3)>c.maxReportedTokensPerHour)reasons.push('hourly reported token budget');}
+    if(request.requireKnownQuota&&c.quota?.status!=='reported')reasons.push('provider quota unknown');
+    if(deadline!==null&&(deadline<=now||deadline-now<1000))reasons.push('deadline expired');
+    const timeLimitMs=deadline===null?c.maxDurationMs:Math.max(0,Math.min(c.maxDurationMs,deadline-now));
+    return {address:c.address,runtime:c.runtime,model:c.model,eligible:reasons.length===0,reasons,score:c.priority??0,timeLimitMs,medianDurationMs:c.medianDurationMs??null,medianTokens:c.medianTokens??null,quota:c.quota??{status:'unknown'}};
+  }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)||(strategy==='fastest'?(a.medianDurationMs??Infinity)-(b.medianDurationMs??Infinity):strategy==='lowest_tokens'?(a.medianTokens??Infinity)-(b.medianTokens??Infinity):0)||b.score-a.score||a.address.localeCompare(b.address));
+  return {policy:'fleet-v1',strategy,chosen:decisions.find(d=>d.eligible)??null,candidates:decisions,estimatedInputTokens:Math.ceil(chars/3),estimateBasis:'characters / 3; excludes agent context and output',providerUsage:'unknown unless reported by adapter'};
+}
+export async function acquireFleetRun(root,p,{promptChars,timeoutMs}={}){
+  const k=key(root,p.id);
+  if(active.has(k))throw new Error('Agent busy');
+  const id=randomUUID(), start=Date.now(), t=performance.now();
+  active.set(k,id);
+  try{
+    const rows=await recentRows(root);
+    const usage=usageSummary(rows,p.id,start-3600000);
+    if(usage.cooldownUntil>start)throw new Error('Recent provider block; local cooldown active');
+    if(usage.recentTurns>=p.maxTurnsPerHour)throw new Error('Hourly Nexus turn limit reached');
+    if(p.maxReportedTokensPerHour!=null&&(usage.unknownUsageTurns>0||usage.reportedTokens+Math.ceil((promptChars??0)/3)>p.maxReportedTokensPerHour))throw new Error('Hourly token budget unavailable or exceeded');
+    await mkdir(rootDir(root),{recursive:true});
+    await appendFile(usagePath(root),JSON.stringify({id,agent:p.id,runtime:p.runtime,model:p.model,state:'started',at:start,promptChars,timeoutMs})+'\n');
+  }catch(e){active.delete(k);throw e;}
+  return {id,async finish(state,usage,failure){
+    try{await appendFile(usagePath(root),JSON.stringify({id,agent:p.id,runtime:p.runtime,model:p.model,state,at:Date.now(),durationMs:Math.round(performance.now()-t),usage:usage??{status:'unknown'},failure:['quota','authentication','timeout','runtime'].includes(failure)?failure:undefined})+'\n');}
+    finally{if(active.get(k)===id)active.delete(k);}
+  }};
+}
+export async function fleetHistory(root){return (await recentRows(root)).slice(-100).reverse();}

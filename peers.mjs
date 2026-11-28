@@ -7,6 +7,8 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { isRelayAddress, maskAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 import { candidates, cleanAddresses, routeOf, timeoutFor } from './peer-routes.mjs';
+import { loadFleet, publicFleet, validAgentId } from './fleet.mjs';
+import { validateFleetMeta, cleanRemoteProfiles } from './fleet-wire.mjs';
 
 const kinds = ['mail', 'chat'];
 const maxBody = 64 * 1024;
@@ -62,6 +64,12 @@ export async function setPeer(root, name, { enabled, allow, outbound, responder 
   if (responder) {
     peer.responder ??= {};
     if (typeof responder.enabled === 'boolean') peer.responder.enabled = responder.enabled;
+    if (responder.agentId === null) delete peer.responder.agentId;
+    else if (responder.agentId !== undefined) {
+      if (!validAgentId(responder.agentId)) throw new Error('Invalid agent ID');
+      if (!(await loadFleet(root)).profiles.some(p=>p.id===responder.agentId&&p.enabled)) throw new Error('Unknown or disabled agent');
+      peer.responder.agentId=responder.agentId;
+    }
     if (responder.autonomy === null) delete peer.responder.autonomy;
     if (['safe', 'full'].includes(responder.autonomy)) peer.responder.autonomy = responder.autonomy;
   }
@@ -217,8 +225,13 @@ function validate({ kind, subject, body, hop }) {
   if (subject !== undefined && (typeof subject !== 'string' || subject.length > 200)) throw new Error('subject at most 200 characters');
 }
 
-export async function sendMessage(root, { to, kind = 'mail', subject, body, hop, trace, parentSpanId }, fetcher = fetch) {
+export async function sendMessage(root, { to, kind = 'mail', subject, body, hop, trace, parentSpanId, fromAgent, task, result }, fetcher = fetch) {
   validate({ kind, subject, body, hop });
+  const address=String(to).split('/');
+  if(address.length>2||!address[0]||(address.length===2&&!validAgentId(address[1])))throw new Error('Invalid agent address');
+  to=address[0];
+  const fleet=address.length===2||fromAgent!==undefined||task!==undefined||result!==undefined;
+  const meta=fleet?validateFleetMeta({kind,targetAgent:address[1],fromAgent,task,result}):{};
   const messageId=randomBytes(16).toString('hex');
   const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace,parent:parentSpanId,messageId,hop,bytes:Buffer.byteLength(body)});
   let stage='refused',httpStatus;
@@ -226,21 +239,23 @@ export async function sendMessage(root, { to, kind = 'mail', subject, body, hop,
   const peer = (await load(root)).peers.find(p => p.name === to);
   if (!peer) throw new Error('Unknown peer');
   if (!peer.enabled) throw new Error('Peer is switched off');
+  if (fleet && !peer.own) throw new Error('Fleet execution is restricted to owner-paired peers');
   if (!peer.allow[kind]) throw new Error(`Peer is not permitted to exchange ${kind}`);
   if (!peer.outbound) throw new Error('Pairing is incomplete: set the token the peer gave you (nexus_peers set outbound_token)');
   const self = (await load(root)).self ?? 'nexus';
   stage='transport_error';
   const request = {
     method: 'POST',
+    ...(fleet?{redirect:'error'}:{}),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound },
-    body: JSON.stringify({ kind, subject, body, trace:span.traceId,parentSpanId:span.spanId,messageId, addresses: await ownAddresses(root), ...(hop === undefined ? {} : { hop }) }),
+    body: JSON.stringify({ kind, subject, body, trace:span.traceId,parentSpanId:span.spanId,messageId, addresses: await ownAddresses(root), ...meta, ...(hop === undefined ? {} : { hop }) }),
   };
   // The same messageId goes to every address, so a retry after a lost answer is stored once by the receiver.
   const routes = candidates(peer);
   let response, failure, worked;
   for (const url of routes) {
     try {
-      response = await peerFetch(url + '/peer/message', { ...request, signal: AbortSignal.timeout(timeoutFor(url, routes.length > 1)) }, fetcher);
+      response = await peerFetch(url + (fleet?'/peer/agent-message':'/peer/message'), { ...request, signal: AbortSignal.timeout(timeoutFor(url, routes.length > 1)) }, fetcher);
       if (response.ok) { worked = url; break; }
     } catch (error) { failure = error; }
   }
@@ -249,7 +264,7 @@ export async function sendMessage(root, { to, kind = 'mail', subject, body, hop,
   if (!response.ok) {stage='refused';throw new Error(`Peer refused the message (${response.status})`);}
   if (worked !== peer.url) await updateRoutes(root, to, { url: worked });
   stage='storage_error';
-  const message = { id: randomBytes(6).toString('hex'), trace:span.traceId,parentSpanId:span.spanId,messageId, box: 'out', at: Date.now(), peer: to, kind, subject, body, ...(hop === undefined ? {} : { hop }) };
+  const message = { id: randomBytes(6).toString('hex'), trace:span.traceId,parentSpanId:span.spanId,messageId, box: 'out', at: Date.now(), peer: to, kind, subject, body, ...meta, ...(hop === undefined ? {} : { hop }) };
   await store(root, message);
   span.finish('passed','delivered',{httpStatus});
   return { id: message.id, delivered: true, from: self };
@@ -258,14 +273,55 @@ export async function sendMessage(root, { to, kind = 'mail', subject, body, hop,
 
 const delivered = new Set(); // catches a second copy that arrives while the first is still being stored
 
-/** Handles POST /peer/message for the receiver. Returns an HTTP status; `onMessage` is called for each stored message. */
-export async function receive(root, authorization, payload, onMessage) {
-  const token = Buffer.from(String(authorization ?? '').replace(/^Bearer /, ''));
-  const peer = (await load(root)).peers.find(p => { const a = Buffer.from(p.inbound); return a.length === token.length && timingSafeEqual(a, token); });
+async function authenticatedPeer(root,authorization){
+  const token=Buffer.from(String(authorization??'').replace(/^Bearer /,''));
+  return (await load(root)).peers.find(p=>{const a=Buffer.from(p.inbound);return a.length===token.length&&timingSafeEqual(a,token);});
+}
+export async function peerFleetInventory(root,authorization){
+  const peer=await authenticatedPeer(root,authorization);
+  if(!peer)return {status:401,json:{error:'Unauthorized'}};
+  if(!peer.enabled||!peer.own||!peer.allow.chat)return {status:403,json:{error:'Fleet access denied'}};
+  const profiles=await publicFleet(root);
+  let responder={};
+  try{responder=JSON.parse(await readFile(file(root,'agent-responder.json'),'utf8'));}catch{}
+  const enabled=responder.enabled!==false&&peer.responder?.enabled!==false&&peer.allow.mail===true;
+  const full=(peer.responder?.autonomy??responder.autonomy)==='full';
+  return {status:200,json:{schema:1,profiles:profiles.map(p=>({...p,enabled:enabled&&p.enabled,allowFull:full&&p.allowFull}))}};
+}
+export async function fetchPeerFleet(root,fetcher=fetch){
+  const peers=(await load(root)).peers.filter(p=>p.enabled&&p.own&&p.outbound&&p.allow.chat);
+  return Promise.all(peers.map(async peer=>{
+    let unsupported=false;
+    for(const url of candidates(peer)){
+      try{
+        const response=await peerFetch(url+'/peer/fleet',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound},body:'{}',signal:AbortSignal.timeout(timeoutFor(url,true)),redirect:'error'},fetcher);
+        if(response.status===404)unsupported=true;
+        if(!response.ok)continue;
+        const data=await response.json();
+        if(data.schema!==1)continue;
+        return {peer:peer.name,status:'online',profiles:cleanRemoteProfiles(data.profiles,peer.name)};
+      }catch{}
+    }
+    return {peer:peer.name,status:unsupported?'unsupported':'unreachable',profiles:[]};
+  }));
+}
+
+/** Handles legacy and versioned peer delivery; never interpret fleet metadata on the legacy endpoint. */
+export async function receive(root, authorization, payload, onMessage, {fleet=false}={}) {
+  const peer=await authenticatedPeer(root,authorization);
   if (!peer) return 401; // not logged: anyone who can reach the port could push real entries out of the run history
   if (!peer.enabled) {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:403});return 403;}
   try { validate(payload); } catch {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:400});return 400;}
   if (!peer.allow[payload.kind]) {beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind}).finish('blocked','refused',{httpStatus:403});return 403;}
+  let meta={};
+  if(fleet){
+    if(!peer.own)return 403;
+    try{meta=validateFleetMeta(payload);}catch{return 400;}
+    if(meta.targetAgent){
+      const config=await loadFleet(root);
+      if(!config.profiles.some(p=>p.enabled&&p.id===meta.targetAgent))return 404;
+    }
+  }
   const messageId=validMessage(payload.messageId)?payload.messageId:randomBytes(16).toString('hex');
   const advertised = cleanAddresses(payload.addresses);
   await updateRoutes(root, peer.name, { addresses: advertised });
@@ -277,7 +333,7 @@ export async function receive(root, authorization, payload, onMessage) {
   delivered.add(delivery);
   if (delivered.size > 500) delivered.delete(delivered.values().next().value);
   const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
-  const message = { id: randomBytes(6).toString('hex'), trace:span.traceId,parentSpanId:span.spanId,messageId, box: 'in', at: Date.now(), peer: peer.name, kind: payload.kind, subject: payload.subject, body: payload.body, ...(payload.hop === undefined ? {} : { hop: payload.hop }) };
+  const message = { id: randomBytes(6).toString('hex'), trace:span.traceId,parentSpanId:span.spanId,messageId, box: 'in', at: Date.now(), peer: peer.name, kind: payload.kind, subject: payload.subject, body: payload.body, ...meta, ...(payload.hop === undefined ? {} : { hop: payload.hop }) };
   try{await store(root, message);}catch(error){delivered.delete(delivery);span.finish('error','storage_error');throw error;}
   span.finish('passed','received',{httpStatus:200});
   onMessage?.(message);

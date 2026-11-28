@@ -12,6 +12,15 @@ The desktop Observability page shows a time-aligned tool-call waterfall, filters
 
 The desktop Tasks page lists durable local terminal tasks, their results, client identity and related traces. It can request cancellation with confirmation. Existing terminal tools remain available to hosts without the Tasks extension.
 
+## Agent fleet (Series 1)
+
+Open Agent fleet in the Nexus desktop app. Configure one or more local profiles with runtime, model, effort, workspace, capabilities, priority, prompt and execution limits. Discover profiles on your owner-paired computers through the existing LAN, Tailscale or encrypted Cloudflare relay routes. The Devices page can select a local reply profile for each owner peer. Existing device-only chat remains compatible.
+
+Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with an acceptance criterion and stable idempotency key. The local monitor owns the durable job ledger. Results record reported tokens and elapsed execution time; unknown provider quotas stay unknown. Claude and Codex have native CLI adapters. Antigravity and Hermes are inventory-only until their headless execution contracts and accounts are verified. No automatic paid-provider fallback or credential transfer.
+
+Full execution requires an explicit workspace, enabled profile grant, and receiving peer Full autonomy for remote requests. New fleet endpoints are owner-only. A completed job records the agent's answer, not independent acceptance. Read the evidence before accepting work. Failed or uncertain dispatches are not replayed automatically. See [USAGE.md](USAGE.md) and GitLab issues #140, #103–#110 for scope and remaining work.
+
+
 ## What to download
 
 Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-computer-use/-/releases) (outside the office, the same server at its [Tailscale address](http://100.110.236.122:8080/ssm/shared-computer-use/-/releases)). GitLab also lists source-code archives; they are not installers.
@@ -148,7 +157,9 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `list_sessions` | Inspect terminal sessions across Codex, Claude and CLI processes. |
 | `force_terminate` | Stop a managed terminal session and its process tree. |
 | `nexus_peers` | Connect to other Nexus installations, switch them on/off and set mail/chat permissions. |
-| `nexus_mail` | Send and read mail or chat between agents over peer connections; `wait` blocks until a message arrives (realtime). |
+| `nexus_mail` | Send and read mail or chat between devices or owner-paired `peer/agent` targets. |
+| `nexus_fleet` | Discover agent profiles, preview routes, dispatch bounded assignments, inspect durable results. |
+| `nexus_time` | Read current time, deadline remaining and authorized task timing. |
 | `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
 | `nexus_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
 | `list_processes` | Inspect Windows PID, process name, cumulative CPU seconds and working-set memory. |

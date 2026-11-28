@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 
 const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
 const ADDRESS = /^(https?:\/\/[^\s#]+?\/box\/[0-9a-f]{64})\/k\/([\w-]{43})$/;
-const PATHS = new Set(['/peer/message', '/peer/pair']);
+const PATHS = new Set(['/peer/message', '/peer/pair','/peer/fleet','/peer/agent-message']);
 const FRESH_MS = 5 * 60_000;
 
 export const isRelayAddress = (url) => ADDRESS.test(url ?? '');

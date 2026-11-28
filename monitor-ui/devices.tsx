@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect,useState } from 'react';
 import { Check, Copy, KeyRound, MessagesSquare, Monitor, Network, RefreshCw, Trash2 } from 'lucide-react';
 import { Panel } from './upstream/viz';
 import { Button } from './upstream/button';
@@ -10,6 +10,8 @@ const cell = 'px-3 py-2.5 align-middle';
 
 export function DevicesView() {
   const { info, error, reload } = usePeerInfo();
+  const [agents,setAgents]=useState<{id:string;enabled:boolean}[]>([]);
+  useEffect(()=>{api('/api/fleet?local=1').then(r=>setAgents(r.config.profiles)).catch(()=>{});},[]);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [pairing, setPairing] = useState(false);
@@ -77,7 +79,7 @@ export function DevicesView() {
       {info.peers.length ? <div className="scrollbar-thin relative overflow-x-auto">
         <table className="w-full min-w-[46rem] text-left text-xs">
           <thead className="text-muted-foreground"><tr>
-            {['Computer', 'Status', 'Enabled', 'Mail', 'Chat', 'Auto-reply', 'Autonomy', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
+            {['Computer', 'Status', 'Enabled', 'Mail', 'Chat', 'Auto-reply', 'Autonomy', 'Reply agent', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
           </tr></thead>
           <tbody>
             {info.peers.map(p => <tr key={p.name} className="border-b last:border-0">
@@ -97,6 +99,7 @@ export function DevicesView() {
                   <option value="">Default ({info.responder.autonomy})</option><option value="safe">Safe</option><option value="full">Full</option>
                 </select>
               </td>
+              <td className={cell}>{p.own?<select aria-label={`${p.name} reply agent`} className="rounded border bg-surface px-2 py-1" value={p.responder?.agentId??''} disabled={busy} onChange={e=>reply(p,{agentId:e.target.value||null})}><option value="">Default</option>{agents.filter(a=>a.enabled).map(a=><option key={a.id}>{a.id}</option>)}</select>:<span className="text-muted-foreground">Legacy</span>}</td>
               <td className={cell + ' whitespace-nowrap text-right'}>
                 <a href={'#/inbox/' + encodeURIComponent(p.name)} aria-label={`Open inbox for ${p.name}`} title="Open inbox" className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground"><MessagesSquare className="size-4" aria-hidden="true" /></a>
                 <Button size="icon-sm" variant="ghost" aria-label={`Remove ${p.name}`} title="Remove" disabled={busy}
