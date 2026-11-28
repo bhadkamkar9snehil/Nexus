@@ -7,7 +7,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Monitor TypeScript validation failed.' }
     & node --check (Join-Path $PSScriptRoot 'monitor.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Monitor syntax check failed.' }
-    foreach ($module in 'fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','agent-responder.mjs','peers.mjs','webhook.mjs','relay-client.mjs') {
+    foreach ($module in 'fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','fleet-workflows.mjs','fleet-workspaces.mjs','agent-responder.mjs','peers.mjs','webhook.mjs','relay-client.mjs') {
         & node --check (Join-Path $PSScriptRoot $module)
         if ($LASTEXITCODE -ne 0) { throw "Fleet/transport syntax check failed: $module" }
     }
@@ -51,7 +51,7 @@ try {
     try { $reply = cmd.exe /c "node .\start.mjs < `"$request`"" } finally { Remove-Item -LiteralPath $request -Force -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE -ne 0) { throw 'MCP launcher failed.' }
     $json = $reply | ConvertFrom-Json
-    foreach ($name in 'jev_browse','jev_desktop','jev_search_content','search_local','network_probe','map_files','find_files','search_status','jev_select_workflow','jev_rank_results','jev_classify_failure','jev_verify_result','nexus_start_task','nexus_time','nexus_fleet','start_process','read_process_output','interact_with_process','list_sessions','force_terminate','list_processes','kill_process','restart_application','restart_status','visual_verify','visual_compare','visual_classify','visual_route','visual_grade','visual_find','visual_extract','visual_diff','visual_remember','visual_search','visual_contract','visual_wait','visual_watch','visual_asset','visual_redact','visual_capture','visual_contract_registry','visual_recipe','visual_watch_manage','visual_ocr','visual_novelty','visual_handover','visual_memory_record','visual_retention','jev_semantic_judge') {
+    foreach ($name in 'jev_browse','jev_desktop','jev_search_content','search_local','network_probe','map_files','find_files','search_status','jev_select_workflow','jev_rank_results','jev_classify_failure','jev_verify_result','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow','start_process','read_process_output','interact_with_process','list_sessions','force_terminate','list_processes','kill_process','restart_application','restart_status','visual_verify','visual_compare','visual_classify','visual_route','visual_grade','visual_find','visual_extract','visual_diff','visual_remember','visual_search','visual_contract','visual_wait','visual_watch','visual_asset','visual_redact','visual_capture','visual_contract_registry','visual_recipe','visual_watch_manage','visual_ocr','visual_novelty','visual_handover','visual_memory_record','visual_retention','jev_semantic_judge') {
         if ($name -notin $json.result.tools.name) { throw "Missing MCP tool $name" }
     }
     'PASS: TypeScript, monitor syntax, and MCP tool discovery.'

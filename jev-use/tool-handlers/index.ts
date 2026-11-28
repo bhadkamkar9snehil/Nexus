@@ -12,6 +12,7 @@ import { registerVisualTools } from './visual.js';
 
 import { registerTimeTools } from './time.js';
 import { registerFleetTools } from './fleet.js';
+import { registerWorkflowTools } from './workflow.js';
 
 export function createCoreRegistry() {
   const registry = new ToolRegistry<ToolInvocation>(tools);
@@ -25,6 +26,7 @@ export function createCoreRegistry() {
   registerVisualTools(registry);
   registerTimeTools(registry);
   registerFleetTools(registry);
+  registerWorkflowTools(registry);
   registry.assertReady();
   return registry;
 }

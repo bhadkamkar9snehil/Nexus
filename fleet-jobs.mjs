@@ -10,6 +10,7 @@ import { validJobId, cleanUsage } from './fleet-wire.mjs';
 const dir=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-jobs');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const stableId=value=>{const h=digest(value);return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20,32)].join('-');};
+export const fleetJobId=key=>stableId(['out',key]);
 const path=(root,id)=>{if(!validJobId(id))throw new Error('Invalid fleet job ID');return join(dir(root),id+'.json');};
 const active=new Set(),locks=new Map();
 async function read(root,id){try{return JSON.parse(await readFile(path(root,id),'utf8'));}catch(e){if(e.code==='ENOENT')return null;throw e;}}
@@ -72,7 +73,7 @@ export async function dispatchFleetJob(root,raw,{execute,fetcher=fetch,send=send
   if(typeof raw.idempotencyKey!=='string'||raw.idempotencyKey.length<16||raw.idempotencyKey.length>128)throw new Error('A stable idempotency key of 16-128 characters is required');
   const request=taskRequest(raw);
   if(request.depth>=3)throw new Error('Delegation depth limit reached');
-  const id=stableId(['out',raw.idempotencyKey]),requestHash=digest(request);
+  const id=fleetJobId(raw.idempotencyKey),requestHash=digest(request);
   const existing=await read(root,id);
   if(existing){if(existing.requestHash!==requestHash)throw new Error('Idempotency key already used for a different task');return safeView(root,existing);}
   const {decision}=await previewFleetJob(root,request,{fetcher});

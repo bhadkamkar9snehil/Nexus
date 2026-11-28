@@ -81,6 +81,7 @@ lucide-react/dist/esm/icons/copy.js:
 lucide-react/dist/esm/icons/download.js:
 lucide-react/dist/esm/icons/external-link.js:
 lucide-react/dist/esm/icons/eye.js:
+lucide-react/dist/esm/icons/folder-git-2.js:
 lucide-react/dist/esm/icons/gauge.js:
 lucide-react/dist/esm/icons/heart-pulse.js:
 lucide-react/dist/esm/icons/history.js:

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { getPeer, markRead, readMailbox, selfName, sendMessage } from './peers.mjs';
 import { discoverSessions, formatSessionContext, selectWorkspace } from './sessions.mjs';
 import { beginPeerSpan } from './peer-telemetry.mjs';
+import { acquireWorkspace,finishWorkspace } from './fleet-workspaces.mjs';
 import { loadFleet, publicFleet, routeFleet, acquireFleetRun } from './fleet.mjs';
 import { profileCommand, parseAgentOutput } from './fleet-adapters.mjs';
 import { claimFleetAssignment, finishFleetAssignment, taskPrompt, acceptFleetResult } from './fleet-jobs.mjs';
@@ -116,18 +117,28 @@ export async function runFleetProfile(root, id, {prompt,kind='chat',deadline=nul
   const candidates=(await publicFleet(root,{config})).filter(p=>p.id===id).map(p=>({...p,address:id}));
   const decision=routeFleet(candidates,{kind,deadline,promptChars:prompt.length,full});
   if(!decision.chosen)return fail(decision.candidates[0]?.reasons.join('; ')||'No eligible profile');
-  const timeoutMs=decision.chosen.timeLimitMs, cwd=profile.workspace||homedir();
-  let slot; const started=performance.now();
+  const timeoutMs=decision.chosen.timeLimitMs; let cwd=profile.workspace||homedir();
+  let slot,lease,launched=false; const started=performance.now();
   try{
-    const agent=await profileCommand(profile,{cwd,full});
     slot=await acquireFleetRun(root,profile,{promptChars:prompt.length,timeoutMs});
-    const result=await run(agent,prompt,timeoutMs,{cwd,trace,parentSpanId,agentId:id,depth,jobId});
+    if(full){
+      try{lease=await acquireWorkspace(root,profile,jobId);cwd=lease.workspace;}
+      catch{await slot.finish('blocked',null,'runtime');slot=null;return fail('Workspace unavailable or requires local reconciliation');}
+    }
+    const agent=await profileCommand(profile,{cwd,full});
+    const remaining=Math.floor(timeoutMs-(performance.now()-started));
+    if(remaining<1000){if(lease){await finishWorkspace(root,lease.id,{note:'Deadline expired before CLI launch'});lease=null;}await slot.finish('blocked',null,'timeout');slot=null;return fail('Execution deadline expired before CLI launch');}
+    launched=true;
+    const result=await run(agent,prompt,remaining,{cwd,trace,parentSpanId,agentId:id,depth,jobId});
     const state=result.failure==='quota'||result.failure==='authentication'?'blocked':result.error?'failed':'completed';
     await slot.finish(state,result.usage,result.failure);slot=null;
+    const workspaceNote=lease?'\n\nNexus workspace record: '+lease.id+(lease.branch?' (branch '+lease.branch+')':''):'';
+    if(lease){await finishWorkspace(root,lease.id,{uncertain:state!=='completed',note:'Agent '+state});lease=null;}
     // Never return raw provider/CLI diagnostics to a peer.
-    return {state,answer:result.error?(result.failure==='quota'?'Provider reported a usage or rate limit; reset time is not verified':result.failure==='authentication'?'Provider authentication required':result.error==='Agent time limit exceeded'?result.error:'Agent execution failed; inspect local runtime diagnostics'):(result.out||'No reply'),runtime:profile.runtime,model:profile.model,executionMs:Math.round(performance.now()-started),usage:result.usage??{status:'unknown'}};
+    return {state,answer:(result.error?(result.failure==='quota'?'Provider reported a usage or rate limit; reset time is not verified':result.failure==='authentication'?'Provider authentication required':result.error==='Agent time limit exceeded'?result.error:'Agent execution failed; inspect local runtime diagnostics'):(result.out||'No reply'))+workspaceNote,runtime:profile.runtime,model:profile.model,executionMs:Math.round(performance.now()-started),usage:result.usage??{status:'unknown'}};
   }catch{
     if(slot)await slot.finish('failed').catch(()=>{});
+    if(lease)await finishWorkspace(root,lease.id,{uncertain:launched,note:'Execution interrupted; inspect local workspace'}).catch(()=>{});
     return fail('Agent execution could not start or complete; inspect local runtime diagnostics','failed');
   }
 }

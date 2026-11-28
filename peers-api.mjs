@@ -6,6 +6,8 @@ import { discoverSessions } from './sessions.mjs';
 import { loadFleet, saveFleet, fleetHistory } from './fleet.mjs';
 import { fleetInventory, previewFleetJob, dispatchFleetJob, fleetJob, listFleetJobs } from './fleet-jobs.mjs';
 import { runFleetProfile } from './agent-responder.mjs';
+import { listWorkflows,getWorkflow,previewWorkflow,submitWorkflow,controlWorkflow } from './fleet-workflows.mjs';
+import { listWorkspaces,reconcileWorkspace } from './fleet-workspaces.mjs';
 
 const fail = (status, message) => ({ status, json: { error: message } });
 const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
@@ -14,6 +16,13 @@ const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
 export async function handleApi(root, method, url, body, { run = runTailscale, fetcher = fetch } = {}) {
   const path = url.pathname;
   try {
+    if(method==='GET'&&path==='/api/fleet/workspaces')return {status:200,json:{workspaces:await listWorkspaces(root)}};
+    if(method==='POST'&&path.startsWith('/api/fleet/workspaces/reconcile/'))return {status:200,json:await reconcileWorkspace(root,path.split('/').at(-1),body)};
+    if(method==='GET'&&path==='/api/workflows')return {status:200,json:{workflows:await listWorkflows(root)}};
+    if(method==='GET'&&path.startsWith('/api/workflows/'))return {status:200,json:await getWorkflow(root,path.split('/').at(-1))};
+    if(method==='POST'&&path==='/api/workflows/preview')return {status:200,json:previewWorkflow(body,{depth:body.depth??0})};
+    if(method==='POST'&&path==='/api/workflows/submit')return {status:200,json:await submitWorkflow(root,body,{depth:body.depth??0})};
+    if(method==='POST'&&path.startsWith('/api/workflows/control/'))return {status:200,json:await controlWorkflow(root,path.split('/').at(-1),body)};
     if(method==='GET'&&path==='/api/fleet'){
       const inventory=await fleetInventory(root,{localOnly:url.searchParams.has('local'),fetcher});
       return {status:200,json:{...inventory,...(url.searchParams.has('public')?{}:{config:await loadFleet(root)})}};

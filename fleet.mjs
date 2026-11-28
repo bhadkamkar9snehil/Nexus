@@ -37,10 +37,12 @@ function profile(value) {
   if (value.effort && !effortValues.includes(value.effort)) throw new Error('Invalid effort');
   if (value.workspace && (typeof value.workspace !== 'string' || !isAbsolute(value.workspace) || value.workspace.length > 1000)) throw new Error('Invalid workspace');
   if (value.allowFull===true&&!value.workspace) throw new Error('Full execution requires an explicit workspace');
+  if (value.workspaceMode!=null&&!['exclusive','worktree'].includes(value.workspaceMode)) throw new Error('Invalid workspace mode');
+  if (value.workspaceMode==='worktree'&&!value.workspace) throw new Error('Worktree mode requires an explicit repository');
   if (value.executable && (typeof value.executable !== 'string' || !isAbsolute(value.executable) || !runtimeNames[runtime].includes(basename(value.executable).toLowerCase()))) throw new Error('Invalid runtime executable');
   const capabilities = value.capabilities ?? kinds;
   if (!Array.isArray(capabilities) || !capabilities.length || capabilities.some(k => !kinds.includes(k))) throw new Error('Invalid capabilities');
-  return { id:value.id, runtime, model, effort:value.effort || null, workspace:value.workspace || null,
+  return { id:value.id, runtime, model, effort:value.effort || null, workspace:value.workspace || null,workspaceMode:value.workspaceMode??'exclusive',
     executable:value.executable || null, enabled:value.enabled === true, allowFull:value.allowFull === true,
     capabilities:[...new Set(capabilities)], priority:boundedInt(value.priority,50,0,100,'priority'),
     maxPromptChars:boundedInt(value.maxPromptChars,12000,200,60000,'prompt limit'),

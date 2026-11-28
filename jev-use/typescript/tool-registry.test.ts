@@ -16,9 +16,9 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   const registry = new ToolRegistry<object>(tools);
   assert.equal(registry.list().length, 0);
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.equal(tools.length, 61);
+  assert.equal(tools.length, 62);
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
-  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet'].includes(tool.name));
+  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow'].includes(tool.name));
   assert.equal(createHash('sha256').update(JSON.stringify(originalCatalog)).digest('hex'), '78d6f6840b49ed90400c7f9e1494b8c19df512bddb74fe1e9315535dbe507214');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');

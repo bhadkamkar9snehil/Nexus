@@ -13,6 +13,7 @@ import { startVisualWatches } from './visual-watch.mjs';
 import { respondTo } from './agent-responder.mjs';
 import { firewall } from './firewall.mjs';
 import { handleApi } from './peers-api.mjs';
+import { startWorkflows } from './fleet-workflows.mjs';
 import { versionInfo } from './version.mjs';
 import {listTaskViews,requestTaskStop} from './jev-use/task-state.mjs';
 
@@ -107,6 +108,7 @@ createServer(async (req, res) => {
       if(req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Forbidden');
       try{await requestTaskStop(body.taskId);return send(202,'application/json',JSON.stringify({status:'requested'}));}catch{return send(404,'text/plain','Task not found or unavailable');}
     }
+    if(req.method==='POST'&&(req.url.startsWith('/api/workflows/control/')||req.url.startsWith('/api/fleet/workspaces/reconcile/'))&&req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Open Nexus Desktop for workflow approval or cancellation');
     const result = await handleApi(import.meta.dirname, req.method, new URL(req.url, origin), body);
     return send(result.status, 'application/json', JSON.stringify(result.json));
   }
@@ -171,7 +173,7 @@ createServer(async (req, res) => {
   firewall({ create: true }).then(f => { if (f.created) console.log('Opened inbound port ' + f.port + ' for peers.'); else if (!f.open) console.error('Peer port ' + f.port + ' is closed in Windows Firewall; run Nexus as administrator once, or use Open port on the Peers page.'); });
   startWebhook(import.meta.dirname, { onMessage: m => respondTo(import.meta.dirname, m, { log: console.error }) }).catch(e => console.error('Webhook receiver not started: ' + e.message));
   startEventDelivery(import.meta.dirname, { log: console.error });
-  if(managed) startVisualWatches(import.meta.dirname,{log:console.error});
+  if(managed){startVisualWatches(import.meta.dirname,{log:console.error});startWorkflows(import.meta.dirname,{log:console.error});}
   startPeerDiscovery(import.meta.dirname, { log: console.log });
   startRelay(import.meta.dirname, { port: Number(process.env.NEXUS_WEBHOOK_PORT || 8770), log: console.log });
   startAutoUpdate(import.meta.dirname, { log: console.error });

@@ -3,10 +3,11 @@ import {Bot,Network,Activity} from 'lucide-react';
 import {Panel} from './upstream/viz';
 import {Button} from './upstream/button';
 import {api,field} from './mail';
+import {WorkspaceRecords} from './workspaces';
 
 const runtimes=['claude','codex','antigravity','hermes'];
 const kinds=['chat','research','plan','implement','test','review','other'];
-type Profile={id:string;runtime:string;model:string|null;effort:string|null;workspace:string|null;executable:string|null;enabled:boolean;allowFull:boolean;capabilities:string[];priority:number;maxPromptChars:number;maxDurationMs:number;maxTurnsPerHour:number;maxReportedTokensPerHour?:number|null};
+type Profile={id:string;runtime:string;model:string|null;effort:string|null;workspace:string|null;workspaceMode?:'exclusive'|'worktree';executable:string|null;enabled:boolean;allowFull:boolean;capabilities:string[];priority:number;maxPromptChars:number;maxDurationMs:number;maxTurnsPerHour:number;maxReportedTokensPerHour?:number|null};
 type Config={schema:1;revision:number;defaultAgent:string|null;autoRoute:boolean;profiles:Profile[]};
 type Agent={address:string;id:string;peer:string;runtime:string;model:string|null;enabled:boolean;available:boolean;busy:boolean;adapter:string;recentTurns:number;maxTurnsPerHour:number;allowFull?:boolean};
 type Inventory={self:string;agents:Agent[];peers:{peer:string;status:string}[];runtimes:{runtime:string;available:boolean;adapter:string}[];config:Config};
@@ -50,6 +51,7 @@ export function FleetView(){
      <Field label="Model"><input className={field} value={p.model??''} placeholder="Runtime default" onChange={e=>edit(i,{model:e.target.value||null})}/></Field>
      <Field label="Effort"><select className={field} value={p.effort??''} onChange={e=>edit(i,{effort:e.target.value||null})}>{['','low','medium','high','xhigh','max'].map(v=><option key={v} value={v}>{v||'Runtime default'}</option>)}</select></Field>
      <Field label="Workspace"><input className={field} value={p.workspace??''} onChange={e=>edit(i,{workspace:e.target.value||null})} placeholder="Absolute local path"/></Field>
+     <Field label="Full execution workspace mode"><select className={field} value={p.workspaceMode??'exclusive'} onChange={e=>edit(i,{workspaceMode:e.target.value as 'exclusive'|'worktree'})}><option value="exclusive">Exclusive configured directory</option><option value="worktree">Isolated Git worktree (clean repository)</option></select></Field>
      <Field label="CLI path override"><input className={field} value={p.executable??''} onChange={e=>edit(i,{executable:e.target.value||null})} placeholder="Automatic discovery"/></Field>
      <Field label="Routing priority"><input type="number" min={0} max={100} className={field} value={p.priority} onChange={e=>edit(i,{priority:Number(e.target.value)})}/></Field>
      <Field label="Prompt limit (characters)"><input type="number" min={200} max={60000} className={field} value={p.maxPromptChars} onChange={e=>edit(i,{maxPromptChars:Number(e.target.value)})}/></Field>
@@ -80,5 +82,6 @@ export function FleetView(){
    {!jobs.length&&<p className="p-3 text-sm text-muted-foreground">No fleet tasks recorded.</p>}
    {chosenJob&&<div className="border-t p-3"><p className="text-xs font-medium">{chosenJob.id} · {chosenJob.state}</p><p className="mt-2 whitespace-pre-wrap break-words text-sm">{chosenJob.result?.answer||'No result recorded yet.'}</p></div>}
   </Panel>
+  <WorkspaceRecords/>
  </div>;
 }

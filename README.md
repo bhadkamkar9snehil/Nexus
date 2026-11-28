@@ -21,6 +21,10 @@ Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with a
 Full execution requires an explicit workspace, enabled profile grant, and receiving peer Full autonomy for remote requests. New fleet endpoints are owner-only. A completed job records the agent's answer, not independent acceptance. Read the evidence before accepting work. Failed or uncertain dispatches are not replayed automatically. See [USAGE.md](USAGE.md) and GitLab issues #140, #103–#110 for scope and remaining work.
 
 
+The **Workflows** page and `nexus_workflow` MCP tool submit a durable task dependency graph. Each step has a goal, acceptance criteria, optional dependencies and routing constraints. The local monitor dispatches ready work across the fleet, passes bounded predecessor results forward, and waits for requested independent reviews. Pause, resume and cancel pending steps from the desktop app. Full steps require a local approval before dispatch and result review afterward. Unknown delivery is never replayed automatically.
+
+Full execution profiles support exclusive local workspace leases or opt-in Git worktrees. Worktree mode requires a clean repository root and records the exact base commit and a separate retained branch. Workspace records show active, retained and uncertain executions; reconcile only after verifying the previous process stopped. No automatic merge, push, deletion or cleanup. These protections apply to managed Full runs, not arbitrary external editors. Workflow resource reservations are coordinator-local, not distributed filesystem locks.
+
 ## What to download
 
 Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-computer-use/-/releases) (outside the office, the same server at its [Tailscale address](http://100.110.236.122:8080/ssm/shared-computer-use/-/releases)). GitLab also lists source-code archives; they are not installers.
@@ -159,6 +163,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `nexus_peers` | Connect to other Nexus installations, switch them on/off and set mail/chat permissions. |
 | `nexus_mail` | Send and read mail or chat between devices or owner-paired `peer/agent` targets. |
 | `nexus_fleet` | Discover agent profiles, preview routes, dispatch bounded assignments, inspect durable results. |
+| `nexus_workflow` | Preview, submit and inspect durable dependency workflows. |
 | `nexus_time` | Read current time, deadline remaining and authorized task timing. |
 | `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
 | `nexus_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
