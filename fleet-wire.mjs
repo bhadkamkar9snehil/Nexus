@@ -1,5 +1,6 @@
 // Versioned fleet metadata on a separate peer endpoint. Older receivers refuse it.
 import { kinds, runtimes, validAgentId } from './fleet.mjs';
+import {cleanAccountSnapshot} from './fleet-accounts.mjs';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export const validJobId=v=>typeof v==='string'&&uuid.test(v);
 const shortModel=v=>v===null||(typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,119}$/.test(v));
@@ -35,7 +36,8 @@ export function cleanRemoteProfiles(rows,peer){
   for(const r of rows.slice(0,24)){
     if(!r||!validAgentId(r.id)||!runtimes.includes(r.runtime)||!shortModel(r.model??null))continue;
     const clamp=(x,min,max,fallback)=>Number.isInteger(x)&&x>=min&&x<=max?x:fallback;
-    result.push({address:peer+'/'+r.id,peer,id:r.id,runtime:r.runtime,model:r.model??null,effort:typeof r.effort==='string'?r.effort.slice(0,20):null,
+    const account=cleanAccountSnapshot(r.account);
+    result.push({account:account?.runtime===r.runtime?account:null,accountInvalid:r.account!=null&&account?.runtime!==r.runtime,address:peer+'/'+r.id,peer,id:r.id,runtime:r.runtime,model:r.model??null,effort:typeof r.effort==='string'?r.effort.slice(0,20):null,
       available:r.available===true,enabled:r.enabled===true,adapter:r.adapter==='supported'?'supported':'experimental',busy:r.busy===true,
       capabilities:Array.isArray(r.capabilities)?r.capabilities.filter(x=>kinds.includes(x)):[],
       priority:clamp(r.priority,0,100,0),maxPromptChars:clamp(r.maxPromptChars,200,60000,200),maxDurationMs:clamp(r.maxDurationMs,1000,900000,1000),

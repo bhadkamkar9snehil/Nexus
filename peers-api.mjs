@@ -8,6 +8,7 @@ import { fleetInventory, previewFleetJob, dispatchFleetJob, fleetJob, listFleetJ
 import { runFleetProfile } from './agent-responder.mjs';
 import { listWorkflows,getWorkflow,previewWorkflow,submitWorkflow,controlWorkflow } from './fleet-workflows.mjs';
 import { listWorkspaces,reconcileWorkspace } from './fleet-workspaces.mjs';
+import {outcomeReport} from './fleet-policy.mjs';
 
 const fail = (status, message) => ({ status, json: { error: message } });
 const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
@@ -16,6 +17,7 @@ const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
 export async function handleApi(root, method, url, body, { run = runTailscale, fetcher = fetch } = {}) {
   const path = url.pathname;
   try {
+    if(method==='GET'&&path==='/api/fleet/outcomes')return {status:200,json:outcomeReport(await listWorkflows(root))};
     if(method==='GET'&&path==='/api/fleet/workspaces')return {status:200,json:{workspaces:await listWorkspaces(root)}};
     if(method==='POST'&&path.startsWith('/api/fleet/workspaces/reconcile/'))return {status:200,json:await reconcileWorkspace(root,path.split('/').at(-1),body)};
     if(method==='GET'&&path==='/api/workflows')return {status:200,json:{workflows:await listWorkflows(root)}};

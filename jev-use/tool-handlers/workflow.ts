@@ -13,7 +13,7 @@ export function registerWorkflowTools(registry: ToolRegistry<ToolInvocation>) {
       const depth=Number(process.env.NEXUS_FLEET_DEPTH??0);
       if(!Number.isInteger(depth)||depth<0||depth>=3)throw new Error('Workflow delegation depth exceeded');
       path+='/'+action;
-      body={title:args.title,deadline:args.deadline,maxParallel:args.max_parallel,maxTokens:args.max_tokens,idempotencyKey:args.idempotency_key,confirm:args.confirm,steps:args.steps,depth};
+      body={title:args.title,project:args.project,deadline:args.deadline,maxParallel:args.max_parallel,maxTokens:args.max_tokens,idempotencyKey:args.idempotency_key,confirm:args.confirm,steps:args.steps,depth};
     }else if(action!=='list')throw new Error('Unknown workflow action');
     const response=await fetch('http://127.0.0.1:'+port+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Nexus':'1'}:undefined,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(45000)});
     const data=await response.json() as Record<string,unknown>;

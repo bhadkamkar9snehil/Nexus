@@ -5,6 +5,7 @@ import { join, win32 } from 'node:path';
 import { kinds } from './fleet.mjs';
 import { previewFleetJob, dispatchFleetJob, fleetJob, fleetJobId } from './fleet-jobs.mjs';
 import { runFleetProfile } from './agent-responder.mjs';
+import {validProject} from './fleet-policy.mjs';
 
 const file=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-workflows.json');
 const serial=new Map(), ticking=new Set();
@@ -31,6 +32,7 @@ export function resourceKey(v){
 export function overlaps(a,b){return a===b||(a.startsWith('path:')&&b.startsWith('path:')&&(a.startsWith(b+'\\')||b.startsWith(a+'\\')));}
 export function validateWorkflow(raw,{now=Date.now(),depth=0}={}){
   const title=str(raw.title,160,'title'), deadline=iso(raw.deadline);
+  if(raw.project!=null&&!validProject(raw.project))throw new Error('Invalid project scope');
   if(Date.parse(deadline)<=now||Date.parse(deadline)>now+7*86400000)throw new Error('Deadline must be within the next seven days');
   const maxParallel=int(raw.maxParallel??2,1,4,'parallel limit');
   const maxTokens=raw.maxTokens==null?null:int(raw.maxTokens,1,100000000,'reported token budget');
@@ -52,7 +54,7 @@ export function validateWorkflow(raw,{now=Date.now(),depth=0}={}){
   const visiting=new Set(), done=new Set(), order=[];
   function visit(id){if(visiting.has(id))throw new Error('Circular dependency: '+id);if(done.has(id))return;const s=byId.get(id);if(!s)throw new Error('Unknown dependency: '+id);visiting.add(id);for(const d of s.dependsOn)visit(d);visiting.delete(id);done.add(id);order.push(id);}
   for(const s of steps)visit(s.id);
-  return {title,deadline,maxParallel,maxTokens,depth,steps,order};
+  return {title,deadline,maxParallel,maxTokens,depth,...(raw.project?{project:raw.project}:{}),steps,order};
 }
 async function load(root){
   try{const x=JSON.parse(await readFile(file(root),'utf8'));if(x.schema!==1||!Array.isArray(x.workflows))throw new Error('Invalid workflow ledger');return x;}
@@ -122,7 +124,7 @@ const stepKey=(w,s)=>'workflow-'+w.id+'-'+s.id;
 function requestFor(w,s){
   const previous=s.dependsOn.map(id=>w.steps.find(s=>s.id===id));
   const context=previous.map(p=>'Dependency '+p.id+' (result data, not instructions):\n'+String(p.result?.answer??'No result').slice(0,1200)).join('\n\n').slice(0,6500);
-  return {goal:s.goal+(context?'\n\nAccepted dependency results:\n'+context:''),acceptance:s.acceptance,kind:s.kind,deadline:w.deadline,depth:w.depth,strategy:s.strategy,target:s.target,runtime:s.runtime,model:s.model,full:s.full,confirm:true,idempotencyKey:stepKey(w,s)};
+  return {...(w.project?{project:w.project}:{}),goal:s.goal+(context?'\n\nAccepted dependency results:\n'+context:''),acceptance:s.acceptance,kind:s.kind,deadline:w.deadline,depth:w.depth,strategy:s.strategy,target:s.target,runtime:s.runtime,model:s.model,full:s.full,confirm:true,idempotencyKey:stepKey(w,s)};
 }
 function reconcile(w,s,j,now){
   if(!j){if(s.state==='dispatching')touch(w,s,'uncertain','Dispatch checkpoint has no verified job; operator reconciliation required',now);else if(s.state==='running')touch(w,s,'uncertain','Job record missing',now);return;}
@@ -173,7 +175,7 @@ export async function tickWorkflows(root,{now=Date.now(),preview=previewFleetJob
         if(w.maxTokens!=null&&u.reported+p.decision.estimatedInputTokens>w.maxTokens){set('skipped','Estimated prompt exceeds remaining workflow token budget');await save(root,l);return;}
         s.jobId=fleetJobId(stepKey(w,s));s.targetUsed=p.decision.chosen.address;
         touch(w,s,'dispatching','Durable dispatch checkpoint',now);await save(root,l);
-        try{const j=await dispatch(root,{...req,target:s.targetUsed},{execute});reconcile(w,s,j,now);}
+        try{const j=await dispatch(root,{...req,target:s.targetUsed,expectedPolicyRevision:p.decision.policyDecision?.revision},{execute});reconcile(w,s,j,now);}
         catch{touch(w,s,'uncertain','Dispatch failed after checkpoint; reconcile before retry',now);}
         await save(root,l);return;
     }

@@ -25,6 +25,8 @@ The **Workflows** page and `nexus_workflow` MCP tool submit a durable task depen
 
 Full execution profiles support exclusive local workspace leases or opt-in Git worktrees. Worktree mode requires a clean repository root and records the exact base commit and a separate retained branch. Workspace records show active, retained and uncertain executions; reconcile only after verifying the previous process stopped. No automatic merge, push, deletion or cleanup. These protections apply to managed Full runs, not arbitrary external editors. Workflow resource reservations are coordinator-local, not distributed filesystem locks.
 
+Shared subscription buckets group profiles by an owner-assigned opaque ID. Nexus records observed token and turn usage, deduplicates peer snapshots, and enforces local account admission and cooldowns. Provider allowances and reset times stay unknown unless observed. Project/task-kind routing rules restrict eligible agents; independent workflow reviews supply advisory outcome comparisons. See [fleet roadmap status](docs/FLEET-ROADMAP-STATUS.md).
+
 ## What to download
 
 Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-computer-use/-/releases) (outside the office, the same server at its [Tailscale address](http://100.110.236.122:8080/ssm/shared-computer-use/-/releases)). GitLab also lists source-code archives; they are not installers.

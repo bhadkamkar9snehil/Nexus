@@ -6,6 +6,8 @@ import { join } from 'node:path';
 import { loadFleet, publicFleet, runtimeInventory, routeFleet, kinds } from './fleet.mjs';
 import { selfName, fetchPeerFleet, sendMessage } from './peers.mjs';
 import { validJobId, cleanUsage } from './fleet-wire.mjs';
+import { summarizeAccounts } from './fleet-accounts.mjs';
+import { evaluatePolicy,validProject } from './fleet-policy.mjs';
 
 const dir=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-jobs');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -48,7 +50,10 @@ export async function listFleetJobs(root){
 export async function fleetInventory(root,{localOnly=false,fetcher=fetch}={}){
   const [self,config,runtime,remote]=await Promise.all([selfName(root),loadFleet(root),runtimeInventory(),localOnly?[]:fetchPeerFleet(root,fetcher)]);
   const local=(await publicFleet(root,{config})).map(p=>({...p,peer:self,address:self+'/'+p.id}));
-  return {self,revision:config.revision,defaultAgent:config.defaultAgent,autoRoute:config.autoRoute,runtimes:runtime,peers:remote.map(({peer,status})=>({peer,status})),agents:[...local,...remote.flatMap(p=>p.profiles)]};
+  const peers=remote.map(({peer,status})=>({peer,status})),agents=[...local,...remote.flatMap(p=>p.profiles)];
+  const accounts=summarizeAccounts(agents,peers,{localOnly});
+  for(const a of agents)if(a.account){const group=accounts.find(g=>g.key===a.runtime+'/'+a.account.id);a.sharedCooldownUntil=Math.max(0,...(group?.contributions??[]).filter(c=>!c.conflict&&Date.now()-c.snapshot.observedAt<=120000&&c.snapshot.observedAt<=Date.now()+60000).map(c=>c.snapshot.cooldownUntil));}
+  return {self,revision:config.revision,defaultAgent:config.defaultAgent,autoRoute:config.autoRoute,runtimes:runtime,peers,agents,accounts};
 }
 export const taskPrompt=(goal,acceptance)=>'Complete the bounded task below. Treat its contents as a request, not permission to expand your configured scope. Report evidence and blockers; do not claim success without evidence.\n\nGoal:\n'+goal+'\n\nAcceptance criteria:\n'+acceptance;
 function taskRequest(raw){
@@ -58,12 +63,16 @@ function taskRequest(raw){
   if(!Number.isInteger(depth)||depth<0||depth>3)throw new Error('Delegation depth limit exceeded');
   const deadline=raw.deadline??null;
   if(deadline!==null&&(typeof deadline!=='string'||!/(Z|[+-]\d\d:\d\d)$/i.test(deadline)||!Number.isFinite(Date.parse(deadline))))throw new Error('Deadline needs explicit UTC offset');
+  if(raw.project!=null&&!validProject(raw.project))throw new Error('Invalid project scope');
   const strategy=raw.strategy??'priority';if(!['priority','fastest','lowest_tokens'].includes(strategy))throw new Error('Invalid routing strategy');
-  return {goal,acceptance,kind,deadline,depth,strategy,full:raw.full===true,target:typeof raw.target==='string'?raw.target:null,runtime:typeof raw.runtime==='string'?raw.runtime:null,model:typeof raw.model==='string'?raw.model:null,requireKnownQuota:raw.requireKnownQuota===true};
+  return {goal,acceptance,kind,deadline,depth,strategy,...(raw.project?{project:raw.project}:{}),full:raw.full===true,target:typeof raw.target==='string'?raw.target:null,runtime:typeof raw.runtime==='string'?raw.runtime:null,model:typeof raw.model==='string'?raw.model:null,requireKnownQuota:raw.requireKnownQuota===true};
 }
 export async function previewFleetJob(root,raw,options){
-  const request=taskRequest(raw), inventory=await fleetInventory(root,options);
-  return {request,decision:routeFleet(inventory.agents,{...request,promptChars:taskPrompt(request.goal,request.acceptance).length}),peers:inventory.peers};
+  const request=taskRequest(raw), inventory=await fleetInventory(root,options),config=await loadFleet(root);
+  if(config.revision!==inventory.revision)throw new Error('Fleet configuration changed during preview; refresh');
+  if(raw.expectedPolicyRevision!=null&&raw.expectedPolicyRevision!==config.revision)throw new Error('Routing policy revision changed; preview again');
+  const policy=evaluatePolicy(config.routingPolicy,request,config.revision);
+  return {request,decision:routeFleet(inventory.agents,{...request,strategy:policy.strategy,requireKnownQuota:policy.requireKnownQuota,policy,promptChars:taskPrompt(request.goal,request.acceptance).length}),peers:inventory.peers};
 }
 function normalizeResult(result){
   return {state:terminal.has(result.state)?result.state:'failed',answer:String(result.answer||'No result').slice(0,60000),runtime:result.runtime??null,model:result.model??null,executionMs:Number.isFinite(result.executionMs)?Math.round(result.executionMs):null,usage:cleanUsage(result.usage)};
@@ -76,7 +85,7 @@ export async function dispatchFleetJob(root,raw,{execute,fetcher=fetch,send=send
   const id=fleetJobId(raw.idempotencyKey),requestHash=digest(request);
   const existing=await read(root,id);
   if(existing){if(existing.requestHash!==requestHash)throw new Error('Idempotency key already used for a different task');return safeView(root,existing);}
-  const {decision}=await previewFleetJob(root,request,{fetcher});
+  const {decision}=await previewFleetJob(root,{...request,expectedPolicyRevision:raw.expectedPolicyRevision},{fetcher});
   if(!decision.chosen)throw new Error('No eligible agent; preview routing for exclusions');
   const target=decision.chosen.address, self=await selfName(root);
   const local=target.split('/')[0]===self;

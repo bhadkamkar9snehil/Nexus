@@ -7,7 +7,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Monitor TypeScript validation failed.' }
     & node --check (Join-Path $PSScriptRoot 'monitor.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Monitor syntax check failed.' }
-    foreach ($module in 'fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','fleet-workflows.mjs','fleet-workspaces.mjs','agent-responder.mjs','peers.mjs','webhook.mjs','relay-client.mjs') {
+    foreach ($module in 'fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','fleet-workflows.mjs','fleet-workspaces.mjs','fleet-accounts.mjs','fleet-policy.mjs','agent-responder.mjs','peers.mjs','webhook.mjs','relay-client.mjs') {
         & node --check (Join-Path $PSScriptRoot $module)
         if ($LASTEXITCODE -ne 0) { throw "Fleet/transport syntax check failed: $module" }
     }

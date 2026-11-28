@@ -7,9 +7,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer} from 'node:http';
 import assert from 'node:assert/strict';
-import {loadFleet,saveFleet} from '../fleet.mjs';
+import {loadFleet,saveFleet,acquireFleetRun} from '../fleet.mjs';
 import {receive,peerFleetInventory,fetchPeerFleet,sendMessage} from '../peers.mjs';
-import {previewFleetJob,dispatchFleetJob,claimFleetAssignment,finishFleetAssignment,acceptFleetResult} from '../fleet-jobs.mjs';
+import {fleetInventory,previewFleetJob,dispatchFleetJob,claimFleetAssignment,finishFleetAssignment,acceptFleetResult} from '../fleet-jobs.mjs';
 import {submitWorkflow,getWorkflow,controlWorkflow,tickWorkflows} from '../fleet-workflows.mjs';
 import {startRelay} from '../relay-client.mjs';
 
@@ -30,7 +30,10 @@ try{
  await writeFile(join(root,'secrets','relay.json'),JSON.stringify(config(self)));
  await writeFile(join(root,'secrets','peers.json'),JSON.stringify({self,peers:[{name:other,url:address(other),urls:[address(other)],inbound:token(other,self),outbound:token(self,other),enabled:true,own:true,allow:{chat:true,mail:true}}]}));
  const exe=join(root,'claude.exe');await writeFile(exe,'fixture; never executed');
- await saveFleet(root,{...await loadFleet(root),profiles:['reviewer','builder'].map(id=>({id,runtime:'claude',enabled:true,executable:exe,workspace:root,capabilities:['review','implement','chat']}))});
+ const saved=await saveFleet(root,{...await loadFleet(root),accounts:[{id:'relay-fixture-shared',runtime:'claude',maxConcurrent:1,maxTokensPerHour:10000}],routingPolicy:{rules:[{allowedRuntimes:['claude']},{project:'relay-fixture',allowedPeers:[self,other]},{project:'relay-fixture',kind:'review',strategy:'fastest'}]},profiles:['reviewer','builder'].map(id=>({id,runtime:'claude',enabled:true,executable:exe,workspace:root,accountBucket:'relay-fixture-shared',capabilities:['review','implement','chat']}))});
+ const slot=await acquireFleetRun(root,saved.profiles[0],{promptChars:12});
+ await assert.rejects(acquireFleetRun(root,saved.profiles[1],{promptChars:12}),/concurrency/);
+ await slot.finish('completed',{status:'reported',inputTokens:12,outputTokens:3});
  let answered=0,failure,localCalls=0;
  const handle=async m=>{
    if(m.result){assert.equal(await acceptFleetResult(root,m),true);return;}
@@ -57,7 +60,11 @@ try{
  let remote;
  while(Date.now()<end){if(connected){const peers=await fetchPeerFleet(root,fetcher);remote=peers.find(p=>p.peer===other&&p.status==='online');if(remote)break;}await delay(500);}
  assert.ok(remote,'Remote fleet unavailable');assert.equal(remote.profiles.length,2);
- const raw={title:'Relay dependency acceptance',deadline:new Date(end).toISOString(),maxParallel:2,maxTokens:10000,confirm:true,idempotencyKey:'relay-workflow-'+seed,steps:[
+ const inventory=await fleetInventory(root,{fetcher});
+ assert.equal(inventory.accounts.length,1);assert.equal(inventory.accounts[0].observedTokens,30);assert.equal(inventory.accounts[0].contributions.length,2);assert.equal(inventory.accounts[0].providerQuota.status,'unknown');
+ const decision=await previewFleetJob(root,{goal:'Review fixture',acceptance:'Return evidence',kind:'review',project:'relay-fixture',target:other+'/reviewer'},{fetcher});
+ assert.equal(decision.decision.chosen.address,other+'/reviewer');assert.equal(decision.decision.strategy,'fastest');assert.equal(decision.decision.policyDecision.matchedScopes.length,3);
+ const raw={title:'Relay dependency acceptance',project:'relay-fixture',deadline:new Date(end).toISOString(),maxParallel:2,maxTokens:10000,confirm:true,idempotencyKey:'relay-workflow-'+seed,steps:[
   {id:'prepare',goal:'Prepare fixture',acceptance:'Return local evidence',kind:'implement',target:self+'/builder'},
   {id:'review',goal:'Review fixture',acceptance:'Return review evidence',kind:'review',dependsOn:['prepare'],target:other+'/reviewer',review:true},
   {id:'finish',goal:'Conclude fixture',acceptance:'Use reviewed evidence',kind:'chat',dependsOn:['review'],target:self+'/builder'}]};
@@ -82,5 +89,5 @@ try{
  current=await getWorkflow(root,w.id);
  assert.equal(current.state,'completed');assert.equal(current.usage.reported,45);assert.equal(current.usage.unknown,0);assert.equal(localCalls,2);assert.equal(answered,1);
  assert.equal(current.steps[2].result.answer,'FINAL-EVIDENCE '+self);
- console.log(JSON.stringify({status:'PASS',self,other,transport:'Cloudflare relay only',steps:current.steps.map(s=>({id:s.id,state:s.state,target:s.targetUsed})),reportedTokens:current.usage.reported,reviewGate:'passed',provider:'deterministic fixture; no model call'}));
+ console.log(JSON.stringify({status:'PASS',self,other,transport:'Cloudflare relay only',steps:current.steps.map(s=>({id:s.id,state:s.state,target:s.targetUsed})),reportedTokens:current.usage.reported,sharedBucketObservedTokens:inventory.accounts[0].observedTokens,sharedBucketContributions:inventory.accounts[0].contributions.length,policyStrategy:decision.decision.strategy,reviewGate:'passed',provider:'deterministic fixture; no model call'}));
 }finally{stop?.();if(server)await new Promise(r=>server.close(r));await rm(root,{recursive:true,force:true});}
