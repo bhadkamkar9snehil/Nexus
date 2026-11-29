@@ -262,6 +262,10 @@ GitLab pipeline event summaries include a bounded pipeline ID, short commit SHA,
 Feature-branch pushes use the B19CL3PC runner for `validate-branch`. Newer pushes automatically cancel obsolete branch validation and preview jobs. `CI-Validate.ps1` measures npm restore, package checks, an actual read-only MCP tool call, and headless tests. It uploads `ci-evidence/validation.json` and a JUnit test report, including on failure. A commit labeled `[preview-build]` also requests `CI-Preview.ps1`, which builds a temporary ZIP and installer and checks their sizes and SHA-256 hashes. Its `ci-evidence/preview.json` report and verified packages remain temporary GitLab artifacts. These jobs reuse pinned CI tools and never change installed Nexus versions. `release` on `main` is non-interruptible and remains the only job that publishes GitLab releases and updates the GitHub mirror. A branch preview is not a release or an update signal.
 
 | ![Inbox](docs/screenshots/inbox-light.png) | ![Devices](docs/screenshots/devices-light.png) |
+
+| Workboard (light) | Workboard (dark) |
+| --- | --- |
+| ![Workboard light](docs/screenshots/workboard-light.png) | ![Workboard dark](docs/screenshots/workboard-dark.png) |
 |---|---|
 | ![Agents and tools](docs/screenshots/tools-light.png) | ![Runtime health](docs/screenshots/health-light.png) |
 

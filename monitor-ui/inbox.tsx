@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, Bot, Monitor, Search, Send, Settings2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, Bell, Search, Settings2 } from 'lucide-react';
 import { Button } from './upstream/button';
 import { cn } from './utils';
-import { Chip, Kind, Msg, Peer, Summary, api, describe, field, peerStatus, time, usePeerInfo } from './mail';
+import { Kind, Msg, Peer, Summary, api, describe, field, peerStatus, time, usePeerInfo } from './mail';
 import { RichMessage } from './rich-message';
 import {useWorkspace,WorkspaceInspector} from './agent-workspace';
 
@@ -17,10 +17,11 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [thread, setThread] = useState<{ peer: string; messages: Msg[] }>();
   const [mailError, setMailError] = useState('');
-  const [mobileThread, showMobileThread] = useState(false);
+  const [mobileThread, showMobileThread] = useState(Boolean(peer));
   const [revision, refreshMail] = useState(0);
   const history = useRef<HTMLDivElement>(null);
   const last = useRef('');
+  const follow=useRef(true);
 
   const peers = info?.peers ?? [];
   const byPeer = new Map(summaries.map(s => [s.peer, s]));
@@ -30,7 +31,8 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
   const activeName = active?.paired ? active.name : '';
   const messages = activeName && thread?.peer === activeName ? thread.messages : undefined;
   const newest = messages?.at(-1)?.id;
-  useEffect(()=>{setAgent('');setScope('all')},[activeName]);
+  useEffect(()=>{setAgent('');setScope('all');follow.current=true},[activeName]);
+  useEffect(()=>{if(peer)showMobileThread(true)},[peer]);
   const shown=messages?.filter(m=>(!agent||m.fromAgent===agent||m.targetAgent===agent)&&(scope==='all'||scope==='chat'&&m.kind==='chat'||scope==='mail'&&m.kind==='mail'||scope==='pending'&&['queued','sending','failed','uncertain'].includes(m.deliveryState??'')));
 
   useEffect(() => {
@@ -42,8 +44,8 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
           const { messages }: { messages: Msg[] } = await api('/api/mail?peer=' + encodeURIComponent(activeName));
           if (stopped) return;
           setThread({ peer: activeName, messages });
-          if (!document.hidden && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
-            const ids = messages.filter(m => m.box === 'in' && !m.read).map(m => m.id);
+          if (!document.hidden && !showOutbox && !showProcessing && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
+            const ids = messages.filter(m => m.box === 'in' && !m.read && (!agent||m.fromAgent===agent||m.targetAgent===agent) && (scope==='all'||scope===m.kind)).map(m => m.id);
             if (ids.length) await api('/api/mail/read', { ids });
           }
         }
@@ -54,19 +56,19 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [activeName, mobileThread, revision]);
+  }, [activeName, mobileThread, revision,showOutbox,showProcessing,agent,scope]);
 
   // A refresh must never move the page or interrupt reading older messages: only a new newest message scrolls to the bottom.
-  useEffect(() => {
-    const key = activeName + ':' + (newest ?? '');
-    const box = history.current;
-    if(box?.clientHeight&&key!==last.current){const changed=last.current.split(':')[0]!==activeName;const near=box.scrollHeight-box.scrollTop-box.clientHeight<180;last.current=key;if(changed||near)box.scrollTop=box.scrollHeight;}
-  }, [activeName, newest, mobileThread]);
+  useLayoutEffect(()=>{
+    const key=activeName+':'+(newest??'');const box=history.current;
+    if(!box?.clientHeight||!newest||key===last.current)return;
+    const changed=last.current.split(':')[0]!==activeName;last.current=key;
+    if(changed||follow.current)box.scrollTop=box.scrollHeight;
+  },[activeName,newest,mobileThread,showOutbox,showProcessing]);
 
-  if(showProcessing)return <div className="min-h-0 flex-1 overflow-auto"><ProcessingPanel close={()=>setShowProcessing(false)}/></div>;
-  if(showOutbox)return <div className="min-h-0 flex-1 overflow-auto"><OutboxPanel close={()=>setShowOutbox(false)}/></div>;
+  const diagnostics=showOutbox||showProcessing;
   if (!info) return <p role="status" className="text-sm text-muted-foreground">{error || 'Loading…'}</p>;
-  if (!peers.length) return <div className="rounded-2xl border bg-canvas p-8 text-center">
+  if (!peers.length) return diagnostics?<div className="min-h-0 flex-1 overflow-auto">{showProcessing?<ProcessingPanel close={()=>setShowProcessing(false)}/>:<OutboxPanel close={()=>setShowOutbox(false)}/>}</div>:<div className="border bg-surface p-4">
     <p className="text-sm font-medium">No computers paired yet</p>
     <p className="mt-1 text-xs text-muted-foreground">Messages from paired computers appear here.</p>
     <button type="button" className="mr-3 underline" onClick={()=>setShowOutbox(true)}>Outgoing delivery</button><button type="button" className="border-b p-3 text-left text-sm font-medium hover:bg-surface-2" onClick={()=>setShowProcessing(true)}>Agent processing</button>
@@ -76,71 +78,72 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
   const search = query.trim().toLowerCase();
   const visible = ordered.filter(p => p.name.toLowerCase().includes(search) || byPeer.get(p.name)?.latest.preview.toLowerCase().includes(search));
 
-  return <div className="nw-chat">
-    <aside aria-label="Conversations" className={cn('nw-conversations flex w-full min-w-0 flex-col md:w-[220px] md:shrink-0 md:border-r', mobileThread && active && 'hidden md:flex')}>
-      <div className="nw-section-head">Conversations <span>{peers.length}</span></div><div className="nw-tabs"><button onClick={()=>setShowOutbox(true)}>Delivery</button><button onClick={()=>setShowProcessing(true)}>Processing</button><a href="#/workboard">Workboard</a></div>
+  return <><div className="nw-chat" hidden={diagnostics}>
+    <aside aria-label="Conversations" className={cn('nw-conversations flex w-full min-w-0 flex-col md:w-[196px] md:shrink-0 md:border-r', mobileThread && active && 'hidden md:flex')}>
+      <div className="nw-list-head"><h2>Conversations</h2><span className="nw-muted">{peers.length}</span></div>
       <div className="relative border-b p-2">
         <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <input type="search" aria-label="Search inbox" placeholder="Search inbox" className={cn(field, 'pl-9')} value={query} onChange={e => setQuery(e.target.value)} />
       </div>
-      <div className="scrollbar-thin min-h-0 flex-1 divide-y overflow-y-auto">
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto">
         {visible.map(p => {
           const summary = byPeer.get(p.name);
           return <button key={p.name} type="button" aria-current={p.name === active?.name ? 'true' : undefined}
-            className={cn('flex w-full min-w-0 items-start gap-2 px-2 py-2 text-left hover:bg-surface-2', p.name === active?.name && 'bg-surface-2')}
+            className={cn('flex w-full min-w-0 items-start gap-2 px-3 py-1.5 text-left hover:bg-surface-2', p.name === active?.name && 'bg-surface-2')}
             onClick={() => { open(p.name); showMobileThread(true); }}>
-            <Monitor className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2"><span className="truncate text-sm font-medium">{p.name}</span><span className={cn('size-1.5 shrink-0 rounded-full', p.enabled && p.online ? 'bg-success' : 'bg-border-strong')} role="img" aria-label={peerStatus(p)} /></span>
+              <span className="flex items-center gap-2"><span className="truncate text-sm font-medium" title={p.name}>{p.name}</span><span className={cn('size-1.5 shrink-0 rounded-full', p.enabled && p.online ? 'bg-success' : 'bg-border-strong')} role="img" aria-label={peerStatus(p)} /></span>
               <span className="block truncate text-xs text-muted-foreground">{summary ? (summary.latest.box === 'out' ? 'You: ' : '') + summary.latest.preview : 'No messages'}</span>
             </span>
-            {!!summary?.unread && <span className="rounded-full bg-signal-soft px-2 text-2xs font-semibold text-signal" aria-label={`${summary.unread} unread`}>{summary.unread}</span>}
+            {!!summary?.unread && <span className="text-xs font-semibold tabular-nums text-foreground" aria-label={`${summary.unread} unread`}>{summary.unread}</span>}
           </button>;
         })}
         {!visible.length && <p className="p-4 text-sm text-muted-foreground">No matching devices</p>}
       </div>
+      <div className="nw-sidebar-actions"><button onClick={()=>setShowOutbox(true)}>Delivery</button><button onClick={()=>setShowProcessing(true)}>Processing</button><a href="#/workboard">Workboard</a></div>
     </aside>
     <section aria-label="Conversation" className={cn('flex min-w-0 flex-1 flex-col', !(mobileThread && active) && 'hidden md:flex')}>
       {active ? <>
         <header className="nw-head">
           <Button size="icon-sm" variant="ghost" className="md:hidden" aria-label="Back to inbox" onClick={() => showMobileThread(false)}><ArrowLeft /></Button>
-          <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{active.name}</h2>
+          <h2 className="nw-title min-w-0 flex-1 truncate">{active.name}</h2>
           <span className="nw-muted">{peerStatus(active)}</span><button className="nw-control" onClick={()=>setInspect(x=>!x)} aria-pressed={inspect}>{inspect?'Hide work':'Show work'}</button>
           <a href="#/peers" aria-label={`Settings for ${active.name}`} title="Device settings" className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground"><Settings2 className="size-4" aria-hidden="true" /></a>
         </header>
-        <div className="nw-toolbar"><div className="nw-tabs">{['all','chat','mail','pending'].map(s=><button key={s} aria-current={scope===s} onClick={()=>setScope(s)}>{s==='all'?'Conversation':s==='pending'?'Delivery issues':s}</button>)}</div><select aria-label="Filter conversation by agent" value={agent} onChange={e=>setAgent(e.target.value)}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div>
-        {mailError && <p role="status" className="shrink-0 border-b px-4 py-2 text-xs text-muted-foreground">{mailError}</p>}
-        <div ref={history} role="log" aria-label="Messages" tabIndex={0} className="nw-history scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="nw-toolbar"><div className="nw-tabs">{['all','chat','mail','pending'].map(s=><button key={s} aria-current={scope===s} onClick={()=>setScope(s)}>{s==='all'?'All':s==='pending'?'Delivery issues':s==='chat'?'Chat':'Mail'}</button>)}</div><select aria-label="Filter conversation by agent" value={agent} onChange={e=>setAgent(e.target.value)}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div>
+        {(mailError||error)&&<p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-destructive">{mailError||error}</p>}
+        <div ref={history} onScroll={e=>{const b=e.currentTarget;follow.current=b.scrollHeight-b.scrollTop-b.clientHeight<160}} role="log" aria-label="Messages" tabIndex={0} className="nw-history scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
           {!messages?.length && <p className="text-sm text-muted-foreground">{!activeName ? 'Pairing pending' : messages ? 'No messages yet' : mailError ? 'Messages unavailable' : 'Loading messages…'}</p>}
           {messages?.length&&!shown?.length?<p className="nw-empty">No messages match this filter.</p>:null}
-          {shown?.map(m => <Message key={m.id} m={m} name={active.name} onChange={()=>refreshMail(n=>n+1)} />)}
+          {shown?.map((m,i)=><div key={m.id} className="nw-message-wrap">{(i===0||new Date(shown[i-1].at).toDateString()!==new Date(m.at).toDateString())&&<div className="nw-date">{new Date(m.at).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</div>}<Message m={m} name={active.name} onChange={()=>refreshMail(n=>n+1)}/></div>)}
         </div>
         {activeName && <Compose key={activeName} peer={active} agents={work.agents.filter(a=>a.peer===active.name&&a.enabled).map(a=>a.id)} selectedAgent={agent} onSent={() => refreshMail(n => n + 1)} />}
       </> : <p className="p-4 text-sm text-muted-foreground">Select a computer to read its messages.</p>}
     </section>
     {inspect&&<WorkspaceInspector data={work} peer={active?.name} agent={agent} selectAgent={setAgent} close={()=>setInspect(false)}/>}
-  </div>;
+  </div>{diagnostics&&<div className="min-h-0 flex-1 overflow-auto">{showProcessing?<ProcessingPanel close={()=>setShowProcessing(false)}/>:<OutboxPanel close={()=>setShowOutbox(false)}/>}</div>}</>;
 }
 
 function Message({ m, name,onChange }: { m: Msg; name: string;onChange:()=>void }) {
   const [deliveryError,setDeliveryError]=useState('');
   const d = describe(m);
-  if (d.event && m.box==='in') return <p className="mx-auto flex max-w-full shrink-0 items-center gap-2 rounded-full bg-surface-2 px-3 py-1 text-xs text-muted-foreground">
+  if (d.event && m.box==='in') return <p className="nw-event flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
     <Bell className="size-3 shrink-0" aria-hidden="true" /><span className="truncate"><span className="font-medium text-foreground">{d.title}</span> · {d.detail}</span>
     <time className="shrink-0" dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
   </p>;
   const auto = m.kind === 'chat' && (m.hop ?? 0) > 0;
   return <article title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm', m.box === 'out' ? 'nw-message-out' : 'nw-message-in')}>
     <header className="nw-message-meta">
-      <span className="font-medium">{m.box === 'out' ? 'You' : name}{m.fromAgent?' / '+m.fromAgent:''}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
-      {m.kind === 'mail' && <Chip>Mail</Chip>}{m.box==='out'&&m.deliveryState&&<span>{m.deliveryState==='stored'||m.deliveryState==='delivered'&&m.confirmation==='stored'?'Stored':m.deliveryState==='legacy-http'||m.deliveryState==='delivered'&&m.confirmation==='legacy-http'?'HTTP accepted':m.deliveryState==='pending'?'Delivery unconfirmed':m.deliveryState}</span>}
+      <span className="nw-author" title={m.box==='out'?'Local sender':name}>{m.fromAgent|| (m.box==='out'?'You':name)}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
+      {m.kind === 'mail' && <span>Mail</span>}{m.box==='out'&&m.deliveryState&&<span>{m.deliveryState==='stored'||m.deliveryState==='delivered'&&m.confirmation==='stored'?'Stored':m.deliveryState==='legacy-http'||m.deliveryState==='delivered'&&m.confirmation==='legacy-http'?'HTTP accepted':m.deliveryState==='pending'?'Delivery unconfirmed':m.deliveryState}</span>}
       {m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {m.consumptionState}</span>}
-      <time dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
-      {auto && <span className="inline-flex items-center gap-1"><Bot className="size-3" aria-hidden="true" />Agent replied automatically</span>}
+      {auto&&<span title="Agent replied automatically">Auto</span>}
+      <time title={time(m.at)} dateTime={new Date(m.at).toISOString()}>{new Date(m.at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</time>
     </header>
     {d.title && <p className="mb-1 break-words font-medium">{d.title}</p>}
-    <RichMessage text={d.detail} />
-    {m.box==='out'&&m.attempts!==undefined&&<div className="mt-2 text-xs text-muted-foreground">Attempts: {m.attempts}{m.deliveryState==='queued'&&m.nextAttemptAt?` Â· Next: ${time(m.nextAttemptAt)}`:''}{m.lastError?` Â· ${m.lastError}`:''}{m.deliveryState==='queued'&&<button type="button" className="ml-2 underline" onClick={()=>{void api('/api/mail/cancel',{id:m.id}).then(onChange).catch(e=>setDeliveryError(e.message));}}>Cancel</button>}{deliveryError&&<span role="status"> {deliveryError}</span>}</div>}
+    <div className="nw-message-body"><RichMessage text={d.detail}/></div>
+    {m.box==='out'&&m.attempts!==undefined&&(['queued','sending','failed','uncertain','expired'].includes(m.deliveryState??'')||m.lastError||deliveryError)&&<div className="mt-1 text-xs text-muted-foreground">Attempts: {m.attempts}{m.deliveryState==='queued'&&m.nextAttemptAt?` Â· Next: ${time(m.nextAttemptAt)}`:''}{m.lastError?` Â· ${m.lastError}`:''}{m.deliveryState==='queued'&&<button type="button" className="ml-2 underline" onClick={()=>{void api('/api/mail/cancel',{id:m.id}).then(onChange).catch(e=>setDeliveryError(e.message));}}>Cancel</button>}{deliveryError&&<span role="status"> {deliveryError}</span>}</div>}
   </article>;
 }
 
@@ -180,7 +183,7 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
   return <form className="nw-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
     {!available && <p className="text-xs text-muted-foreground">{peer.enabled ? 'Chat and mail are turned off for this computer in Devices.' : 'This computer is turned off in Devices.'}</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
-    <div className="flex gap-2">
+    <div className="nw-compose-options">
       <select aria-label="Message type" className="rounded-lg border bg-surface px-2 text-sm" value={channel} disabled={!available || sending}
         onChange={e => setKind(e.target.value as Kind)}>
         <option value="chat" disabled={!peer.allow.chat}>Chat</option><option value="mail" disabled={!peer.allow.mail}>Mail</option>
@@ -189,10 +192,10 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
       {channel === 'mail' && <input aria-label="Subject" className={field} placeholder="Subject" maxLength={200} disabled={!available || sending} value={subject} onChange={e => setSubject(e.target.value)} />}
     </div>
     {channel==='chat'&&peer.own&&multi&&<div className="nw-recipient-list">{agents.map(a=><label key={a}><input type="checkbox" checked={targets.includes(a)} disabled={sending} onChange={e=>setTargets(old=>e.target.checked?[...old,a].sort():old.filter(x=>x!==a))}/>{a}</label>)}<span className="nw-muted">{targets.length} separate messages</span></div>}
-    <div className="flex items-end gap-2">
-      <textarea aria-label="Message" className={field} placeholder="Write a message" rows={2} maxLength={65536} disabled={!available || sending} value={body} onChange={e => setBody(e.target.value)}
+    <div className="nw-compose-input">
+      <textarea aria-label="Message" title="Ctrl+Enter to send" className={field} placeholder="Write a message" rows={2} maxLength={65536} disabled={!available || sending} value={body} onChange={e => setBody(e.target.value)}
         onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
-      <Button type="submit" size="sm" disabled={!available || sending || !body.trim()||channel==='chat'&&peer.own&&multi&&!targets.length}><Send />{sending ? 'Sending…' : 'Send'}</Button>
+      <Button type="submit" size="sm" className="nw-send" disabled={!available || sending || !body.trim()||channel==='chat'&&peer.own&&multi&&!targets.length}>{sending ? 'Sending…' : 'Send'}</Button>
     </div>
   </form>;
 }
