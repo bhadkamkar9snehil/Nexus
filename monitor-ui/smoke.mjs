@@ -21,15 +21,15 @@ try{
  await page.goto(origin+'/?theme=light');
  await page.getByText('Monitor online',{exact:true}).waitFor();
  await page.getByRole('heading',{name:'Recorded calls',exact:true}).waitFor();
- assert.equal(await page.locator('nav').evaluate(e=>e.getBoundingClientRect().width),240);
+ assert.equal(await page.locator('nav').evaluate(e=>e.getBoundingClientRect().width),176);
  assert.match(await page.locator('body').evaluate(e=>getComputedStyle(e).fontFamily),/Geist/);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  const scroll=page.getByTestId('runs-scroll');
  assert.equal(await scroll.evaluate(e=>getComputedStyle(e).overflowY),'auto');
  assert.equal(await page.locator('thead').first().evaluate(e=>getComputedStyle(e).position),'sticky');
  const actual=await (await page.request.get(origin+'/runs')).json();
- assert.ok(await page.locator('tbody tr').count()<=10);
- if(actual.length>10){const before=await page.locator('tbody tr').first().innerText();await page.getByRole('button',{name:'Next page',exact:true}).click();assert.notEqual(await page.locator('tbody tr').first().innerText(),before);await page.getByRole('button',{name:'Previous page',exact:true}).click();}
+ assert.ok(await page.locator('tbody tr').count()<=20);
+ if(actual.filter(r=>r.source!=='peer').length>20){const before=await page.locator('tbody tr').first().innerText();await page.getByRole('button',{name:'Next page',exact:true}).click();assert.notEqual(await page.locator('tbody tr').first().innerText(),before);await page.getByRole('button',{name:'Previous page',exact:true}).click();}
  await page.getByRole('combobox',{name:'Status filter'}).selectOption('blocked');
  for(const row of await page.locator('tbody tr').all())assert.match(await row.innerText(),/blocked/);
  await page.getByRole('button',{name:'Clear filters',exact:true}).click();

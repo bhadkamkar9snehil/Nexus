@@ -2,6 +2,7 @@
 // Own devices: Tailscale already authenticates every packet on the tailnet and knows which account owns each device, so a
 // computer that contacts /peer/hello from a tailnet address owned by the same account is trusted and paired in one exchange.
 // Others (teammates, non-Tailscale LAN): one device shows a short-lived one-time code, the other enters it (AnyDesk style).
+import {periodic} from './coordination-lock.mjs';
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -89,11 +90,8 @@ export async function discoverAndPair(root, { run = runTailscale, fetcher = fetc
 
 /** Background loop for the monitor host. */
 export function startPeerDiscovery(root, { intervalMs = 30_000, log = () => {} } = {}) {
-  let online=new Set(),busy=false;
-  const tick = async()=>{if(busy)return;busy=true;try{const next=new Set();await discoverAndPair(root,{log,onOnline:name=>{next.add(name);if(!online.has(name))wakeOutbound(root,name);}});online=next;}catch(e){log('Peer discovery: '+e.message);}finally{busy=false;}};
-  const first = setTimeout(tick, 4000);
-  const timer = setInterval(tick, intervalMs);
-  return () => { clearTimeout(first); clearInterval(timer); };
+  let online=new Set();
+  return periodic(async()=>{const next=new Set();await discoverAndPair(root,{log,onOnline:name=>{next.add(name);if(!online.has(name))wakeOutbound(root,name);}});online=next;},intervalMs,e=>log('Peer discovery: '+e.message),4000);
 }
 
 // ---- One-time pairing codes (teammates, devices outside the tailnet) --------------------------------------------------

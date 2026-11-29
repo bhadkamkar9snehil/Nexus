@@ -116,7 +116,7 @@ test('tool selection uses real registered descriptions, restricts candidates, an
 });
 test('remote project context uses explicit peer sharing and receiving profile membership',async t=>{
  const {root:a,exe:ae}=await fixture(t),{root:b,exe:be}=await fixture(t);
- const {addPeer,setPeer,peerFleetInventory,receive}=await import('../../peers.mjs');
+ const {addPeer,setPeer,peerFleetInventory,receive,deliveryCapability}=await import('../../peers.mjs');
  await saveFleet(a,{...await loadFleet(a),profiles:[{id:'local',runtime:'claude',enabled:true,executable:ae,projects:['alpha']}]});
  await saveFleet(b,{...await loadFleet(b),profiles:[{id:'tester',runtime:'claude',enabled:true,executable:be,roles:['tester'],skills:['testing'],projects:['alpha']}]});
  const pa=await addPeer(a,{name:'remote',url:'http://127.0.0.1:12345',own:true}),pb=await addPeer(b,{name:'origin',url:'http://127.0.0.1:12346',own:true});
@@ -126,8 +126,9 @@ test('remote project context uses explicit peer sharing and receiving profile me
  let inbound:any,transmissions=0;
  const fetcher:any=async(url:string,init:any)=>{
   if(url.endsWith('/peer/fleet')){const response=await peerFleetInventory(b,init.headers.Authorization);return Response.json(response.json,{status:response.status})}
-  assert.ok(url.endsWith('/peer/agent-message'));transmissions++;
-  const status=await receive(b,init.headers.Authorization,JSON.parse(init.body),m=>{inbound=m;},{fleet:true});return new Response('',{status});
+  assert.ok(url.endsWith('/peer/agent-message'));const payload=JSON.parse(init.body);
+  if(payload.deliveryProbe===1){const probe=await deliveryCapability(b,init.headers.Authorization,payload,true);return Response.json(probe.json??{},{status:probe.status});}
+  transmissions++;let receipt;const status=await receive(b,init.headers.Authorization,payload,m=>{inbound=m;},{fleet:true,onReceipt:r=>{receipt=r;}});return Response.json(receipt??{},{status});
  };
  assert.equal((await previewFleetJob(a,request,{fetcher})).decision.chosen,null);assert.equal(transmissions,0);
  configureProject(a,{id:'alpha',revision:1,contextChars:4000,sharePeers:['remote']});

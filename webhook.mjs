@@ -24,12 +24,9 @@ export async function webhookSecret(root) {
   return secret;
 }
 
-export function summarize(kind, body) {
-  const project = body.project?.path_with_namespace ?? '';
-  if (kind === 'release') return { project, title: `${body.name || body.tag} ${body.action || ''}`.trim(), tag: body.tag };
-  if (kind === 'pipeline') {
+const safe = value => String(value ?? '').replace(/[\r\n\t]/g, ' ').slice(0, 80);
+function summarizePipeline(body,project){
     const attrs = body.object_attributes ?? {};
-    const safe = value => String(value ?? '').replace(/[\r\n\t]/g, ' ').slice(0, 80);
     const id = Number.isSafeInteger(attrs.id) ? ' #' + attrs.id : '';
     const status = safe(attrs.status || 'unknown').slice(0, 24);
     const ref = safe(attrs.ref || 'unknown');
@@ -47,8 +44,13 @@ export function summarize(kind, body) {
       failed.length ? 'failed jobs: ' + failed.join(', ') : ''].filter(Boolean).join('; ');
     return { project, title: ('Pipeline' + id + ' ' + status + ' on ' + ref + sha +
       (details ? '; ' + details : '')).slice(0, 240),pipelineId:Number.isSafeInteger(attrs.id)&&attrs.id>0?attrs.id:null,sha:/^[0-9a-f]{40}$/i.test(rawSha)?rawSha.toLowerCase():null,status,jobs:builds.slice(0,100).map(job=>({id:Number.isSafeInteger(job.id)?job.id:null,name:safe(job.name),status:safe(job.status).slice(0,24),stage:safe(job.stage)})) };
-  }
-  if (kind === 'merge_request') return { project, title: `MR !${body.object_attributes?.iid} ${body.object_attributes?.action}: ${body.object_attributes?.title}` };
+}
+export function summarize(kind, body) {
+  const project = body.project?.path_with_namespace ?? '';
+
+  if (kind === 'release') return { project, title: `${body.name || body.tag} ${body.action || ''}`.trim(), tag: body.tag };
+  if (kind === 'pipeline') return summarizePipeline(body,project);
+  if (kind === 'merge_request') {const a=body.object_attributes??{},head=a.last_commit?.id??'';return { project,mrIid:Number.isSafeInteger(a.iid)&&a.iid>0?a.iid:null,sha:/^[a-f0-9]{40}$/i.test(head)&&a.source_project_id===body.project?.id&&a.target_project_id===body.project?.id?head.toLowerCase():null,status:safe(a.state).slice(0,24),updatedAt:Date.parse(a.updated_at)||null, title: `MR !${body.object_attributes?.iid} ${body.object_attributes?.action}: ${body.object_attributes?.title}` };}
   if (kind === 'note') return { project, title: `Comment by ${body.user?.username}` };
   if (kind === 'issue') return { project, title: `Issue #${body.object_attributes?.iid} ${body.object_attributes?.action}: ${body.object_attributes?.title}`.slice(0,400),iid:Number.isSafeInteger(body.object_attributes?.iid)?body.object_attributes.iid:null,action:String(body.object_attributes?.action??'').slice(0,40),labels:(Array.isArray(body.labels)?body.labels:[]).slice(0,50).map(l=>String(l.title??'').slice(0,80)).filter(Boolean) };
   return { project, title: `${kind} to ${body.ref ?? ''}` };
@@ -109,7 +111,7 @@ export async function startWebhook(root, options = {}) {
         const event = { id: randomBytes(4).toString('hex'), at: Date.now(), kind, ...summarize(kind, body) };
         const config = await loadWebhookConfig(root);
         if (!accepts(config, kind, event.project)) return done(202);
-        const recorded = await emit(root, { name: 'gitlab.event', eventId: String(req.headers['x-gitlab-event-uuid'] || event.id), data: { kind, project: event.project, title: event.title,...(kind==='issue'?{iid:event.iid,action:event.action,labels:event.labels}:kind==='pipeline'?{pipelineId:event.pipelineId,sha:event.sha,status:event.status,jobs:event.jobs}:{}) }, deduplicate: true });
+        const recorded = await emit(root, { name: 'gitlab.event', eventId: String(req.headers['x-gitlab-event-uuid'] || event.id), data: { kind, project: event.project, title: event.title,...(kind==='issue'?{iid:event.iid,action:event.action,labels:event.labels}:kind==='pipeline'?{pipelineId:event.pipelineId,sha:event.sha,status:event.status,jobs:event.jobs}:kind==='merge_request'?{mrIid:event.mrIid,sha:event.sha,status:event.status,updatedAt:event.updatedAt}:{}) }, deduplicate: true });
         if (!recorded) return done(200);
         events.unshift(event);
         if (config.notify.includes(kind)) notify(event.project || 'GitLab', event.title);

@@ -2,11 +2,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { jevClient,optionalJev } from './key-routing.js';
-import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
+import {rankSearch} from './search-ranking.js';
+import {protectedPath} from './read-text-file.js';
+
 
 const execute = promisify(execFile);
-type Options = { pattern: string; drive: string; kind: 'any' | 'file' | 'folder'; limit: number; pathFilter?: string; query?: string };
+type Options = { pattern: string; drive: string; kind: 'any' | 'file' | 'folder'; limit: number; pathFilter?: string; query?: string; signal?: AbortSignal };
 type FileRow = { path: string; name: string; size: number; isDirectory: boolean; treeSize: number };
 
 export function uffsExecutable() {
@@ -54,7 +55,7 @@ export async function findFiles(options: Options, addUsage: (usage: unknown) => 
   if (options.pathFilter) args.push('--in-path', options.pathFilter);
   let output;
   try {
-    output = await execute(executable, args, { windowsHide: true, timeout: 30_000, maxBuffer: 1024 * 1024 });
+    output = await execute(executable, args, { windowsHide: true, timeout: 30_000, maxBuffer: Math.min(8,Math.max(1,Math.ceil(options.limit/100)))*1024*1024,signal:options.signal });
   } catch {
     throw new Error('UFFS search unavailable. Check installation and uffs-broker --status / uffs --daemon status. No recursive fallback was run.');
   }
@@ -64,21 +65,11 @@ export async function findFiles(options: Options, addUsage: (usage: unknown) => 
     return { path: row.path, name: row.name, size: row.size, isDirectory: row.is_directory, treeSize: row.treesize };
   });
   const limited = rows.length > options.limit;
-  const matches = rows.slice(0, options.limit);
+  const matches = rows.filter(r=>!protectedPath(r.path)).slice(0, options.limit);
   const searchMs = Date.now() - started;
   const index = await readSearchStatus().catch(() => undefined);
   const coverage = driveCoverage(options.drive, index?.running ? index.drives : undefined);
-  let best: FileRow | null = null;
-  let decisions = 0;
-  let semantic:{status:string;reason?:string}={status:'not_requested'};
-  if (options.query && matches.length) {
-    const candidates = matches.slice(0, 24);
-    const criteria = Object.fromEntries(candidates.map((row, index) => ['f' + index, JSON.stringify(row)]));
-    criteria.none = 'No candidate matches the request';
-    const ranked=await optionalJev(()=>chooseBoundedWithTypeSafe(jevClient({ timeout: 8000, retry: { maxRetries: 0 }, logLevel: 'off' }), options.query!,
-      { source: 'NTFS metadata, content not inspected' }, criteria));
-    if(ranked.status==='ranked'){const answer=ranked.result;addUsage(answer.usage);decisions=1;best=answer.selectedId==='none'?null:candidates[Number(answer.selectedId.slice(1))]??null;semantic={status:'ranked'};}
-    else semantic=ranked;
-  }
-  return JSON.stringify({ status: 'done', engine: 'uffs', coverage, matches, best, semantic, limited, rankedCandidates: decisions ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, decisions, steps: 0 });
+  const ranked=options.query&&matches.length?await rankSearch(matches,options.query,'NTFS metadata, content not inspected',addUsage):
+    {best:null,semantic:{status:'not_requested'},decisions:0};
+  return JSON.stringify({ status: 'done', engine: 'uffs', coverage, matches, ...ranked, limited, rankedCandidates: ranked.decisions ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
 }

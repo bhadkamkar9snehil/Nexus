@@ -6,6 +6,7 @@ import { existsSync, appendFileSync, readFileSync, renameSync, writeFileSync, rm
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
+import {periodic} from '../coordination-lock.mjs';
 
 const folder = process.argv[2];
 if (!folder) process.exit(2);
@@ -57,10 +58,11 @@ function appendOutput(text) {
   save();
 }
 // Heartbeat: readers treat a live-looking session with a stale heartbeat as a lost worker.
-let pulse;
+let pulse, stopPoll;
 const beat = () => { try { writeFileSync(join(folder, 'heartbeat'), String(Date.now())); } catch { /* next beat */ } };
 function fail(error) {
   clearInterval(pulse);
+  stopPoll?.();
   state.status = 'error';
   state.error = error instanceof Error ? error.message : String(error);
   state.ended_at = Date.now();
@@ -106,7 +108,7 @@ try {
   state.status = child.pid ? 'running' : 'error';
   save();
   let stopping = false;
-  const poll = setInterval(async () => {
+  stopPoll = periodic(async () => {
     if (state.status !== 'running') return;
     const stopFile = join(folder, 'stop');
     if (existsSync(stopFile) && !stopping) {
@@ -130,9 +132,9 @@ try {
         rmSync(file, { force: true });
       } catch { /* retry unreadable in-flight input on next poll */ }
     }
-  }, 100);
+  }, 100, fail, 100);
   child.once('close', (code, signal) => {
-    clearInterval(poll);
+    stopPoll();
     clearInterval(pulse);
     if (state.status === 'error') return;
     appendOutput(decoders[0].end() + decoders[1].end());

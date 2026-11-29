@@ -1,3 +1,4 @@
+import {reportedTokenCount} from './fleet-accounts.mjs';
 // Host capacity observations and reservations. This is an admission policy, not OS isolation.
 import os from 'node:os';
 import {execFile} from 'node:child_process';
@@ -47,8 +48,8 @@ export async function reserveResources(root,id,profile,policy,{observe=observeRe
  return ()=>{const m=active.get(root);m?.delete(id);if(!m?.size)active.delete(root)};
 }
 export function hostBudget(policy,rows,promptChars,now=Date.now()){
- const since=now-3600000,starts=rows.filter(r=>r.state==='started'&&r.at>=since),ends=rows.filter(r=>r.state!=='started'&&r.at>=since),known=ends.filter(r=>r.usage?.status==='reported'&&Number.isSafeInteger(r.usage.inputTokens)&&Number.isSafeInteger(r.usage.outputTokens));
- const reportedTokens=known.reduce((n,r)=>n+r.usage.inputTokens+r.usage.outputTokens+(r.runtime==='claude'?(r.usage.cacheReadTokens??0)+(r.usage.cacheCreationTokens??0):0),0);
+ const since=now-3600000,starts=rows.filter(r=>r.state==='started'&&r.at>=since),ends=rows.filter(r=>r.state!=='started'&&r.at>=since),known=ends.filter(r=>reportedTokenCount(r)!==null);
+ const reportedTokens=known.reduce((n,r)=>n+reportedTokenCount(r),0);
  const unknownUsage=ends.length-known.length+starts.filter(r=>!rows.some(e=>e.id===r.id&&e.state!=='started')).length;
  const reasons=[];
  if(policy.maxTurnsPerHour!=null&&starts.length>=policy.maxTurnsPerHour)reasons.push('host hourly turn budget');

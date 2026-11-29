@@ -16,8 +16,7 @@ internal static class Program
         var canElevate = false;
         try
         {
-            if (args is ["self-test"]) { SelfTest.Run(); return 0; }
-            if (args.Length >= 1 && args[0] == "auto-update") return await AutoUpdater.RunAsync(args[1..], Logs);
+            if (await RunStandaloneAsync(args) is int exitCode) return exitCode;
             if (args.Length < 2) throw new ArgumentException("Usage: Nexus.Setup preflight|provision|repair|auto-update <installation directory> [result file] [--browser] [--search]");
             var operation = args[0];
             if (operation == "preflight")
@@ -61,6 +60,20 @@ internal static class Program
             }
             Console.Error.WriteLine(message);
             return permissionDenied && canElevate ? 5 : 1;
+        }
+    }
+
+    private static async Task<int?> RunStandaloneAsync(string[] args)
+    {
+        switch (args)
+        {
+            case ["self-test"]: SelfTest.Run(); return 0;
+            case ["auto-update", .. var options]: return await AutoUpdater.RunAsync(options, Logs);
+            case ["monitor-run"]: return await MonitorSupervisor.RunAsync(AppContext.BaseDirectory);
+            case ["monitor", var action, var directory]:
+                await new MonitorInstallation(SetupPath.Normalize(directory), Logs).ControlAsync(action);
+                return 0;
+            default: return null;
         }
     }
 
@@ -169,6 +182,8 @@ internal static class Program
             var tool = FindAgent(agent);
             if (tool is not null) await Optional($"{agent} MCP registration", async () =>
             {
+                if (agent == "claude") await Optional("Claude Code hooks", async () =>
+                    { await Require(Path.Combine(runtime, "node.exe"), [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
                 await Require(tool, ["mcp", "list"]);
                 foreach (var (name, command) in new (string Name, string[] Command)[] {
                     ("shared_jev", [Path.Combine(runtime, "node.exe"), Path.Combine(root, "jev-use", "start.mjs")]),
@@ -223,21 +238,8 @@ internal static class Program
         }
     }
 
-    private static string? GetInstalledLocation(string destination)
-    {
-        const string subkey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{E41F1F1C-57B8-49BB-B11D-79DC2A9A0622}_is1";
-        string? first = null;
-        foreach (var hive in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
-        {
-            using var key = hive.OpenSubKey(subkey);
-            if (key?.GetValue("InstallLocation") is not string location || string.IsNullOrWhiteSpace(location)) continue;
-            if (Path.IsPathFullyQualified(location) && Path.IsPathFullyQualified(destination) &&
-                SetupPath.Normalize(location).Equals(SetupPath.Normalize(destination), StringComparison.OrdinalIgnoreCase))
-                return location;
-            first ??= location;
-        }
-        return first;
-    }
+    private static string? GetInstalledLocation(string destination) => UpdateState.Installed()
+        .Where(i => !string.IsNullOrWhiteSpace(i.Location)).OrderByDescending(i => i.Matches(destination)).FirstOrDefault()?.Location;
 
     private static string? FindAgent(string name)
     {

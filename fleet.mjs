@@ -1,10 +1,11 @@
 // Fleet profiles and deterministic routing. No model call, secret sharing or execution in this module.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { access, appendFile, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import {serialize,saveJSON} from './coordination-lock.mjs';
+import { access, appendFile, mkdir, open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
-import { validateAccounts, accountSnapshot, accountExclusions } from './fleet-accounts.mjs';
+import { validateAccounts, accountSnapshot, accountExclusions, reportedTokenCount } from './fleet-accounts.mjs';
 import { validatePolicy,policyExclusions,validProject } from './fleet-policy.mjs';
 import {tags,roleNames,roleExclusions} from './fleet-roles.mjs';
 import {resourcePolicy,resourceRequest,resourceView,reserveResources,hostBudget} from './fleet-resources.mjs';
@@ -87,22 +88,16 @@ export async function loadFleet(root) {
 }
 export async function saveFleet(root, raw) {
   const next=validateFleet(raw);
-  const previous=locks.get(root)??Promise.resolve();
-  const work=previous.catch(()=>{}).then(async()=>{
+  return serialize(locks,root,async()=>{
     const current=await loadFleet(root);
     if(next.revision!==current.revision) throw new Error('Fleet configuration changed; refresh before saving');
     if([...active.keys()].some(k=>k.startsWith(root+'|')))throw new Error('Fleet configuration cannot change during active execution');
     for(const p of next.profiles){const old=current.profiles.find(x=>x.id===p.id);p.chatSince=p.chatMode==='off'?0:old?.chatMode===p.chatMode&&old.enabled===p.enabled&&old.runtime===p.runtime&&old.chatSince?old.chatSince:Date.now();}
     next.revision++;
-    await mkdir(rootDir(root),{recursive:true});
-    const temp=configPath(root)+'.'+randomUUID()+'.tmp';
-    try { await writeFile(temp,JSON.stringify(next,null,2),{mode:0o600}); await rename(temp,configPath(root)); }
-    finally { await rm(temp,{force:true}).catch(()=>{}); }
+    await saveJSON(configPath(root),next);
     cache.clear();
     return next;
   });
-  locks.set(root,work);
-  try{return await work;}finally{if(locks.get(root)===work)locks.delete(root);}
 }
 async function executableFile(path) { try { return (await stat(path)).isFile()?path:null; } catch { return null; } }
 const where = name => new Promise(resolve=>execFile(process.platform==='win32'?'where.exe':'which',[name],{windowsHide:true,timeout:2500},(e,out)=>resolve(e?[]:out.trim().split(/\r?\n/).filter(Boolean))));
@@ -149,11 +144,10 @@ function usageSummary(rows,id,since){
   const ends=recent.filter(r=>r.state!=='started');
   const complete=ends.filter(r=>r.state==='completed');
   const cooldownUntil=Math.max(0,...ends.filter(r=>r.failure==='quota'||r.failure==='authentication').map(r=>r.at+(r.failure==='quota'?15:5)*60000))||null;
-  const reported=ends.filter(r=>r.usage?.status==='reported'&&Number.isSafeInteger(r.usage.inputTokens)&&Number.isSafeInteger(r.usage.outputTokens));
-  const total=r=>r.usage.inputTokens+r.usage.outputTokens+(r.runtime==='claude'?(r.usage.cacheReadTokens??0)+(r.usage.cacheCreationTokens??0):0);
+  const reported=ends.filter(r=>reportedTokenCount(r)!==null);
   const median=values=>{const a=values.sort((x,y)=>x-y);return a.length>=3?a[Math.floor(a.length/2)]:null;};
-  return {cooldownUntil, recentTurns:recent.filter(r=>r.state==='started').length,reportedTokens:reported.reduce((n,r)=>n+total(r),0),unknownUsageTurns:ends.length-reported.length+recent.filter(r=>r.state==='started'&&!ends.some(e=>e.id===r.id)).length,
-    durationSamples:complete.length,medianDurationMs:median(complete.map(r=>r.durationMs).filter(Number.isFinite)),medianTokens:median(reported.filter(r=>r.state==='completed').map(total))};
+  return {cooldownUntil, recentTurns:recent.filter(r=>r.state==='started').length,reportedTokens:reported.reduce((n,r)=>n+reportedTokenCount(r),0),unknownUsageTurns:ends.length-reported.length+recent.filter(r=>r.state==='started'&&!ends.some(e=>e.id===r.id)).length,
+    durationSamples:complete.length,medianDurationMs:median(complete.map(r=>r.durationMs).filter(Number.isFinite)),medianTokens:median(reported.filter(r=>r.state==='completed').map(reportedTokenCount))};
 }
 export async function publicFleet(root,{config,own=true}={}){
   config??=await loadFleet(root);
@@ -202,12 +196,21 @@ export function routeFleet(candidates,request={},now=Date.now()){
     if(chars>c.maxPromptChars)reasons.push('prompt exceeds configured limit');
     if(c.hostTokensRemaining!=null&&Math.ceil(chars/3)>c.hostTokensRemaining)reasons.push('estimated prompt exceeds host reported token budget');
     if(c.maxReportedTokensPerHour!=null){if(c.unknownUsageTurns>0)reasons.push('hourly token accounting incomplete');if((c.reportedTokens??0)+Math.ceil(chars/3)>c.maxReportedTokensPerHour)reasons.push('hourly reported token budget');}
-    if(request.requireKnownQuota&&c.quota?.status!=='reported')reasons.push('provider quota unknown');
+    if(c.quota?.status==='reported'&&c.quota.remaining===0)reasons.push('provider quota exhausted');
+    if(request.requireKnownQuota){if(c.quota?.status!=='reported')reasons.push('provider quota unknown');else if(!Number.isFinite(c.quota.observedAt)||c.quota.observedAt>now+60000||now-c.quota.observedAt>120000)reasons.push('provider quota observation stale');}
     if(deadline!==null&&(deadline<=now||deadline-now<1000))reasons.push('deadline expired');
     const timeLimitMs=deadline===null?c.maxDurationMs:Math.max(0,Math.min(c.maxDurationMs,deadline-now));
     return {address:c.address,runtime:c.runtime,model:c.model,eligible:reasons.length===0,reasons,score:c.priority??0,timeLimitMs,medianDurationMs:c.medianDurationMs??null,medianTokens:c.medianTokens??null,quota:c.quota??{status:'unknown'}};
   }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)||(strategy==='fastest'?(a.medianDurationMs??Infinity)-(b.medianDurationMs??Infinity):strategy==='lowest_tokens'?(a.medianTokens??Infinity)-(b.medianTokens??Infinity):0)||b.score-a.score||a.address.localeCompare(b.address));
-  return {policy:'fleet-v1',...(request.policy?{policyDecision:request.policy}:{}),strategy,chosen:decisions.find(d=>d.eligible)??null,candidates:decisions,estimatedInputTokens:Math.ceil(chars/3),estimateBasis:'characters / 3; excludes agent context and output',providerUsage:'unknown unless reported by adapter'};
+  const preferred=request.target??request.policy?.preferredTarget??null;
+  const unavailable=request.policy?.onUnavailable??'wait';
+  const preferredEligible=preferred&&decisions.some(d=>d.address===preferred&&d.eligible);
+  const fallbackAllowed=!request.target&&unavailable==='fallback';
+  if(preferred&&(preferredEligible||!fallbackAllowed))for(const d of decisions)if(d.address!==preferred&&d.eligible){d.eligible=false;d.reasons.push(preferredEligible?'preferred agent available':'preferred agent unavailable; fallback not authorized');}
+  const chosen=decisions.find(d=>d.eligible)??null;
+  const disposition=chosen?'selected':unavailable==='escalate'?'escalate':'waiting';
+  const routeReason=chosen?(preferred&&chosen.address!==preferred?'Policy-authorized fallback':preferred?'Selected pinned/preferred agent':'Selected eligible agent by '+strategy):(disposition==='escalate'?'No eligible agent; operator decision required':'No eligible agent; wait for eligibility');
+  return {preferredTarget:preferred,disposition,routeReason,policy:'fleet-v1',...(request.policy?{policyDecision:request.policy}:{}),strategy,chosen,candidates:decisions,estimatedInputTokens:Math.ceil(chars/3),estimateBasis:'characters / 3; excludes agent context and output',providerUsage:'unknown unless reported by adapter'};
 }
 export async function acquireFleetRun(root,p,{promptChars,timeoutMs}={}){
   if(runtimeSuspension(p.runtime))throw Error(runtimeSuspension(p.runtime));

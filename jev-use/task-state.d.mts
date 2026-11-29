@@ -7,3 +7,8 @@ export function taskStatus(state?:string,stale?:boolean):string;
 export function listTaskViews():Promise<unknown[]>;
 
 export function requestTaskStop(id:string):Promise<void>;
+
+export const HEARTBEAT_STALE_MS:number;
+export function liveSession(s:{status:string}):boolean;
+export function reconcileSession(dir:string):Promise<unknown>;
+export function stopSession(dir:string):Promise<void>;

@@ -1,5 +1,6 @@
 import { createServer } from 'node:http';
-import { readFile, open } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import {readRunSnapshot} from './run-history.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
@@ -41,48 +42,20 @@ let healthCheck;
 let runtimeCheck;
 let runtimeAt=0;
 let runCache;
-let runPending;
 const assets = Object.fromEntries(['app.js','app.css','geist.woff2','geist-mono.woff2'].flatMap(name => ['/assets/', '/monitor-ui/dist/'].map(prefix => [prefix + name, new URL('./monitor-ui/dist/' + name, import.meta.url)])));
 
 const html = await readFile(new URL('./desktop.html', import.meta.url));
 const managed = process.env.HARNESS_MONITOR_MANAGED === '1';
-const log = new URL('./runs.jsonl', import.meta.url);
-
-async function readRuns() {
-  let file;
-  try { file = await open(log); } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-  try {
-    const { size, mtimeMs } = await file.stat();
-    const key=size+':'+mtimeMs;
-    if(runCache?.key===key)return runCache.rows;
-    const offset = Math.max(0, size - 2 * 1024 * 1024);
-    const bytes = Buffer.alloc(size - offset);
-    await file.read(bytes, 0, bytes.length, offset);
-    const rows = new Map();
-    for (const line of bytes.toString('utf8').split('\n').slice(offset ? 1 : 0)) {
-      if (!line) continue;
-      try {
-        const row = JSON.parse(line);
-        const first = rows.get(row.id);
-        rows.set(row.id, { ...first, ...row, started: first?.started ?? row.at - (row.ms ?? 0) });
-      } catch { /* An incomplete last line will appear on the next refresh. */ }
-    }
-    const result=[...rows.values()].sort((a,b)=>b.started-a.started).slice(0,500);
-    runCache={key,rows:result,json:JSON.stringify(result)};
-    return result;
-  } finally {
-    await file.close();
-  }
-}
-
 async function recentRuns(){
-  runPending??=readRuns().finally(()=>{runPending=undefined;});
-  return runPending;
+  const snapshot=await readRunSnapshot(import.meta.dirname);
+  if(snapshot.gap)throw Error('Run log changed while reading');
+  if(snapshot.missing){runCache=undefined;return []}
+  if(runCache?.key!==snapshot.key){
+    const rows=snapshot.rows.slice(0,500);
+    runCache={key:snapshot.key,rows,json:JSON.stringify(rows)};
+  }
+  return runCache.rows;
 }
-
 createServer(async (req, res) => {
   const appOrigin = req.headers.origin === 'https://app.nexus.local' ? 'https://app.nexus.local' : null;
   const cors = appOrigin ? {

@@ -4,6 +4,15 @@ Snapshot: 2026-11-28. GitLab #103 defines the original Series 2 release gate. Th
 
 GitLab inventory at audit: 141 issues, 119 open, 22 closed. The #103 release issue map contains 33 distinct core tickets, all open at audit time. The 33 do not include the umbrella #103, #37 or Series 1-specific #140. Optional extensions and other Nexus work are separate.
 
+## Active core-only development lock (owner direction 2026-11-29)
+
+This section supersedes historical priority and package ordering below. The complete permitted core backlog is #141, #45, #48, #53, #57, #139, #4, #1, #23, #25, #58, #96, #14, #18, #94, #100. Work one package at a time. Current package: #58/#96 (official MCP Files extension only). Finish development before switching. Installed-device and live-model acceptance are separate and deferred. Preserve existing safety, required build gates and focused deterministic checks. No new orchestration, providers or unrelated enhancements.
+
+Atomic tools scope: reuse the existing path guards, UFFS, text/binary readers and managed workers. Complete the overlapping file/directory tool set and bounded search/result retrieval, and reconcile existing tool-history and configuration capabilities against the three issue contracts. Record any remaining non-core extras separately; do not expand scope to achieve Desktop Commander parity for its own sake. Do not silently mark missing requirements complete. See AGENTS.md for the scope-change rule. File-tool tranche implemented: 12 new local MCP tools, shared bounded read/page/write primitives, shared ripgrep parser, indexed name search wrapper, image preview. Focused development checks passed; installed acceptance deferred. UFFS availability and cross-volume live checks remain open. #25 non-file candidates without recurring-script evidence are deferred. See docs/JEV-CORE-CAPABILITIES.md for the implemented capability inventory, mixed jev_ask interface and shared search ranking. Jev is a first-class capability across the active core tools: maximize useful, authorized structured inference and visual interpretation through the existing integration; preserve deterministic paths, explicit uncertainty, usage accounting and no-key operation. No scope change.
+
+MCP standards review (2026-11-29): https://blog.modelcontextprotocol.io/posts/mcp-roadmap/ and https://blog.modelcontextprotocol.io/posts/mcp-release-cycle/. The next core specification is targeted for 2027-03-30. Preserve the existing Tasks (SEP-2663), Events, and Skills (SEP-2640) adapters. Review the current official Events extension (SEP-3415) against #45/#48, and Tasks against #4, when those packages become active. Review HTTP-native transport under #141/#139 and standardized identity/delegation under #48/#53 only where supported. Progressive disclosure is an important future token-reduction opportunity; wait for a supported official contract rather than building a custom protocol. MCP Apps remains deferred (native desktop UI only). No new issues or scope expansion.
+
+MCP Files #58/#96: existing tools extended with bounded opt-in out-of-band loopback transfer according to https://github.com/modelcontextprotocol/experimental-ext-file-uploads/blob/main/specification/draft/file-uploads.md. Preserve default inline compatibility. Stock SDK 2.4.0 cannot decode upload_required; native host support and remote HTTPS storage are not claimed. See USAGE.md for limits and configuration.
 ## Delivered baseline
 
 - v1.28.0 / !93 / pipeline 850: multi-profile identity, discovery, owner-only addressed transport, deterministic routing, single-task ledger, per-profile budgets, native Claude/Codex adapters, temporal tool, Fleet Desktop page. Two-device Cloudflare fixture passed. Live native calls hit provider limits; not live-model acceptance.
@@ -16,7 +25,7 @@ GitLab inventory at audit: 141 issues, 119 open, 22 closed. The #103 release iss
 
 - Dynamic coordination batch (#54, #55, #57, #74, #79): typed handoffs and bounded child graph insertion, lineage, safe managed session continuation, durable targeted chat batching, boundary steering and cooperative cancellation, exact GitLab CI evidence and one scoped repair. Full native session resume, live mid-turn interruption, general remote cancellation, and GitLab API log retrieval/poll reconciliation remain distinct functional extensions. Hermes remains optional. Development, release and live verification are separate.
 
-- Capacity and policy batch (#78, #61, #108, #109): host CPU/RAM/GPU observations, serialized per-device admission and rolling host budget, reviewed outcome replay with revision-bound promotion/rollback, fleet job/workflow clock and milestone deadlines. #76 LM Studio deferred by owner; unreleased adapter removed. No Hermes dependency. Remaining functional gaps: existing desktop/browser lock integration, distributed and per-project ingress budgets, richer outcome cost evidence and safe capacity-race rescheduling. Release/live verification tracked separately.
+- Capacity and policy batch (#78, #61, #108, #109): host CPU/RAM/GPU observations, serialized per-device admission and rolling host budget, reviewed outcome replay with revision-bound promotion/rollback, fleet job/workflow clock and milestone deadlines. #76 LM Studio deferred by owner; unreleased adapter removed. No Hermes dependency. Remaining functional gaps: existing desktop/browser lock integration, distributed and per-project ingress budgets, safe capacity-race rescheduling; #108 live outcome evidence collection remains pending. Release/live verification tracked separately.
 
 ## Core acceptance ledger
 
@@ -42,17 +51,17 @@ States: **partial** = some code or tests exist; **remaining** = no verified comp
 | #43 | partial | Full policy enforcement and approval evidence for remote actions |
 | #70 | partial | Distributed lease fencing, renewal and shared-resource adapters |
 | #69 | baseline | Reviewed integration and actual GitLab CI evidence |
-| #72 | partial | Bounded project evidence pack and exact snapshot at dispatch developed; history compaction, file/evidence retrieval and interactive session resume remain |
+| #72 | development implemented for managed context; live verification pending | Deterministic compaction, bounded source references, portable prior-task checkpoint, read-only context refresh, assigned-workspace text retrieval, exact preview and durable snapshots. Native interactive session injection and cross-peer knowledge synchronization remain outside this implementation. |
 | #79 | remaining | GitLab issue/MR/CI evidence integration |
 | #104 | partial | Eligibility includes role/skills/effort and explicit context locality; optional Jev ranking implemented. Policy proposals and broader fallback orchestration remain |
 | #105 | baseline | Connector test/pause, policy diff/rollback and live topology |
 | #106 | baseline | Native Antigravity intake, scope/effect contract and policy proposals |
 | #61 | partial | Fleet-wide reservation enforcement and provider cost units |
 | #95 | remaining | Authorized cross-device distributed trace collection |
-| #97 | partial | Bounded searchable execution and trace queries |
+| #97 | implemented; live deployment pending | Read-only local MCP history and traces, shared bounded Desktop reader, stable snapshot pagination, assignment scope, and explicit coverage gaps. |
 | #100 | baseline | Installed task/trace evidence and full lifecycle acceptance |
 | #107 | partial | Actual account auth/quota windows, global admission/reservations, timings |
-| #108 | partial | Replay/shadow scoring, reviewed revision promotion and rollback |
+| #108 | development implemented; live verification pending | Shared outcome and historical replay metrics, recorded cost/CI/rework/steering and route decisions, reviewed revision promotion and rollback; no model execution required for development |
 | #109 | baseline | Authorized fleet turn/milestone/reset integration and clock uncertainty acceptance |
 | #112 | remaining | Optional explicit API/local inference policy and spending controls |
 | #68 | partial | Mixed-version, upgrade and rollback fault acceptance |

@@ -25,7 +25,7 @@ The **Workflows** page and `nexus_workflow` MCP tool submit a durable task depen
 
 Full execution profiles support exclusive local workspace leases or opt-in Git worktrees. Worktree mode requires a clean repository root and records the exact base commit and a separate retained branch. Workspace records show active, retained and uncertain executions; reconcile only after verifying the previous process stopped. No automatic merge, push, deletion or cleanup. These protections apply to managed Full runs, not arbitrary external editors. Workflow resource reservations are coordinator-local, not distributed filesystem locks.
 
-Shared subscription buckets group profiles by an owner-assigned opaque ID. Nexus records observed token and turn usage, deduplicates peer snapshots, and enforces local account admission and cooldowns. Provider allowances and reset times stay unknown unless observed. Project/task-kind routing rules restrict eligible agents; independent workflow reviews supply advisory outcome comparisons. See [fleet roadmap status](docs/FLEET-ROADMAP-STATUS.md).
+Shared subscription buckets group profiles by an owner-assigned opaque ID. Nexus records observed token and turn usage, deduplicates peer snapshots, and enforces local account admission and cooldowns. Provider allowances and reset times stay unknown unless observed. Project/task-kind routing rules restrict eligible agents. Independent workflow reviews and execution records supply advisory outcome comparisons, including recorded duration, usage, reported cost, CI, rework and routing decisions. Live evaluation remains separate. See [fleet roadmap status](docs/FLEET-ROADMAP-STATUS.md).
 
 The Agent triggers panel configures GitLab issue factories and timezone-aware cron schedules. Active rules submit durable assignments to a named agent without another per-run confirmation, subject to existing profile and peer grants. Shadow rules record prospective runs only. Configured owner-peer chat mentions resolve one local agent ID or alias. Unresolved or ambiguous mentions do not fall back to the default agent.
 
@@ -171,6 +171,11 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `nexus_fleet` | Discover agent profiles, preview routes, dispatch bounded assignments, inspect durable results. |
 | `nexus_workflow` | Preview, submit and inspect durable dependency workflows. |
 | `nexus_time` | Read current time, deadline remaining and authorized task timing. |
+| `list_directory`, `get_file_info`, `read_multiple_files` | Bounded local directory, metadata and batch UTF-8 reads. |
+| `create_directory`, `copy_file`, `move_file`, `nexus_append_file` | Scoped local writes, no-overwrite copy/move and guarded append. |
+| `start_search`, `get_more_search_results`, `stop_search`, `list_searches` | Bounded process-local search sessions using UFFS or ripgrep. |
+| `nexus_read_image` | Local bounded raster preview. |
+| `nexus_get_recent_calls`, `nexus_get_trace` | Read bounded local execution metadata and correlated task references. No payload content. |
 | `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
 | `nexus_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
 | `list_processes` | Inspect Windows PID, process name, cumulative CPU seconds and working-set memory. |
@@ -207,9 +212,10 @@ Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev 1.14. T
 | `visual_capture`, `visual_asset`, `visual_redact` | Capture existing windows/sessions locally, inspect/export stored assets, redact pixel rectangles. |
 | `visual_contract_registry`, `visual_recipe` | Immutable versioned contracts and state-transition recommendations. |
 | `visual_watch_manage` | Create, inspect and cancel finite managed-monitor watches; publish visual.watch events. |
-| `visual_ocr`, `visual_novelty`, `visual_retention` | Local text extraction, perceptual comparison and reference-protected retention planning. |
+| `visual_ocr`, `visual_sensitive`, `visual_novelty`, `visual_retention` | Local text extraction, heuristic sensitive-region masking, perceptual comparison and reference-protected retention planning. |
 | `visual_handover`, `visual_memory_record` | Authorized own-device evidence handover and reviewed memory records. |
 | `jev_semantic_judge` | Independently evaluate bounded text candidates for ten typed semantic purposes. |
+| `jev_ask` | Batch mixed Noul, Choice, Score and Box questions over authorized structured text and images. See [Jev core capabilities](docs/JEV-CORE-CAPABILITIES.md). |
 
 External image inference is disabled by default. Configure `NEXUS_VISUAL_OUTBOUND=1` and `NEXUS_VISUAL_OUTBOUND_ROOTS` with an approved staging directory. Every external call must also supply `confirm_upload=true`. Do not configure production screenshot directories as outbound roots. Local tools use the existing read roots. See USAGE.md for limits and current gaps.
 
@@ -259,7 +265,7 @@ Devices shows Tailscale presence for matching Tailscale addresses and checks the
 
 GitLab pipeline event summaries include a bounded pipeline ID, short commit SHA, duration, individual completed-job durations, and failed job names when GitLab supplies them. The full job trace remains in GitLab; the monitor does not store raw CI logs.
 
-Feature-branch pushes use the B19CL3PC runner for `validate-branch`. Newer pushes automatically cancel obsolete branch validation and preview jobs. `CI-Validate.ps1` measures npm restore, package checks, an actual read-only MCP tool call, and headless tests. It uploads `ci-evidence/validation.json` and a JUnit test report, including on failure. A commit labeled `[preview-build]` also requests `CI-Preview.ps1`, which builds a temporary ZIP and installer and checks their sizes and SHA-256 hashes. Its `ci-evidence/preview.json` report and verified packages remain temporary GitLab artifacts. These jobs reuse pinned CI tools and never change installed Nexus versions. `release` on `main` is non-interruptible and remains the only job that publishes GitLab releases and updates the GitHub mirror. A branch preview is not a release or an update signal.
+Feature-branch pushes use the B19CL3PC runner for `validate-branch`. Newer pushes automatically cancel obsolete branch validation and preview jobs. `CI-Validate.ps1` measures npm restore, package checks, an actual read-only MCP tool call, and headless tests. It uploads `ci-evidence/validation.json` and a JUnit test report, including on failure. A commit labeled `[preview-build]` also requests `CI-Preview.ps1`, which builds a temporary ZIP and installer and checks their sizes and SHA-256 hashes. Its `ci-evidence/preview.json` report and verified packages remain temporary GitLab artifacts. These jobs reuse pinned CI tools and never change installed Nexus versions. Main pushes validate without publication. After explicit owner approval, run a main web/API pipeline with `NEXUS_PUBLISH_RELEASE=1` and manually start `release` after validation succeeds. This non-interruptible job remains the only release publisher and GitHub mirror updater. A branch preview is not a release or an update signal.
 
 | ![Inbox](docs/screenshots/inbox-light.png) | ![Devices](docs/screenshots/devices-light.png) |
 
@@ -279,7 +285,7 @@ Feature-branch pushes use the B19CL3PC runner for `validate-branch`. Newer pushe
 
 The screenshots show a particular local run; counts and health differ on each machine. [UI provenance](monitor-ui/PROVENANCE.md) describes the reused components.
 
-`SharedHarness-Monitor` starts the hidden runtime at user sign-in and restarts an unexpected server exit after three seconds. It supplies the local API, webhooks, peer mail and updates. Status checks continue to use the loopback API. An intentional stop suppresses recovery for that stop while preserving the next sign-in task:
+`SharedHarness-Monitor` starts the native windowless monitor supervisor at user sign-in. The supervisor restarts an unexpected server exit after three seconds. Monitor.ps1 is a compatibility entry point for the native controls. It supplies the local API, webhooks, peer mail and updates. Status checks continue to use the loopback API. An intentional stop suppresses recovery for that stop while preserving the next sign-in task:
 
 ```powershell
 .\Monitor.ps1 Stop
@@ -316,7 +322,7 @@ Jev-backed requests can send task descriptions, selected control state and excer
 
 ## Updates and rollback
 
-In the desktop app, open **Updates** and select **Update now**. Nexus displays the download progress, verifies the release checksum, then opens the Windows Setup wizard. Continue there to see installation progress. If Windows blocks access to the verified Nexus monitor task, choose **Run as administrator** in Setup to retry that step and approve the Windows prompt. The rest of setup uses the original Windows account. Manual installer diagnostics are in `%LOCALAPPDATA%\Nexus\manual-update.log`.
+In the desktop app, open **Updates** and select **Update now**. Nexus displays the download progress, verifies the release checksum, then opens the Windows Setup wizard. Manual and automatic updates share a verified installer cache. If a GitLab token is saved, Nexus tries GitLab before GitHub. A slow transfer can continue without a fixed total deadline; a 60-second read stall triggers a retry. Interrupted downloads retain checksum-specific partial bytes and resume using HTTP Range when the server supports it. A server that ignores Range requires a fresh download; checksum failures discard the invalid file. Continue there to see installation progress. If Windows blocks access to the verified Nexus monitor task, choose **Run as administrator** in Setup to retry that step and approve the Windows prompt. The rest of setup uses the original Windows account. Manual installer diagnostics are in `%LOCALAPPDATA%\Nexus\manual-update.log`.
 
 To roll back, choose an older release in **Versions**. A rollback turns off automatic updates so the newer release is not immediately reinstalled. Reconnect agents after the upgrade or rollback to use the updated tools. Source and ZIP deployments are updated separately from the installer-managed app.
 

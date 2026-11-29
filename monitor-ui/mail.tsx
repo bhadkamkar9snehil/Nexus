@@ -28,6 +28,15 @@ export function Chip({ children, active = false }: { children: string; active?: 
   return <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium', active ? 'bg-success-soft text-success' : 'bg-surface-3 text-muted-foreground')}>{children}</span>;
 }
 
+// Read-only polling never overlaps requests or publishes a response after the view changes.
+export function usePoll(path:string,ms:number,onData:(value:any)=>void,onError:(error:unknown)=>void=()=>{},revision?:unknown){
+  useEffect(()=>{
+    let stopped=false,timer:ReturnType<typeof setTimeout>;
+    const poll=async()=>{try{const value=await api(path);if(!stopped)onData(value);}catch(e){if(!stopped)onError(e);}finally{if(!stopped)timer=setTimeout(poll,ms);}};
+    void poll();return()=>{stopped=true;clearTimeout(timer);};
+  },[path,ms,revision]);
+}
+
 /** Computers known to this Nexus, refreshed every five seconds. */
 export function usePeerInfo<View extends 'devices' | 'inbox' = 'devices'>(view?: View) {
   const [info, setInfo] = useState<(View extends 'inbox' ? InboxPeerInfo : Info) | null>(null);
@@ -35,11 +44,7 @@ export function usePeerInfo<View extends 'devices' | 'inbox' = 'devices'>(view?:
   const reload = useCallback(async () => {
     try { setInfo(await api(view === 'inbox' ? '/api/peers?view=inbox' : '/api/peers')); setError(''); } catch (e) { setError((e as Error).message); }
   }, [view]);
-  useEffect(() => {
-    void reload();
-    const timer = setInterval(reload, 5000);
-    return () => clearInterval(timer);
-  }, [reload]);
+  usePoll(view === 'inbox' ? '/api/peers?view=inbox' : '/api/peers',5000,v=>{setInfo(v);setError('');},e=>setError((e as Error).message));
   return { info, error, reload };
 }
 

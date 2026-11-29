@@ -42,6 +42,14 @@ try {
             if ($LASTEXITCODE -ne 0) { throw 'npm dependency restore failed' }
         } finally { Pop-Location }
     }
+    Invoke-ValidationStep 'complexity-audit' {
+        & git fetch --no-tags origin $env:CI_DEFAULT_BRANCH
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch complexity baseline' }
+        $baseline = & git merge-base HEAD FETCH_HEAD
+        if ($LASTEXITCODE -ne 0 -or -not $baseline) { throw 'Cannot resolve complexity baseline' }
+        & node (Join-Path $root 'tools/complexity/audit.mjs') --ref HEAD --base $baseline --gate
+        if ($LASTEXITCODE -ne 0) { throw 'Complexity audit failed; inspect the job trace' }
+    }
     Invoke-ValidationStep 'package-check' {
         $packageArgs=@();if($Regression){$packageArgs+= '-Regression'}
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Test-Package.ps1') @packageArgs

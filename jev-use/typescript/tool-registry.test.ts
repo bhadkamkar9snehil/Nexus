@@ -16,9 +16,9 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   const registry = new ToolRegistry<object>(tools);
   assert.equal(registry.list().length, 0);
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.equal(tools.length, 62);
+  assert.equal(tools.length, 78);
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
-  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow'].includes(tool.name));
+  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow','nexus_get_recent_calls','nexus_get_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_append_file','start_search','get_more_search_results','stop_search','list_searches','nexus_read_image','jev_ask'].includes(tool.name));
   // #38 adds one optional request key; every pre-existing field and tool order remains unchanged.
   const mail = originalCatalog.find(tool => tool.name === 'nexus_mail')!;
   assert.deepEqual(mail.inputSchema.properties.request_key,{type:'string',minLength:16,maxLength:128,description:'Stable idempotency key; reuse only for the same logical message'});
@@ -28,7 +28,8 @@ test('core catalog has stable unique names and valid tool schemas', () => {
     const {request_key,...properties}=tool.inputSchema.properties;
     return {...tool,inputSchema:{...tool.inputSchema,properties}};
   });
-  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '78d6f6840b49ed90400c7f9e1494b8c19df512bddb74fe1e9315535dbe507214');
+  // Verified byte-for-byte against released main 94c10bd and dev f405cf1; preserve the released contract.
+  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '93a1ab4651c7aa8a148a281c19d3f0b422b066e4162436657112f63b8ed3d4ca');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);

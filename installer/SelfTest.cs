@@ -18,6 +18,9 @@ internal static class SelfTest
             throw new Exception("Updater elevation policy regression.");
         var args = Windows.Arguments("node.exe \"C:\\Program Files\\Nexus\\monitor.mjs\" extra");
         if (args is not ["node.exe", @"C:\Program Files\Nexus\monitor.mjs", "extra"]) throw new Exception("Windows argument parsing failed.");
+        TestMonitorLifecycle();
+        RecoverySelfTest.Run();
+        AutoUpdaterSelfTest.Run();
         using var process = Process.GetCurrentProcess();
         using var identity = WindowsIdentity.GetCurrent();
         if (Windows.ProcessOwner(process.SafeHandle) != identity.User?.Value) throw new Exception("Windows process owner lookup failed.");
@@ -53,4 +56,28 @@ internal static class SelfTest
             Directory.Delete(working);
         }
     }
+
+    private static void TestMonitorLifecycle()
+    {
+        var testRoot = @"C:\Fixture\Nexus";
+        var native = Path.Combine(testRoot, "Nexus.UpdateHelper.exe");
+        if (MonitorInstallation.MonitorTaskRoot(native, ["task", "monitor-run"]) != testRoot ||
+            MonitorInstallation.MonitorTaskRoot(native, ["task", "auto-update"]) is not null ||
+            MonitorInstallation.MonitorTaskRoot("Nexus.UpdateHelper.exe", ["task", "monitor-run"]) is not null ||
+            MonitorInstallation.MonitorTaskRoot("powershell.exe", ["task", "-NoProfile", "-File", Path.Combine(testRoot, "Monitor.ps1"), "Run"]) != testRoot)
+            throw new Exception("Native and legacy monitor task identity regression.");
+        using (var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-t 127.0.0.1")
+            { UseShellExecute = false, CreateNoWindow = true })!)
+        {
+            try
+            {
+                using (var job = MonitorSupervisor.CreateKillJob())
+                    if (!MonitorSupervisor.AssignProcessToJobObject(job, child.SafeHandle))
+                        throw new Exception("Monitor job assignment failed.");
+                if (!child.WaitForExit(5000)) throw new Exception("The monitor job did not stop its child.");
+            }
+            finally { if (!child.HasExited) child.Kill(); }
+        }
+    }
+
 }

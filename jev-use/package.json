@@ -28,6 +28,7 @@
     "sharp": "0.35.5",
     "tailwind-merge": "3.4.0",
     "unpdf": "1.6.2",
+    "yaml": "2.8.2",
     "zod": "4.2.1"
   },
   "devDependencies": {

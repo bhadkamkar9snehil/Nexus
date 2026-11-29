@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Bell, Search, Settings2 } from 'lucide-react';
 import { Button } from './upstream/button';
 import { cn } from './utils';
-import { Kind, Msg, Peer, Summary, api, describe, field, peerStatus, time, usePeerInfo } from './mail';
+import { Kind, Msg, Peer, Summary, api, describe, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
 import { RichMessage } from './rich-message';
 import {useWorkspace,WorkspaceInspector} from './agent-workspace';
 import {ExecutionView,relatedRuns} from './execution-flow';
@@ -213,7 +213,7 @@ type Outbox={queues:{peer:string;depth:number;oldestAt:number;nextAttemptAt:numb
 function OutboxPanel({close}:{close:()=>void}){
  const [receiptHistory,setReceiptHistory]=useState<{id:string;history:ProcessingHistory[]}|null>(null);
  const [data,setData]=useState<Outbox|null>(null),[before,setBefore]=useState<number|null>(null),[error,setError]=useState(''),[revision,refresh]=useState(0);
- useEffect(()=>{let stopped=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const r=await api('/api/mail/outbox'+(before?'?before='+before:''));if(!stopped){setData(r);setError('');}}catch(e){if(!stopped)setError((e as Error).message);}finally{if(!stopped)timer=setTimeout(poll,2500);}}void poll();return()=>{stopped=true;clearTimeout(timer);};},[before,revision]);
+ usePoll('/api/mail/outbox'+(before?'?before='+before:''),2500,r=>{setData(r);setError('');},e=>setError((e as Error).message),revision);
  const control=(id:string,action:'cancel'|'retry')=>{void api('/api/mail/'+action,{id}).then(()=>refresh(n=>n+1)).catch(e=>setError(e.message));};
  return <section className="min-w-0 border bg-canvas p-4 space-y-4">
   <header className="flex items-center justify-between gap-3"><h2 className="text-base font-semibold">Outgoing delivery</h2><button className="underline text-sm" onClick={close}>Back to inbox</button></header>
@@ -239,7 +239,7 @@ type ProcessingHistory={seq:number;state:string;generation:number;at:number;evid
 type ProcessingView={rows:ProcessingRow[];history?:ProcessingHistory[];cursors:{agent:string;seq:number;generation:number}[];legacyHistoryBefore:number;nextBefore:number|null;consumers:{agent:string;enabled:number;replay_safe:number}[]};
 function ProcessingPanel({close}:{close:()=>void}){
  const [data,setData]=useState<ProcessingView|null>(null),[error,setError]=useState(''),[before,setBefore]=useState<number|null>(null),[selected,setSelected]=useState(''),[agent,setAgent]=useState('@inbox'),[token,setToken]=useState(''),[safe,setSafe]=useState(false),[evidence,setEvidence]=useState(''),[revision,refresh]=useState(0);
- useEffect(()=>{let cancelled=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const r=await api('/api/mail/consumption'+(selected?'?id='+encodeURIComponent(selected):before?'?before='+before:''));if(!cancelled)setData(r);}catch(e){if(!cancelled)setError((e as Error).message);}finally{if(!cancelled)timer=setTimeout(poll,2500);}}void poll();return()=>{cancelled=true;clearTimeout(timer);};},[selected,before,revision]);
+ usePoll('/api/mail/consumption'+(selected?'?id='+encodeURIComponent(selected):before?'?before='+before:''),2500,setData,e=>setError((e as Error).message),revision);
  const configure=(enabled:boolean,rotate=false)=>{setToken('');setError('');void api('/api/mail/consumer',{agent,enabled,replaySafe:safe,rotate}).then(r=>{setToken(r.token??'');refresh(n=>n+1);}).catch(e=>setError(e.message));};
  const resolve=(id:string,state:'processed'|'failed')=>{void api('/api/mail/resolve',{recordId:id,state,evidence}).then(()=>{setEvidence('');refresh(n=>n+1);}).catch(e=>setError(e.message));};
  return <section className="border bg-canvas p-4 space-y-4 text-sm">

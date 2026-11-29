@@ -476,7 +476,7 @@ function MarkdownBlock({ text }: { text: string }) {
         i++;
       }
       out.push(
-        <div key={k++} className="scrollbar-thin my-2 overflow-x-auto rounded-lg border">
+        <div key={k++} className="nexus-scroll my-2 border" role="region" aria-label="Message table" tabIndex={0}>
           <table className="w-full border-collapse text-left text-xs">
             <thead className="bg-surface-2 text-muted-foreground">
               <tr>{headers.map((cell, ci) => <th key={ci} style={{ textAlign: aligns[ci] as any }} className="border-b px-2.5 py-1.5 font-medium">{renderInline(cell)}</th>)}</tr>

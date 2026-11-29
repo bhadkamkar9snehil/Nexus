@@ -4,9 +4,9 @@ User brief2026-11-13: preserve Chitragupta's themes/components; improve monitori
 
 Reference collection project45: filtered runs (eos-v2-21), dark deployment monitoring (eos-v2-74), retail column metrics (aps-grid-retail-kpis-column-metrics-light). Inherit filter density, inline duration encoding and metric strips, not their domain data or colours. Supplied before-state screenshots archived at commit80793b67.
 
-Overview uses six compact measured instruments. Activity bars have hourly buckets; pass raster represents finished calls; duration ticks encode actual sample distribution; decision bars show calls; token split shows input/output composition; spend bars compare actual per-tool estimate. No invented budget, trend percentage or targets. Workload composition and duration histogram use the same recorded window.
+Command centre uses a six-column metric strip at desktop widths, time-range and status controls, a dense recent-runs table, and adjacent runtime checks and workload summaries. Metrics and charts share the selected time range; status shortcuts filter the table. Pause freezes the run records and range clock, not the service.
 
-Runs have a380px maximum internally scrolling body, sticky labels/filter controls, local column predicates, sorting and10/20/50-row pagination. A row opens readable labeled details. Search, filters and sort operate on the bounded server log tail. Unknown values remain missing, not zero.
+Runs use a viewport-bounded scroll body, sticky column controls, sorting and 10/20/50-row pagination (default 20). Selection opens the adjacent inspector and links to the full trace. Unknown values remain missing, not zero.
 
 Capabilities use agent registration rows, category tabs, search, a scrollable list and a readable parameter table with observed call statistics. Health uses separate monitor, startup, desktop, browser, search and Jev panels. Healthy/ready/configured/idle/attention are distinct, not synonymous with end-to-end success.
 
@@ -51,3 +51,12 @@ The current /runs endpoint remains authoritative: at most 500 local calls from t
 Density: 36px minimum shared panel headers; 3px table cell vertical padding; 6px message vertical padding; 14px prose retained. Semantic text states remain readable outside the highlighted upstream path. Independent scroll regions and narrow overlay inspectors. New graph/evidence views use the established palette.
 
 Temporary rendered checks passed: five-node/five-edge DAG, node selection, four highlighted ancestor edges, zoom/fit, standalone selection, task evidence, related operations and exclusion of unrelated trace, grouped messages, two observed parent links, light/dark captures and 1440/1024/768/390px widths. Impeccable detector and Doctor zero findings. TypeScript and package validation. No permanent new test files. Fixture screenshots only. Cross-device aggregation and full durable transition history remain outside this UI change.
+
+
+## Command centre and settings refinement
+
+Command centre places compact recorded metrics and the existing filtered run list first. Runtime health is linked from a summary of the existing observations. Execution mix is bounded and duration distribution uses half the former chart height. Missing usage is not zero; selected runs are resolved by ID against current records. Settings uses four responsive sections and keeps their drafts mounted while navigating. Mailbox settings validate whole-number limits, disable save when unchanged or unavailable, provide explicit discard and allow retry after loading fails. The existing native host bridge, retention and compaction endpoints remain authoritative. Patterns: Knowns UI settings layout, Emil interaction restraint, Impeccable density and Ponytail reuse. No new runtime dependency or polling loop.
+
+## Operational console polish
+
+The 1440x900 fixture places the run table 77 px higher with diagnostics adjacent. Settings uses compact label/control rows and links to existing fleet, device, health and update routes. Memoize stable run scopes and filtered sorts, reuse date formatters, group tool records in one pass, and keep runtime actions on existing APIs. No additional dependencies or polling. Interleaved 500-record headless Chrome benchmark (8 trials per build, fixture transport, default page size 10 before and 20 after): median ready 513 to 552 ms; median filter 56.5 to 53 ms. These are not native startup results. Focused tests cover pause/resume, scoped metrics, attention/running filters, live selection, full trace, draft retention and offline recovery. Impeccable detector returned no findings.

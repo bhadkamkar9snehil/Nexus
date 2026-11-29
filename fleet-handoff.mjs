@@ -9,11 +9,20 @@ export function ciPolicy(raw){
  if(!raw||typeof raw!=='object'||typeof raw.project!=='string'||!project.test(raw.project)||raw.project.length>200)throw Error('CI requires exact GitLab project path');
  const jobs=raw.requiredJobs??[];
  if(!Array.isArray(jobs)||jobs.length>12||jobs.some(x=>typeof x!=='string'||!x.trim()||x.length>80)||new Set(jobs).size!==jobs.length)throw Error('Invalid required CI jobs');
- return {project:raw.project,requiredJobs:jobs,repair:raw.repair===true};
+ return {project:raw.project,requiredJobs:jobs,repair:raw.repair===true,...(raw.requireMergeRequest===true?{requireMergeRequest:true}:{}),...(raw.apiRead===true?{apiRead:true,failureLogs:raw.failureLogs===true}:{})};
 }
 export function handoffInstructions({expand=false,ci=null}={}){
  if(!expand&&!ci)return '';
- return '\n\nReturn ONLY a JSON object with schema "'+handoffMarker+'", summary (string), evidence (array of strings with exact references), and nextSteps (array). Evidence must describe observed results. '+(expand?'You may propose up to four additional tasks as nextSteps with id, goal, acceptance, kind, optional role, requiredSkills, dependsOn (sibling IDs only), resources, full, review. New tasks run after this step. Existing downstream steps wait for them. Do not include new authorization. ':'Set nextSteps to []. ')+(ci?'Include ci: {project, sha, pipelineId} for the exact commit and pipeline you actually initiated or observed, in project '+ci.project+'. Nexus checks the webhook, not your assertion. ':'Omit ci.')+'\nDo not put other text outside the JSON object.';
+ return '\n\nReturn ONLY a JSON object with schema "'+handoffMarker+'", summary (string), evidence (array of strings with exact references), and nextSteps (array). Evidence must describe observed results. '+(expand?'You may propose up to four additional tasks as nextSteps with id, goal, acceptance, kind, optional role, requiredSkills, dependsOn (sibling IDs only), resources, full, review. New tasks run after this step. Existing downstream steps wait for them. Do not include new authorization. ':'Set nextSteps to []. ')+(ci?'Include ci: {project, sha, pipelineId} for the exact commit and pipeline you actually initiated or observed, in project '+ci.project+'. Nexus checks independent GitLab evidence, not your assertion. '+(ci.requireMergeRequest?'Include ci.mrIid for the matching merge request in the same project. ':'')+'Do not merge, force push, publish or deploy as part of this CI handoff. ':'Omit ci.')+'\nDo not put other text outside the JSON object.';
+}
+function parseCI(h){
+ let ci=null;
+ if(h.ci!=null){
+  const c=h.ci;if(!c||typeof c.project!=='string'||!project.test(c.project)||!sha.test(c.sha??'')||!Number.isSafeInteger(c.pipelineId)||c.pipelineId<1)throw Error('Invalid CI reference');
+  if(c.mrIid!=null&&(!Number.isSafeInteger(c.mrIid)||c.mrIid<1))throw Error('Invalid merge request IID');
+  ci={project:c.project,sha:c.sha,pipelineId:c.pipelineId,...(c.mrIid?{mrIid:c.mrIid}:{})};
+ }
+ return ci;
 }
 export function parseHandoff(answer){
  if(typeof answer!=='string'||answer.length>60000)throw Error('Invalid handoff length');
@@ -33,11 +42,7 @@ export function parseHandoff(answer){
   if(!Array.isArray(deps)||deps.length>3||deps.some(d=>!id.test(d))||new Set(deps).size!==deps.length)throw Error('Invalid child dependencies');
   return {id:s.id,goal:string(s.goal,6000,'child goal'),acceptance:string(s.acceptance,2000,'child acceptance'),kind:s.kind,role:s.role,requiredSkills:s.requiredSkills,dependsOn:deps,resources:s.resources??[],full:s.full===true,review:s.review===true};
  });
- let ci=null;
- if(h.ci!=null){
-  const c=h.ci;if(!c||typeof c.project!=='string'||!project.test(c.project)||!sha.test(c.sha??'')||!Number.isSafeInteger(c.pipelineId)||c.pipelineId<1)throw Error('Invalid CI reference');
-  ci={project:c.project,sha:c.sha,pipelineId:c.pipelineId};
- }
+ const ci=parseCI(h);
  return {schema:handoffMarker,summary,evidence,nextSteps,ci};
 }
 export function pipelineEvidence(events,reference,policy){
@@ -47,9 +52,11 @@ export function pipelineEvidence(events,reference,policy){
  if(!final.length)return {state:'waiting',reason:'Awaiting exact GitLab pipeline terminal event'};
  const states=new Set(final.map(e=>e.data.status));
  if(states.size!==1)return {state:'conflict',reason:'Conflicting terminal pipeline evidence'};
- const event=final.at(-1),data=event.data,jobs=data.jobs??[];
- const evidence={...reference,status:data.status,eventId:event.eventId,observedAt:event.timestamp,jobs};
+ const event=final.findLast(e=>e.data.source==='gitlab-api')??final.at(-1),data=event.data,jobs=data.jobs??[];
+ const evidence={...reference,status:data.status,eventId:event.eventId,observedAt:event.timestamp,source:data.source??'webhook',jobs};
  if(data.status!=='success')return {state:'failed',evidence,reason:'Pipeline '+data.status};
  if(policy.requiredJobs.some(name=>!jobs.some(j=>j.name===name)||jobs.some(j=>j.name===name&&j.status!=='success')))return {state:'waiting',evidence,reason:'Required successful CI job evidence missing'};
+ if(policy.requireMergeRequest&&!reference.mrIid)return {state:'failed',evidence,reason:'Required merge request reference missing'};
+ if(reference.mrIid){const mr=events.filter(e=>e.data?.kind==='merge_request'&&e.data.project===reference.project&&e.data.mrIid===reference.mrIid).sort((a,b)=>(a.data.updatedAt??0)-(b.data.updatedAt??0)).at(-1);if(!mr||mr.data.sha!==reference.sha)return {state:'waiting',evidence,reason:'Awaiting exact merge request evidence'};evidence.mergeRequest={iid:reference.mrIid,sha:reference.sha,status:mr.data.status,eventId:mr.eventId,source:mr.data.source??'webhook'};if(mr.data.status!=='opened')return {state:'waiting',evidence,reason:'Merge request is not open for review'};}
  return {state:'passed',evidence,reason:'Exact pipeline and configured jobs passed'};
 }

@@ -12,6 +12,9 @@ function inheritedProject(project:unknown){
 function checkProject(project:unknown){
  if(process.env.NEXUS_FLEET_AGENT&&(!process.env.NEXUS_FLEET_PROJECT||project!==process.env.NEXUS_FLEET_PROJECT))throw new Error('Project outside managed agent assignment');
 }
+function jobDetailPath(id:string,action:string){
+  return '/api/fleet/jobs/'+encodeURIComponent(id)+(action==='context_refresh'?'?context=refresh':'');
+}
 export function registerFleetTools(registry: ToolRegistry<ToolInvocation>) {
   registry.bind('nexus_fleet', async ({args,addUsage})=>{
     const action=args.action??'inventory';
@@ -39,15 +42,15 @@ export function registerFleetTools(registry: ToolRegistry<ToolInvocation>) {
       if(!Number.isInteger(depth)||depth<0||depth>=3)throw new Error('Delegation depth exceeded');
       path='/api/fleet/team/'+(action==='team_preview'?'preview':'submit');
       body={template:args.template,tasks:args.tasks,title:args.record_title,project,deadline:args.deadline,maxParallel:args.max_parallel,maxTokens:args.max_tokens,maxAddedSteps:args.max_added_steps,allowFullChildren:args.allow_full_children,idempotencyKey:args.idempotency_key,confirm:args.confirm,depth};
-    }else if(action==='status'){
+    }else if(['status','context_refresh'].includes(String(action))){
       if(typeof args.job_id!=='string')throw new Error('job_id required');
-      path='/api/fleet/jobs/'+encodeURIComponent(args.job_id);
+      path=jobDetailPath(args.job_id,String(action));
     }else if(action==='preview'||action==='dispatch'){
       const project=inheritedProject(args.project);
       path='/api/fleet/'+action;
       const inherited=Number(process.env.NEXUS_FLEET_DEPTH??0);
       const depth=Number.isInteger(inherited)&&inherited>=0?inherited:3;
-      body={goal:args.goal,acceptance:args.acceptance,kind:args.kind,project,expectedPolicyRevision:args.expected_policy_revision,expectedContextVersion:args.expected_context_version,resumeFrom:args.resume_from,strategy:args.strategy,target:args.target,runtime:args.runtime,model:args.model,effort:args.effort,role:args.role,requiredSkills:args.required_skills,contextChars:args.context_chars,semanticHint:args.semantic_hint,confirmSemanticUpload:args.confirm_semantic_upload,deadline:args.deadline,full:args.full,requireKnownQuota:args.require_known_quota,idempotencyKey:args.idempotency_key,confirm:args.confirm,depth};
+      body={goal:args.goal,acceptance:args.acceptance,kind:args.kind,project,expectedPolicyRevision:args.expected_policy_revision,expectedContextVersion:args.expected_context_version,resumeFrom:args.resume_from,contextFrom:args.context_from,strategy:args.strategy,target:args.target,runtime:args.runtime,model:args.model,effort:args.effort,role:args.role,requiredSkills:args.required_skills,contextChars:args.context_chars,semanticHint:args.semantic_hint,confirmSemanticUpload:args.confirm_semantic_upload,deadline:args.deadline,full:args.full,requireKnownQuota:args.require_known_quota,idempotencyKey:args.idempotency_key,confirm:args.confirm,depth};
     }else if(action!=='inventory')throw new Error('Unsupported fleet action');
     const response=await fetch(base+path,{method:body?'POST':'GET',headers:body?{'Content-Type':'application/json','X-Nexus':'1'}:undefined,body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(45000)});
     const data=await response.json() as Record<string,unknown>;
@@ -56,7 +59,7 @@ export function registerFleetTools(registry: ToolRegistry<ToolInvocation>) {
       const project=process.env.NEXUS_FLEET_PROJECT,agent=process.env.NEXUS_FLEET_AGENT;
       const visible=(row:any)=>row?.context||row?.request?.project||row?.project?Boolean(project)&&(row.context?.project??row.request?.project??row.project)===project:row?.target===agent||row?.target?.endsWith('/'+agent);
       if(action==='jobs'&&Array.isArray(data.jobs))data.jobs=data.jobs.filter(visible);
-      if(action==='status'&&!visible(data))throw new Error('Task outside managed agent scope');
+      if(['status','context_refresh'].includes(String(action))&&!visible(data))throw new Error('Task outside managed agent scope');
     }
     return JSON.stringify(data);
   });

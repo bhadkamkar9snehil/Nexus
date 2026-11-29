@@ -23,3 +23,8 @@ tests/**/obj/
 .key-test-*/
 /installer/bin/
 /installer/obj/
+
+/tools/complexity/bin/
+/tools/complexity/obj/
+
+/Nexus.UpdateHelper.exe

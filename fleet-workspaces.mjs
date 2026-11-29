@@ -1,8 +1,9 @@
 // Execution-side protection for managed Full fleet runs. No automatic merge, push, removal, or stale-lock expiry.
+import {serialize,saveJSON} from './coordination-lock.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, rm, realpath, stat } from 'node:fs/promises';
+import {mkdir,readFile,realpath,stat} from 'node:fs/promises';
 import { join, sep, resolve } from 'node:path';
 
 const exec=promisify(execFile);
@@ -25,11 +26,8 @@ async function read(root){
   try{const x=JSON.parse(await readFile(file(root),'utf8'));if(x.schema!==1||!Array.isArray(x.entries))throw new Error('Invalid workspace ledger');return x;}
   catch(e){if(e.code==='ENOENT')return {schema:1,entries:[]};throw e;}
 }
-async function save(root,l){
-  const f=file(root),tmp=f+'.'+randomUUID()+'.tmp';await mkdir(folder(root),{recursive:true});
-  try{await writeFile(tmp,JSON.stringify(l,null,2),{mode:0o600});await rename(tmp,f);}finally{await rm(tmp,{force:true}).catch(()=>{});}
-}
-function locked(root,fn){const k=file(root),prev=locks.get(k)??Promise.resolve();const p=prev.catch(()=>{}).then(fn);locks.set(k,p);return p.finally(()=>{if(locks.get(k)===p)locks.delete(k);});}
+const save=(root,l)=>saveJSON(file(root),l);
+const locked = (root, fn) => serialize(locks, file(root), fn);
 const liveKey=(root,id)=>file(root)+'|'+id;
 function view(root,x){return {...x,state:['active','preparing'].includes(x.state)&&!live.has(liveKey(root,x.id))?'attention':x.state};}
 export async function listWorkspaces(root){return (await read(root)).entries.slice().reverse().map(x=>view(root,x));}

@@ -1,32 +1,29 @@
-import {createHash,randomUUID} from 'node:crypto';
-import {open,link,unlink,stat} from 'node:fs/promises';
-import {isAbsolute,basename} from 'node:path';
+import {basename} from 'node:path';
 import {guardPath} from './read-text-file.js';
-const MAX=256*1024;
-const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
-const check=(p:string)=>{if(typeof p!=='string'||!isAbsolute(p)||/[:]/.test(p.slice(2)))throw new Error('Absolute regular file path required');};
+import {readBounded,sha256,publishBytes,checkDigest} from './file-io.js';
+export const INLINE_BYTES=256*1024,FILE_BYTES=150*1024*1024;
+export function fileInput(f:any){
+ if(!f||typeof f.id!=='string'||!f.id.length||f.id.length>128||typeof f.mimeType!=='string'||!f.mimeType||f.digest?.algorithm!=='sha-256'||typeof f.digest?.value!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(f.digest.value))throw Error('Invalid file metadata or digest');
+ if(Object.keys(f).some(k=>!['id','name','mimeType','size','digest','data'].includes(k))||Object.keys(f.digest).length!==2)throw Error('Invalid file metadata fields');
+ if(f.mimeType.length>256||(f.name!==undefined&&(typeof f.name!=='string'||f.name.length>1024)))throw Error('Invalid file name or media type');
+ if(!Number.isSafeInteger(f.size)||f.size<0||f.size>FILE_BYTES||(f.data!==undefined&&typeof f.data!=='string'))throw Error('Invalid file size or data');
+ const digest=Buffer.from(f.digest.value,'base64url');
+ if(digest.length!==32||digest.toString('base64url')!==f.digest.value)throw Error('Invalid digest');
+ return {id:f.id,size:f.size,data:f.data,sha256:digest.toString('hex')};
+}
 export async function binaryTransfer(args:{action:string;path:string;data?:string;sha256?:string;size?:number;allowedRoots?:string[]}){
- const {action,path}=args;check(path);
+ const {action,path}=args;
  if(action==='download'){
   const resolved=await guardPath(path,args.allowedRoots,'NEXUS_READ_ROOTS');
-  const f=await open(resolved,'r');
-  try{const info=await f.stat();if(!info.isFile()||info.size>MAX)throw new Error('Regular file, maximum 256 KiB');
-   const b=Buffer.alloc(info.size);const result=await f.read(b,0,b.length,0);
-   const after=await f.stat();if(result.bytesRead!==b.length||after.size!==info.size||after.mtimeMs!==info.mtimeMs)throw new Error('File changed while reading');
-   return {status:'done',action,name:basename(resolved),bytes:b.length,sha256:hash(b),blob:b.toString('base64'),decisions:0};
-  }finally{await f.close();}
+  const b=await readBounded(resolved,INLINE_BYTES,'Regular file, maximum 256 KiB');
+  return {status:'done',action,name:basename(resolved),bytes:b.length,sha256:sha256(b),blob:b.toString('base64'),decisions:0};
  }
- if(action!=='upload')throw new Error('Invalid action');
- if(typeof args.data!=='string'||args.data.length>Math.ceil(MAX/3)*4||!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(args.data))throw new Error('Invalid base64 or size limit exceeded');
- const b=Buffer.from(args.data,'base64');
- if(b.length>MAX||b.toString('base64')!==args.data||args.size!==b.length||typeof args.sha256!=='string'||hash(b)!==args.sha256.toLowerCase())throw new Error('Size or SHA-256 mismatch');
+ if(action!=='upload')throw Error('Invalid action');
+ if(typeof args.data!=='string'||args.data.length>Math.ceil(INLINE_BYTES/3)*4)throw Error('Invalid base64 or size limit exceeded');
+ const b=Buffer.from(args.data,'base64'),digest=sha256(b);
+ if(b.length>INLINE_BYTES||b.toString('base64')!==args.data||args.size!==b.length||typeof args.sha256!=='string')throw Error('Size or SHA-256 mismatch');
+ checkDigest(digest,args.sha256);
  const resolved=await guardPath(path,args.allowedRoots,'NEXUS_WRITE_ROOTS',true);
- try{await stat(resolved);throw new Error('Destination exists');}catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;}
- const temp=resolved+'.nexus-'+randomUUID()+'.tmp';
- const f=await open(temp,'wx');
- try{try{await f.writeFile(b);await f.sync();}finally{await f.close();}
-  // Atomic no-overwrite publish; never replace an existing destination.
-  await link(temp,resolved);
- }finally{await unlink(temp).catch(()=>{});}
- return {status:'done',action,name:basename(resolved),bytes:b.length,sha256:hash(b),decisions:0};
+ try{await publishBytes(resolved,b);}catch(e){if((e as NodeJS.ErrnoException).code==='EEXIST')throw Error('Destination exists');throw e;}
+ return {status:'done',action,name:basename(resolved),bytes:b.length,sha256:digest,decisions:0};
 }

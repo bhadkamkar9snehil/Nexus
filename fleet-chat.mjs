@@ -1,4 +1,5 @@
 // Durable targeted owner chat batches. No provider or Hermes dependency. Single managed monitor.
+import { serialize } from './coordination-lock.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -17,7 +18,7 @@ function use(root,fn){
   return fn(db);
  }finally{db.close()}
 }
-function locked(root,fn){const k=file(root),p=(locks.get(k)??Promise.resolve()).catch(()=>{}).then(fn);locks.set(k,p);return p.finally(()=>{if(locks.get(k)===p)locks.delete(k)})}
+const locked = (root, fn) => serialize(locks, file(root), fn);
 export function batchProfile(message,peer,fleet,responder){
  if(!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false||responder.enabled===false||message.kind!=='chat'||message.task||message.result||!message.targetAgent||message.mentionStatus&&message.mentionStatus!=='resolved'||(message.hop??0)>=(responder.maxHops??6))return null;
  return fleet.profiles.find(p=>p.id===message.targetAgent&&p.enabled&&['batch','resume'].includes(p.chatMode)&&p.chatSince>0&&message.at>=p.chatSince&&['claude','codex'].includes(p.runtime))??null;

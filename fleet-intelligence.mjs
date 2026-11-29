@@ -17,7 +17,7 @@ export async function semanticRoute(root,decision,agents,request,{judge=jevRank}
  if(!request.semanticHint)return decision;
  const baseline=decision.chosen,eligible=decision.candidates.filter(c=>c.eligible).slice(0,12);
  const fallback=reason=>({...decision,semantic:{status:'fallback',reason,baseline:baseline?.address??null,selected:baseline?.address??null}});
- if(request.target)return fallback('Explicit target takes precedence');
+ if(request.target||decision.preferredTarget===baseline?.address)return fallback('Pinned or preferred target takes precedence');
  if(eligible.length<2)return fallback('Fewer than two eligible agents');
  if(process.env.NEXUS_SEMANTIC_OUTBOUND!=='1'||!request.confirmSemanticUpload)return fallback('External semantic inference not authorized');
  // Only the explicitly approved task hint and configured capability metadata leave this device.
@@ -36,6 +36,6 @@ export async function semanticRoute(root,decision,agents,request,{judge=jevRank}
   const first=judgments[0],second=judgments[1];
   if(first.probability<0.8||first.probability-second.probability<0.1)return {...fallback('Insufficient confidence or separation'),semantic:{...fallback('Insufficient confidence or separation').semantic,judgments}};
   const chosen=byId.get(first.id);
-  return {...decision,chosen,semantic:{status:'selected',baseline:baseline.address,selected:chosen.address,model:typeof answer.model==='string'?answer.model.slice(0,80):null,judgments,scope:'eligible candidates only; approved hint and capability metadata'}};
+  return {...decision,chosen,routeReason:'Jev-ranked eligible candidate (deterministic policy preserved)',semantic:{status:'selected',baseline:baseline.address,selected:chosen.address,model:typeof answer.model==='string'?answer.model.slice(0,80):null,judgments,scope:'eligible candidates only; approved hint and capability metadata'}};
  }catch{return fallback('Semantic service unavailable or malformed response')}
 }

@@ -1,6 +1,7 @@
 // One managed monitor owns this durable trigger ledger. Uses the existing fleet job IDs and executor.
+import {serialize,saveJSON,periodic} from './coordination-lock.mjs';
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile,rename,rm} from 'node:fs/promises';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {readEvents,emit} from './events.mjs';
 import {fleetJobId,fleetJob,dispatchFleetJob,previewFleetJob} from './fleet-jobs.mjs';
@@ -8,16 +9,13 @@ import {kinds} from './fleet.mjs';
 import {factorySource,factorySnapshot,importFactory,gitlabFactoryClient,factoryDoing,markFactoryDoing,factoryReport,findFactoryNote,finishFactoryIssue} from './fleet-factory.mjs';
 const file=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-triggers.json');
 const keys=new Map();
-const serial=(root,fn)=>{
- const p=keys.get(root)??Promise.resolve(),next=p.catch(()=>{}).then(fn);
- keys.set(root,next);return next.finally(()=>{if(keys.get(root)===next)keys.delete(root)});
-};
+const serial = (root, fn) => serialize(keys, root, fn);
 const id=/^[a-z0-9][a-z0-9_.-]{0,39}$/;
 const text=(v,max)=>typeof v==='string'&&v.trim()&&v.length<=max;
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const initial=()=>({schema:1,revision:0,cursor:0,rules:[],runs:[]});
 async function load(root){try{return JSON.parse(await readFile(file(root),'utf8'))}catch(e){if(e.code==='ENOENT')return initial();throw e}}
-async function save(root,state){const dest=file(root),tmp=dest+'.'+randomUUID()+'.tmp';await mkdir(join(dest,'..'),{recursive:true});try{await writeFile(tmp,JSON.stringify(state,null,2),{mode:0o600});await rename(tmp,dest)}finally{await rm(tmp,{force:true}).catch(()=>{})}}
+const save=(root,state)=>saveJSON(file(root),state);
 function field(expr,min,max){
  if(!/^[0-9*,/-]+$/.test(expr))throw Error('Invalid cron field');
  const vals=new Set();
@@ -110,7 +108,7 @@ export async function tickTriggers(root,{now=Date.now(),preview=previewFleetJob,
   if(now>=x.deadline){x.state='expired';if(x.doingPending&&!x.issueStarted)x.reason='Doing label outcome unknown; inspect GitLab issue manually';continue}
   // Wait until the named agent is eligible; no repeated model call on ambiguous delivery.
   let decision;try{decision=(await preview(root,x.request,{fetcher})).decision}catch{continue}
-  if(!decision?.chosen)continue;
+  if(!decision?.chosen){if(decision?.disposition==='escalate'){x.state='blocked';x.reason=decision.routeReason??'Operator routing decision required';}continue;}
   if(r.factory&&!x.issueStarted){if((x.doingNext??0)>now)continue;try{if(!x.doingPending){x.doingPending=true;await persist();}await markFactoryDoing(factoryClient(),x,r);x.issueStarted=true;x.doingPending=false;x.reason=undefined;await persist();}catch(e){x.doingNext=now+30000;x.reason=String(e?.message??'Cannot mark issue doing').slice(0,180);log('Factory start '+x.key+': '+x.reason);continue;}}
   x.state='dispatching';await save(root,s);
   try{const job=await dispatch(root,x.request,{execute,fetcher});x.jobId=job.id;x.jobState=job.state;x.state=['completed','failed','blocked'].includes(job.state)?job.state:'running';}
@@ -119,7 +117,7 @@ export async function tickTriggers(root,{now=Date.now(),preview=previewFleetJob,
  }
  await save(root,s);
 })}
-export function startTriggers(root,{log=()=>{},execute}={}){let busy=false;const tick=()=>{if(busy)return;busy=true;tickTriggers(root,{execute,log}).catch(e=>log('Fleet trigger: '+e.message)).finally(()=>busy=false)};const timer=setInterval(tick,5000);timer.unref();tick();return()=>clearInterval(timer)}
+export function startTriggers(root,{log=()=>{},execute}={}){return periodic(()=>tickTriggers(root,{execute,log}),5000,e=>log('Fleet trigger: '+e.message))}
 
 // A note POST can succeed even when its response is lost. Persist the intent
 // first and reconcile the exact note instead of repeating an uncertain write.

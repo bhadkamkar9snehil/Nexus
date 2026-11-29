@@ -1,9 +1,9 @@
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID, createHash } from 'node:crypto';
-import {principal,taskMeta} from './task-state.mjs';
+import {principal,taskMeta,taskBase,liveSession,reconcileSession,stopSession} from './task-state.mjs';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 
 type SessionState = {
@@ -18,31 +18,16 @@ const MAX_LINE_COUNT = 200;
 const MAX_RESPONSE_CHARS = 64 * 1024;
 const WAIT_CAP = 3000;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const base = () => process.env.NEXUS_TERMINAL_DIR ??
-  join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Nexus', 'terminal-sessions');
+const base = taskBase;
 const workDir = (id: string) => join(base(), id);
 const validId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
 const whole = (n: unknown, min: number, max: number): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max;
-const live = (state: SessionState) => ['starting', 'running'].includes(state.status);
+const live = liveSession;
 
 async function stateById(id: string): Promise<SessionState> {
   if (!validId(id)) throw new Error('Invalid session_id');
-  const state = JSON.parse(await readFile(join(workDir(id), 'state.json'), 'utf8')) as SessionState;
-  return live(state) ? reconcile(state) : state;
-}
-// A live worker touches its heartbeat file every ~2 s. A live-looking session whose heartbeat is stale was lost
-// (crash, kill, PID reuse): record that instead of reporting it running forever. Output already written is kept.
-const HEARTBEAT_STALE_MS = 10000;
-async function reconcile(state: SessionState): Promise<SessionState> {
-  const folder = workDir(state.session_id);
-  const last = await stat(join(folder, 'heartbeat')).then(s => s.mtimeMs, () => state.started_at);
-  if (Date.now() - last <= HEARTBEAT_STALE_MS) return state;
-  const lost: SessionState = { ...state, status: 'error', ended_at: Date.now(),
-    error: 'Worker stopped unexpectedly; output written so far is kept. The command process may still be running: check list_processes.' };
-  const temp = join(folder, `state.${randomUUID()}.tmp`);
-  await writeFile(temp, JSON.stringify(lost)).then(() => rename(temp, join(folder, 'state.json'))).catch(() => rm(temp, { force: true }));
-  return lost;
+  return await reconcileSession(workDir(id)) as SessionState;
 }
 async function allStates(): Promise<SessionState[]> {
   try {
@@ -254,16 +239,12 @@ export async function listSessions() {
   })), decisions: 0 };
 }
 export async function terminalTaskState(id:string){return stateById(id);}
-export async function requestSessionStop(id:string){
- const state=await stateById(id).catch(()=>null);
- if(!state||live(state))await writeFile(join(workDir(id),'stop'),'',{flag:'w'});
-}
 export async function forceTerminate(args: SessionSelector) {
   validateSelector(args);
   let session = await resolveSession(args);
   if (!live(session)) return { status: 'done', session_id: session.session_id,
     pid: session.pid, state: session.status, already_finished: true, decisions: 0 };
-  await writeFile(join(workDir(session.session_id), 'stop'), '', { flag: 'w' });
+  await stopSession(workDir(session.session_id));
   const deadline = Date.now() + 3000;
   while (Date.now() < deadline) {
     await delay(100);

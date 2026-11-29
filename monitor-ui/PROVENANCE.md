@@ -3,9 +3,9 @@
 Visual authority: private GitLab `ssm/Chitragupta` (project 7), commit `3094d86ed0a3dcfa7745dabbd2b0e5b40adfc328`, retrieved 2026-11-12.
 
 The files under `upstream/` are original source snapshots:
-- `globals.css` ← `l1-ui/app/globals.css`: complete light/dark OKLCH tokens, normalized accent hues, type sizes, scrollbar, focus and reduced-motion rules; unmodified.
+- `globals.css` ← `l1-ui/app/globals.css`: complete light/dark OKLCH tokens, normalized accent hues, type sizes, scrollbar, focus and reduced-motion rules; Nexus-specific collaboration and timeline styling added.
 - `viz.tsx` ← `l1-ui/components/ui/viz.tsx`: original Panel, IconTile, Legend and SegmentBar implementations; unmodified and imported directly.
-- `button.tsx` ← `l1-ui/components/ui/button.tsx`: original Radix/CVA button implementation; unmodified and imported directly.
+- `button.tsx` ← `l1-ui/components/ui/button.tsx`: original Radix/CVA button implementation; Nexus removes decorative transitions and press scaling.
 - `shell.tsx` ← `l1-ui/components/console/shell.tsx`: reference snapshot, not compiled. Harness navigation adapts its exact class strings and dimensions in app.tsx; product routes/content differ.
 
 The source project's `@/lib/utils` import resolves to a local clsx/tailwind-merge helper with the same behavior. The harness uses React 19.2.4, Lucide 0.563.0 and Tailwind 4.1.18, matching the reference UI. Geist/Geist Mono variable Latin fonts are packaged locally via Fontsource (SIL OFL notices in dist), rather than Next's Google font build fetch. The same seven accent swatches, CSS colour derivation, saved theme key and query-string light/dark support are retained.
@@ -19,3 +19,5 @@ Rebuild: `node monitor-ui/build.mjs`. Commit dist assets so deployments need no 
 Devices & agents ([Nexus #21](http://100.110.236.122:8080/ssm/shared-computer-use/-/work_items/21)) adapts the searchable queue, compact status metadata, adjacent conversation workspace, and mobile back navigation from Chitragupta project 7, `l1-ui/components/console/inbox.tsx`. Nexus uses its own peer permissions, mailbox and pairing APIs. Ticket filters, helpdesk workflow, and source APIs are specific to Chitragupta.
 
 The 2026-11-13 operating upgrade follows the original component/theme authority and the owner's requested density. Reference collection `root/ui-reference-images` (45): `eos-v2-21-runs-filtered-grid.jpg` for sticky filters and inline duration bars; `eos-v2-74-dark-deployment-monitoring.jpg` for compact instrumentation; `aps-grid-retail-kpis-column-metrics-light.png` for metric strips and column-local filters. Domain data and foreign palettes were not copied. Supplied before-state screenshots were archived at reference commit `80793b67c79db048c204b2c2d9f1a9e80388373c` and indexed in COMPONENTS.md. Current design behavior is in operations-design.md; README screenshots are rendered from the shipped harness, not mocks.
+
+The 2026-11-29 interaction pass adapts the shared time-axis pattern from Knowns UI (https://knowns-ui.com/docs/trace-waterfall) and motion restraint from Emil Kowalski (https://github.com/emilkowalski/skills). No foreign component source or runtime dependency is imported. See DESIGN.md and #94/#59 for verification.

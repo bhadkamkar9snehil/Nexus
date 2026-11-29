@@ -1,4 +1,4 @@
-import { choice, TypeSafeClient } from '@typesafe-ai/sdk';
+import { choice, noul, TypeSafeClient } from '@typesafe-ai/sdk';
 
 import {
   chooseMock,
@@ -22,25 +22,34 @@ export type ProviderChoice = Readonly<{
   selectedId: string;
   confidence: number;
   probabilities: Readonly<Record<string, number>>;
-  model?: string;
+  model?: string; fit?: number;
   usage?: { input_tokens: number; output_tokens: number };
 }>;
+
+function readFit(question:string|undefined,answer:unknown):{fit?:number}{
+  if(!question)return {};
+  const a=answer as {type?:string;noul?:number}|undefined;
+  const p=a?.noul;
+  if(a?.type!=='noul'||typeof p!=='number'||!Number.isFinite(p)||p<0||p>1)throw Error('Invalid relevance probability');
+  return {fit:p};
+}
 
 export async function chooseBoundedWithTypeSafe(
   client: TypeSafeClientLike,
   goal: string,
   observation: Readonly<Record<string, unknown>>,
-  criteria: Readonly<Record<string, string>>
+  criteria: Readonly<Record<string, string>>, fitQuestion?: string
 ): Promise<ProviderChoice> {
   const response = await client.systemOne({
     state: {
       observation: JSON.stringify(observation),
     },
     questions: {
-      candidate: choice(goal, { ...criteria }),
+      candidate: choice(goal, { ...criteria }), ...(fitQuestion?{fits:noul(fitQuestion)}:{})
     },
   });
   const answer = response.answers.candidate;
+  const fit=readFit(fitQuestion,response.answers.fits);
   if (answer.type !== 'choice') throw new Error('Jev returned the wrong answer type');
   if (!Object.hasOwn(criteria, answer.choice)) {
     throw new Error(`Jev selected unknown candidate: ${answer.choice}`);
@@ -64,7 +73,7 @@ export async function chooseBoundedWithTypeSafe(
     selectedId: answer.choice,
     confidence: answer.confidence,
     probabilities: Object.freeze(probabilities),
-    usage: response.usage,
+    usage: response.usage,...fit,
     ...(model ? { model } : {}),
   });
 }

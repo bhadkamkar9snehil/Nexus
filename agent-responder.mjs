@@ -2,6 +2,7 @@
 // computer's agent (Claude Code, else Codex) in the relevant workspace with full live-session visibility, and send its answer back.
 // Safeguards against loops and runaway cost: only paired enabled peers, chat only, a hop counter (default 6), the reply
 // "NO_REPLY" ends a conversation, one agent run per peer at a time, and a timeout.
+import {periodic} from './coordination-lock.mjs';
 import { execFile, spawn } from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption} from './peer-consumption.mjs';
@@ -99,9 +100,9 @@ async function agentCommand(config) {
   return { command: codex, args: codexArgs };
 }
 
-function run({ command, args, format, input }, prompt, timeoutMs, { cwd = homedir(), trace, parentSpanId, agentId, depth, jobId, project,lineage,localJobId } = {}) {
+function run({ command, args, format, input }, prompt, timeoutMs, { cwd = homedir(), trace, parentSpanId, agentId, depth, jobId, project,lineage,localJobId,workspaceScope } = {}) {
   return new Promise((resolve) => {
-    const env = { ...process.env, NEXUS_RESPONDER: '1', NEXUS_TRACE_ID: trace, NEXUS_PARENT_SPAN_ID: parentSpanId, ...(agentId?{NEXUS_FLEET_AGENT:agentId,NEXUS_FLEET_DEPTH:String(depth??0),NEXUS_FLEET_JOB_ID:localJobId??jobId??'',NEXUS_FLEET_PROJECT:project??'',NEXUS_WORKFLOW_ID:lineage?.workflowId??'',NEXUS_WORKFLOW_STEP_ID:lineage?.stepId??'',NEXUS_PARENT_JOB_ID:lineage?.parentJobId??''}:{}) };
+    const env = { ...process.env, NEXUS_RESPONDER: '1', NEXUS_TRACE_ID: trace, NEXUS_PARENT_SPAN_ID: parentSpanId, ...(agentId?{NEXUS_FLEET_AGENT:agentId,NEXUS_FLEET_DEPTH:String(depth??0),NEXUS_FLEET_JOB_ID:localJobId??jobId??'',NEXUS_FLEET_PROJECT:project??'',NEXUS_FLEET_WORKSPACE:workspaceScope?cwd:'',NEXUS_WORKFLOW_ID:lineage?.workflowId??'',NEXUS_WORKFLOW_STEP_ID:lineage?.stepId??'',NEXUS_PARENT_JOB_ID:lineage?.parentJobId??''}:{}) };
     const child = spawn(command, args, { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '', err = '', timedOut=false, truncated=false;
     const limit=format?1024*1024:60000;
@@ -139,7 +140,7 @@ export async function runFleetProfile(root, id, {prompt,kind='chat',deadline=nul
     const remaining=Math.floor(timeoutMs-(performance.now()-started));
     if(remaining<1000){if(lease){await finishWorkspace(root,lease.id,{note:'Deadline expired before CLI launch'});lease=null;}await slot.finish('blocked',null,'timeout');slot=null;return fail('Execution deadline expired before CLI launch');}
     launched=true;
-    const result=await run(agent,prompt,remaining,{cwd,trace,parentSpanId,agentId:id,depth,jobId,project,lineage,localJobId});
+    const result=await run(agent,prompt,remaining,{cwd,trace,parentSpanId,agentId:id,depth,jobId,project,lineage,localJobId,workspaceScope:profile.workspace});
     const state=result.failure==='quota'||result.failure==='authentication'?'blocked':result.error?'failed':'completed';
     const commitEvidence=lease?await workspaceEvidence(lease):null;
     const workspaceNote=lease?'\n\nNexus workspace record: '+lease.id+(lease.branch?' (branch '+lease.branch+')':''):'';
@@ -300,7 +301,6 @@ async function reconcileHandoffs(root){
  }
 }
 export function startConsumption(root,{log=()=>{}}={}){
- const active=new Set(),owner=randomUUID();let busy=false;
- const tick=()=>{if(busy)return;busy=true;void reconcileHandoffs(root).then(()=>tickConsumption(root,{log,active,owner})).catch(e=>log('Consumption: '+(e?.code??e?.name??'error'))).finally(()=>busy=false);};
- const timer=setInterval(tick,2000);timer.unref();tick();return()=>clearInterval(timer);
+ const active=new Set(),owner=randomUUID();
+ return periodic(async()=>{await reconcileHandoffs(root);await tickConsumption(root,{log,active,owner})},2000,e=>log('Consumption: '+(e?.code??e?.name??'error')));
 }

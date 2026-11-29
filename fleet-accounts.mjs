@@ -12,7 +12,7 @@ export function validateAccounts(raw=[]){
   return groups;
 }
 const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
-function tokens(r){
+export function reportedTokenCount(r){
   const u=r.usage;if(u?.status!=='reported'||count(u.inputTokens)===null||count(u.outputTokens)===null)return null;
   return u.inputTokens+u.outputTokens+(r.runtime==='claude'?(count(u.cacheReadTokens)??0)+(count(u.cacheCreationTokens)??0):0);
 }
@@ -27,7 +27,7 @@ export function accountSnapshot(bucket,profiles,rows,{now=Date.now(),activeRuns=
   const failures=ends.filter(r=>r.failure==='quota'||r.failure==='authentication');
   const cooldownUntil=Math.max(0,...failures.map(r=>r.at+(r.failure==='quota'?15:5)*60000));
   let reportedTokens=0,unknownUsage=0;
-  for(const r of ends){const n=tokens(r);if(n===null)unknownUsage++;else reportedTokens+=n;}
+  for(const r of ends){const n=reportedTokenCount(r);if(n===null)unknownUsage++;else reportedTokens+=n;}
   const unfinished=starts.filter(r=>!endById.has(r.id)).length;
   // A current run is separately counted as active. Unattributed/uncertain work is never treated as zero.
   unknownUsage+=Math.max(0,unfinished-activeRuns)+legacy.length;

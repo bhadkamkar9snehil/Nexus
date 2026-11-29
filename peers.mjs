@@ -1,5 +1,6 @@
 // Peer-to-peer connections between Nexus installations: no hub. Each side keeps the other's token and a per-peer
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
+import {periodic} from './coordination-lock.mjs';
 import {dueReceipts,receiptForPeer,importPeerReceipt} from './peer-consumption.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
@@ -295,9 +296,9 @@ export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={})
  }));
 }
 export function startOutbox(root,{log=()=>{}}={}){
- const tick=()=>{void tickOutbox(root).catch(e=>log('Peer outbox: '+(e?.code??e?.name??'error')));};
- let checking=false;const receiptTick=()=>{if(checking)return;checking=true;void tickProcessingReceipts(root,{log}).catch(e=>log('Receipt poll: '+(e?.code??e?.name??'error'))).finally(()=>checking=false);};
- const receipts=setInterval(receiptTick,10000);receipts.unref();const timer=setInterval(tick,2000);timer.unref();tick();receiptTick();return()=>{clearInterval(timer);clearInterval(receipts);};
+ const stop=periodic(()=>tickOutbox(root),2000,e=>log('Peer outbox: '+(e?.code??e?.name??'error')));
+ const receipts=periodic(()=>tickProcessingReceipts(root,{log}),10000,e=>log('Receipt poll: '+(e?.code??e?.name??'error')));
+ return()=>{stop();receipts()};
 }
 
 async function authenticatedPeer(root,authorization){

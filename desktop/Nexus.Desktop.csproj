@@ -11,6 +11,8 @@
     <ApplicationIcon>Assets\Nexus.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../installer/UpdateState.cs" Link="UpdateState.cs" />
+    <Compile Include="../installer/MonitorHealth.cs" Link="MonitorHealth.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3179.45" />

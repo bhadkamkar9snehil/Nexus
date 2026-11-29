@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from 'react';
-import {apiUrl} from './data';
+import {usePoll} from './mail';
 import {ArrowDownToLine,Check,Copy,History,RefreshCw,RotateCcw,Webhook} from 'lucide-react';
 import {Panel} from './upstream/viz';
 import {Button} from './upstream/button';
@@ -38,7 +38,7 @@ export function UpdatesView(){
       etaSeconds:typeof e.data.etaSeconds==='number'?e.data.etaSeconds:null}
     : previous);
  };h.addEventListener('message',on);return()=>h.removeEventListener('message',on);},[load]);
- useEffect(()=>{let stop=false;const t=async()=>{try{const r=await fetch(apiUrl('/webhook-events'));if(r.ok&&!stop)Events((await r.json()).events);}catch{}};t();const i=setInterval(t,10000);return()=>{stop=true;clearInterval(i);};},[]);
+ usePoll('/webhook-events',10000,r=>Events(r.events));
  const install=async(r:Rel)=>{
   if(!r.newer&&!confirm(`Roll back to ${r.tag}${r.source?` (${sourceName(r.source)})`:''}? This turns off automatic updates.`))return;
   InstallError('');Note('');Installing({tag:r.tag,source:r.source,message:'Preparing the update',percent:null});

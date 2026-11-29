@@ -6,7 +6,8 @@ import { appendFileSync, existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { McpServer } from '@modelcontextprotocol/server';
+import { McpServer, ProtocolError } from '@modelcontextprotocol/server';
+import {createFiles,FILES,filesCapability} from './files-extension.js';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 import { attachEvents } from './events-extension.js';
@@ -166,18 +167,38 @@ const skills = await loadSkills(join(root, 'skills'), { cacheHint: { ttlMs: 300_
   .catch((error: unknown) => { console.error('WARNING: Skills over MCP is unavailable: ' + String(error)); return undefined; });
 const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://shared-harness/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool.';
 
+async function formatToolResult(name:string,output:string,metrics:any,id:string,envelope:unknown,meta:unknown){
+    if(name==='nexus_start_task'&&metrics.task_id&&supportsTasks(envelope,meta))return await taskHandle(metrics.task_id) as any;
+    if(name==='nexus_read_image'&&typeof metrics.blob==='string'){
+      const {blob,...summary}=metrics;
+      return {content:[{type:'text' as const,text:JSON.stringify(summary)},{type:'image' as const,mimeType:'image/jpeg',data:blob}]};
+    }
+    if(name==='nexus_transfer_file'&&metrics.action==='download'&&typeof metrics.blob==='string'){
+      const {blob,...summary}=metrics;
+      return {content:[{type:'text' as const,text:JSON.stringify(summary)},{type:'resource' as const,resource:{uri:'nexus-file://transfer/'+id+'/'+encodeURIComponent(metrics.name),mimeType:'application/octet-stream',blob}}]};
+    }
+    return { content: [{ type: 'text', text: output }] };
+}
+
 function createServer() {
 const registry = createCoreRegistry();
 const mcp = new McpServer({ name: 'shared-jev', version: '1.0.0' }, { capabilities: { tools: {} }, instructions: skills ? CHANNEL_INSTRUCTIONS + ' ' + SKILL_INSTRUCTIONS : CHANNEL_INSTRUCTIONS });
 const server = mcp.server;
-const FILES='io.modelcontextprotocol/files';
-server.registerCapabilities({extensions:{[FILES]:{maxInlineBytes:262144}}});
+const files=createFiles();
+server.registerCapabilities({extensions:{[FILES]:files.capabilities}});
 const fields=(obj:unknown,allowed:readonly string[])=>{if(!obj||typeof obj!=='object')return [];return allowed.filter(k=>Object.hasOwn(obj,k)).slice(0,24).map(k=>{const v=(obj as Record<string,unknown>)[k];return {name:k,type:v===null?'null':Array.isArray(v)?'array':typeof v,...(typeof v==='string'?{bytes:Buffer.byteLength(v)}:Array.isArray(v)?{count:v.length}:{})};});};
 skills?.attach(mcp);
 attachEvents(server, root);
 attachTasks(server);
 attachClaudeChannel(server, root);
-server.setRequestHandler('tools/list', async (_request,ctx) => {const envelope=ctx.mcpReq.envelope as Record<string,any>|undefined;const cap=envelope?.clientCapabilities??envelope?.['io.modelcontextprotocol/clientCapabilities']??server.getClientCapabilities();const extension=cap?.extensions?.[FILES];return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||(extension&&extension.revision===undefined))};});
+server.setRequestHandler('tools/list', async (request,ctx) => {
+ const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
+ return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension).map(t=>{
+  if(t.name!=='nexus_upload_file'||files.capabilities.upload)return t;
+  const f=t.inputSchema.properties.file;
+  return {...t,inputSchema:{...t.inputSchema,properties:{...t.inputSchema.properties,file:{...f,'x-mcp-file':{maxSize:262144},properties:{...f.properties,size:{...f.properties.size,maximum:262144}}}}}};
+ })};
+});
 server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(params.name, async () => {
   const id = randomUUID();
   const started = Date.now();
@@ -228,6 +249,9 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
   record({ status: 'running' });
   try {
     const args = params.arguments ?? {};
+    const cap=filesCapability(envelope,params._meta);
+    const fileResult=await files.call(params.name,args,cap,ctx.mcpReq.requestState());
+    if(fileResult?.resultType==='upload_required'){record({status:'blocked',ms:Math.round(performance.now()-monotonicStart),decisions:0});return fileResult as any;}
     const required = (key: string, maxLength = 2000) => {
       const value = args[key];
       if (typeof value !== 'string' || !value.trim() || value.length > maxLength) throw new Error('Invalid ' + key);
@@ -235,11 +259,10 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
     };
     const limit = args.max_steps ?? 10;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Invalid max_steps');
-    const decisionTool = ['jev_select_workflow','jev_rank_results','jev_classify_failure','jev_verify_result','jev_semantic_judge'].includes(params.name);
-    const goal = decisionTool || params.name.startsWith('visual_') || ['web_scrape', 'browser_read_page', 'jev_search_content', 'search_local', 'nexus_read_file', 'nexus_read_document', 'nexus_write_file','nexus_edit_file','nexus_transfer_file','nexus_upload_file', 'network_probe', 'find_files', 'search_status', 'map_files', 'start_process', 'nexus_start_task', 'read_process_output', 'interact_with_process', 'list_sessions', 'force_terminate', 'list_processes', 'kill_process', 'restart_application', 'restart_status', 'nexus_peers', 'nexus_mail', 'nexus_webhooks', 'nexus_events', 'nexus_time', 'nexus_fleet', 'nexus_workflow'].includes(params.name) ? '' : required('goal');
+    const goal = ['jev_browse','jev_desktop'].includes(params.name) ? required('goal') : '';
     preparationMs=Math.round(performance.now()-monotonicStart);
     const executionStart=performance.now();
-    const output = await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity });
+    const output = fileResult?.content[0]?.text ?? await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity });
     executionMs=Math.round(performance.now()-executionStart);
     let metrics;
     try { metrics = JSON.parse(output); } catch { metrics = {}; }
@@ -249,14 +272,11 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
     // Only bounded non-content visual telemetry. No image, prompt, label, path or criteria values.
     const visual = params.name.startsWith('visual_') ? { model: metrics.model==='jev-1.14.0'?metrics.model:undefined, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
     record({ status, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, visual, ...usageMetrics(decisions) });
-    if(params.name==='nexus_start_task'&&metrics.task_id&&supportsTasks(envelope,params._meta))return await taskHandle(metrics.task_id) as any;
-    if(params.name==='nexus_transfer_file'&&metrics.action==='download'&&typeof metrics.blob==='string'){
-      const {blob,...summary}=metrics;
-      return {content:[{type:'text' as const,text:JSON.stringify(summary)},{type:'resource' as const,resource:{uri:'nexus-file://transfer/'+id+'/'+encodeURIComponent(metrics.name),mimeType:'application/octet-stream',blob}}]};
-    }
-    return { content: [{ type: 'text', text: output }] };
+    if(fileResult)return fileResult as any;
+    return formatToolResult(params.name,output,metrics,id,envelope,params._meta);
   } catch (error) {
     record({ status: 'error', ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, errorType:error instanceof Error?error.name:'UnknownError', ...usageMetrics() });
+    if(error instanceof ProtocolError)throw error;
     return { isError: true, content: [{ type: 'text', text: String(error) }] };
   }
 }));

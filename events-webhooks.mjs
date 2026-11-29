@@ -3,7 +3,8 @@
 // LAN addresses included, because Nexus is meant to connect the owner's own computers (see USAGE.md).
 // MCP processes manage subscription credentials in the existing secrets file. The monitor persists delivery cursors in SQLite.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
+import {saveJSON} from './coordination-lock.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -29,29 +30,7 @@ async function readJson(path, fallback) {
     }
   }
 }
-async function writeJson(path, value) {
-  await mkdir(join(path, '..'), { recursive: true });
-  const temp = path + '.' + randomBytes(4).toString('hex') + '.tmp';
-  let committed = false;
-  try {
-    await writeFile(temp, JSON.stringify(value));
-    // On Windows, antivirus or a concurrent short-lived reader may briefly hold
-    // the old destination open. Never remove the destination before replacement.
-    for (let attempt = 0; attempt <= 6; attempt++) {
-      try {
-        await rename(temp, path);
-        committed = true;
-        return;
-      } catch (error) {
-        const code = error?.code;
-        if (!['EPERM', 'EACCES', 'EBUSY'].includes(code) || attempt === 6) throw error;
-        await sleep(20 * 2 ** attempt);
-      }
-    }
-  } finally {
-    if (!committed) await rm(temp, { force: true }).catch(() => {});
-  }
-}
+const writeJson=(path,value)=>saveJSON(path,value,0);
 const loadSubs = async (root) => await readJson(subsFile(root), { subs: {} });
 const cursorState=root=>readEventCursors(root);
 

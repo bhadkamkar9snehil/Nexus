@@ -1,9 +1,10 @@
 // Durable visual watches run only in the managed monitor (the single event writer).
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile, link } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
+import {periodic,saveJSON} from './coordination-lock.mjs';
 import { emit } from './events.mjs';
 
 const exec=promisify(execFile);
@@ -13,11 +14,7 @@ const validateId=id=>{if(!validId(id))throw new Error('Invalid watch ID');return
 const exists=async p=>{try{await stat(p);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}};
 const read=async p=>JSON.parse(await readFile(p,'utf8'));
 const get=async(p,fallback)=>{try{return await read(p);}catch(e){if(e.code==='ENOENT')return fallback;throw e;}};
-const write=async(p,v,exclusive=false)=>{
-  const tmp=p+'.'+randomUUID()+'.tmp';
-  try{await writeFile(tmp,JSON.stringify(v),{flag:'wx'});if(exclusive)await link(tmp,p);else await rename(tmp,p);}
-  finally{await rm(tmp,{force:true});}
-};
+const write=(p,v,exclusive=false)=>saveJSON(p,v,0,exclusive);
 const files=async root=>(await readdir(folder(root)).catch(e=>{if(e.code==='ENOENT')return [];throw e;})).filter(n=>n.endsWith('.watch.json')&&validId(n.slice(0,-11)));
 const configPath=(root,id)=>join(folder(root),validateId(id)+'.watch.json');
 const statePath=(root,id)=>join(folder(root),validateId(id)+'.state.json');
@@ -80,7 +77,6 @@ export async function runVisualWatches(root,{now=Date.now(),evaluate,emitEvent=e
   }
 }
 export function startVisualWatches(root,{log=()=>{}}={}){
-  let running=false;
   const evaluate=async args=>{
     const p=join(folder(root),randomUUID()+'.request.json');
     try{
@@ -89,7 +85,5 @@ export function startVisualWatches(root,{log=()=>{}}={}){
       return JSON.parse(stdout);
     }finally{await rm(p,{force:true});}
   };
-  const tick=async()=>{if(running)return;running=true;try{await runVisualWatches(root,{evaluate});}catch{log('Visual watch service failed to read state');}finally{running=false;}};
-  const timer=setInterval(tick,2000);timer.unref();
-  return ()=>clearInterval(timer);
+  return periodic(()=>runVisualWatches(root,{evaluate}),2000,()=>log('Visual watch service failed to read state'),2000);
 }

@@ -40,13 +40,14 @@ export async function profileCommand(profile,{cwd,full=false,promptFile,resumeSe
   throw new Error('Runtime adapter is not verified for unattended dispatch');
 }
 const number=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+const reportedCost=v=>Number.isFinite(v)&&v>=0&&v<=1000000?{reportedCostUsd:v}:{};
 export function parseAgentOutput(format,raw){
   try{
     if(format==='claude-json'){
       const obj=JSON.parse(raw);
       if(obj.is_error||typeof obj.result!=='string'||!obj.result.trim())return {error:'Claude returned no successful result',failure:obj.api_error_status===429||obj.api_error==='usage_limit_reached'?'quota':obj.api_error_status===401?'authentication':'runtime'};
       const u=obj.usage??{};
-      return {out:obj.result.trim(),sessionId:validSessionId(obj.session_id)?obj.session_id:null,usage:{status:obj.usage?'reported':'unknown',inputTokens:number(u.input_tokens),outputTokens:number(u.output_tokens),cacheReadTokens:number(u.cache_read_input_tokens),cacheCreationTokens:number(u.cache_creation_input_tokens),source:'claude result'}};
+      return {out:obj.result.trim(),sessionId:validSessionId(obj.session_id)?obj.session_id:null,usage:{status:obj.usage?'reported':'unknown',inputTokens:number(u.input_tokens),outputTokens:number(u.output_tokens),cacheReadTokens:number(u.cache_read_input_tokens),cacheCreationTokens:number(u.cache_creation_input_tokens),source:'claude result',...reportedCost(obj.total_cost_usd)}};
     }
     if(format==='codex-jsonl'){
       let out='',usage=null,sessionId=null,completed=false,failed=false,failure='runtime';

@@ -1,7 +1,8 @@
 // Only resume completed Nexus-owned native sessions, in their original scope.
-import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile,rename,rm,realpath} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {readFile,writeFile,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
+import {saveJSON} from './coordination-lock.mjs';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const validSessionId=v=>typeof v==='string'&&uuid.test(v);
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -16,9 +17,7 @@ async function identity(profile,cwd,project){
 export async function recordSession(root,{owner,jobId,profile,cwd,project,sessionId,full=false}){
  if(full||!validSessionId(jobId)||!validSessionId(sessionId)||!['claude','codex'].includes(profile.runtime))return false;
  const f=file(root,owner,jobId),row={schema:1,owner,jobId,...await identity(profile,cwd,project),sessionId,createdAt:Date.now()};
- await mkdir(directory(root),{recursive:true});
- const temp=f+'.'+randomUUID()+'.tmp';
- try{await writeFile(temp,JSON.stringify(row),{mode:0o600,flag:'wx'});await rename(temp,f);return true}finally{await rm(temp,{force:true}).catch(()=>{})}
+ await saveJSON(f,row,0);return true;
 }
 export async function claimSession(root,{owner,from,profile,cwd,project,jobId,full=false}){
  if(full||!validSessionId(jobId)||from===jobId)throw Error('Only read-only Nexus sessions may continue');

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
-using System.Text.Json;
 using Microsoft.Win32;
 
 namespace Nexus.Installation;
@@ -14,12 +13,6 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
     private const int InteractiveLogon = 3;
     private const int Port = 8769;
     private const string RegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{E41F1F1C-57B8-49BB-B11D-79DC2A9A0622}_is1";
-    private static readonly HttpClient Http = new(new HttpClientHandler { UseProxy = false })
-    {
-        Timeout = TimeSpan.FromSeconds(2),
-        MaxResponseContentBufferSize = 16 * 1024
-    };
-    private static readonly string PowerShell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
     private readonly WindowsIdentity identity = WindowsIdentity.GetCurrent();
     private dynamic? folder;
     private dynamic? wmi;
@@ -37,41 +30,27 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
 
     private dynamic Wmi => wmi ??= Activate("WbemScripting.SWbemLocator").ConnectServer(".", @"root\cimv2");
 
-    internal async Task TakeOverAsync(bool stopClients)
+    internal async Task TakeOverAsync(bool stopClients, bool preserveTask = false, bool sameRootOnly = false)
     {
+        sameRootOnly |= preserveTask;
         dynamic? task = FindTask();
         var currentSid = identity.User!.Value;
         var taskSid = currentSid;
         string? taskRoot = null;
         if (task is not null)
-        {
-            taskRoot = ResolveTaskRoot(task);
-            taskSid = ResolveSid((string)task.Definition.Principal.UserId);
-            if (taskSid != currentSid)
-            {
-                if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
-                    throw new UnauthorizedAccessException("The Nexus monitor task belongs to another Windows user. Administrator approval is required.");
-                if (!IsNexusRoot(taskRoot)) throw new InvalidOperationException("The other user's task does not point to a verified Nexus installation.");
-            }
-            else if (Directory.Exists(taskRoot) && !IsNexusRoot(taskRoot))
-                throw new InvalidOperationException("The existing task points to a directory that could not be verified as Nexus.");
-        }
+            (taskRoot, taskSid) = ValidateTask((object)task, sameRootOnly);
 
         var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
         if (taskRoot is not null) roots.Add(taskRoot);
-        using (var registry = Registry.CurrentUser.OpenSubKey(RegistryPath))
-        {
-            if (registry?.GetValue("InstallLocation") is string installed && Path.IsPathFullyQualified(installed) && IsNexusRoot(installed))
-                roots.Add(SetupPath.Normalize(installed));
-        }
+        if (!sameRootOnly) AddRegisteredRoot(roots);
 
         var listeners = Windows.PortOwners(Port);
-        var health = listeners.Count == 0 ? null : await ReadHealthAsync();
+        var health = listeners.Count == 0 ? null : await MonitorHealth.ReadAsync();
         if (listeners.Count > 0)
         {
             if (health is null || listeners.Count != 1 || !listeners.Contains(health.Pid))
                 throw new InvalidOperationException($"Port {Port} is held by an unverified process (PID {string.Join(", ", listeners)}). No process was stopped.");
-            if (!roots.Contains(health.Root) && !IsNexusRoot(health.Root))
+            if (!roots.Contains(health.Root) && (sameRootOnly || !IsNexusRoot(health.Root)))
                 throw new InvalidOperationException("The monitor's installation directory could not be verified.");
             roots.Add(health.Root);
         }
@@ -79,7 +58,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         var processes = new List<OwnedProcess>();
         try
         {
-            foreach (dynamic candidate in Wmi.ExecQuery("SELECT ProcessId,Name,ExecutablePath,CommandLine,CreationDate FROM Win32_Process WHERE Name='node.exe' OR Name='powershell.exe' OR Name='pwsh.exe' OR Name='Nexus.Desktop.exe'"))
+            foreach (dynamic candidate in Wmi.ExecQuery("SELECT ProcessId,Name,ExecutablePath,CommandLine,CreationDate FROM Win32_Process WHERE Name='node.exe' OR Name='powershell.exe' OR Name='pwsh.exe' OR Name='Nexus.Desktop.exe' OR Name='Nexus.UpdateHelper.exe'"))
             {
                 var name = (string)ReadProperty(candidate, "Name");
                 var arguments = Windows.Arguments(ReadProperty(candidate, "CommandLine") as string ?? "");
@@ -117,7 +96,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
             if (health is not null && !processes.Any(entry => entry.Monitor && entry.Process.Id == health.Pid))
                 throw new InvalidOperationException("The process serving the monitor could not be verified.");
 
-            await TransferAsync(task, processes);
+            await TransferAsync(task, processes, preserveTask);
         }
         finally
         {
@@ -125,7 +104,28 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         }
     }
 
-    private async Task TransferAsync(dynamic? task, List<OwnedProcess> processes)
+    private (string Root, string Sid) ValidateTask(dynamic task, bool sameRootOnly)
+    {
+        string taskRoot = ResolveTaskRoot(task);
+        string taskSid = ResolveSid((string)task.Definition.Principal.UserId);
+        var own = taskSid == identity.User!.Value;
+        if (sameRootOnly && (!own || !root.Equals(taskRoot, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("The monitor task belongs to another installation or Windows user.");
+        if (!own && !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new UnauthorizedAccessException("The Nexus monitor task belongs to another Windows user. Administrator approval is required.");
+        if ((!own || Directory.Exists(taskRoot)) && !IsNexusRoot(taskRoot))
+            throw new InvalidOperationException("The existing task does not point to a verified Nexus installation.");
+        return (taskRoot, taskSid);
+    }
+
+    private static void AddRegisteredRoot(HashSet<string> roots)
+    {
+        using var registry = Registry.CurrentUser.OpenSubKey(RegistryPath);
+        if (registry?.GetValue("InstallLocation") is string installed && Path.IsPathFullyQualified(installed) && IsNexusRoot(installed))
+            roots.Add(SetupPath.Normalize(installed));
+    }
+
+    private async Task TransferAsync(dynamic? task, List<OwnedProcess> processes, bool preserveTask)
     {
         string? backup = null;
         string? xml = null;
@@ -145,7 +145,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
                     ? Encoding.Unicode : Encoding.UTF8;
                 File.WriteAllText(backup, xml, encoding);
                 if (wasRunning) task.Stop(0);
-                Folder.DeleteTask(TaskName, 0);
+                if (!preserveTask) Folder.DeleteTask(TaskName, 0);
             }
 
             foreach (var entry in processes)
@@ -162,15 +162,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         {
             if (backup is not null && xml is not null && owner is not null)
             {
-                try
-                {
-                    dynamic? restored = FindTask();
-                    if (restored is null)
-                        restored = Folder.RegisterTask(TaskName, xml, 2, owner, null, InteractiveLogon, null);
-                    else if (!string.Equals(xml, (string)restored.Xml, StringComparison.Ordinal))
-                        throw new InvalidOperationException("A different monitor task now owns the task name.");
-                    if (wasRunning && (int)restored.State != Running) restored.Run(null);
-                }
+                try { RestoreTask(xml, owner, wasRunning); }
                 catch (Exception rollback)
                 {
                     throw new InvalidOperationException($"{original.Message} The previous task could not be restored automatically. Task backup: {backup}. {rollback.Message}", original);
@@ -180,17 +172,53 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         }
     }
 
+    private void RestoreTask(string xml, string owner, bool wasRunning)
+    {
+        dynamic? restored = FindTask();
+        if (restored is null)
+            restored = Folder.RegisterTask(TaskName, xml, 2, owner, null, InteractiveLogon, null);
+        else if (!string.Equals(xml, (string)restored.Xml, StringComparison.Ordinal))
+            throw new InvalidOperationException("A different monitor task now owns the task name.");
+        if (wasRunning && (int)restored.State != Running) restored.Run(null);
+    }
+
+    internal async Task ControlAsync(string action)
+    {
+        if (action == "stop")
+        {
+            await TakeOverAsync(stopClients: false, preserveTask: true);
+            Console.WriteLine("Monitor stopped intentionally. Sign-in startup is preserved.");
+            return;
+        }
+        if (action is "start" or "installstartup") await ProvisionAsync();
+        else if (action != "status") throw new ArgumentException("Unknown monitor action.");
+        var health = await MonitorHealth.ReadAsync();
+        if (health is null)
+        {
+            if (Windows.PortOwners(Port).Count != 0) throw new InvalidOperationException("Port 8769 belongs to an unknown process.");
+            Console.WriteLine("Monitor is stopped.");
+        }
+        else if (!health.Root.Equals(root, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("Another installation owns the monitor.");
+        else Console.WriteLine($"Monitor ready: http://127.0.0.1:8769 (PID {health.Pid})");
+    }
+
     internal async Task ProvisionAsync()
     {
         var existing = FindTask();
         if (existing is not null)
         {
-            if (!ResolveTaskRoot(existing).Equals(root, StringComparison.OrdinalIgnoreCase) ||
-                ResolveSid((string)existing.Definition.Principal.UserId) != identity.User!.Value)
-                throw new InvalidOperationException("Another installation owns the Nexus monitor. Run the interactive installer to transfer it.");
-            if ((int)existing.State != Running) existing.Run(null);
+            ValidateTask(existing, sameRootOnly: true);
+            if (IsFile((string)existing.Definition.Actions.Item(1).Path, root, "Nexus.UpdateHelper.exe"))
+            {
+                if ((int)existing.State != Running) existing.Run(null);
+            }
+            else
+            {
+                await TakeOverAsync(stopClients: false, sameRootOnly: true);
+                existing = null;
+            }
         }
-        else
+        if (existing is null)
         {
             if (Windows.PortOwners(Port).Count > 0) throw new InvalidOperationException($"Port {Port} is already in use.");
             dynamic service = Activate("Schedule.Service");
@@ -201,14 +229,16 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
             definition.Settings.DisallowStartIfOnBatteries = false;
             definition.Settings.StopIfGoingOnBatteries = false;
             definition.Settings.StartWhenAvailable = true;
+            definition.Settings.MultipleInstances = 2; // Ignore new starts.
             definition.Settings.ExecutionTimeLimit = "PT0S";
             definition.Settings.RestartCount = 999;
             definition.Settings.RestartInterval = "PT1M";
             dynamic trigger = definition.Triggers.Create(9);
             trigger.UserId = identity.Name;
             dynamic action = definition.Actions.Create(0);
-            action.Path = PowerShell;
-            action.Arguments = $"-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{Path.Combine(root, "Monitor.ps1")}\" Run";
+            action.Path = Path.Combine(root, "Nexus.UpdateHelper.exe");
+            if (!File.Exists((string)action.Path)) throw new FileNotFoundException("Native monitor helper is missing.");
+            action.Arguments = "monitor-run";
             action.WorkingDirectory = root;
             // Keep the same user able to transfer the task from a non-elevated update.
             var taskSecurity = $"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{identity.User!.Value})";
@@ -216,15 +246,22 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
             existing.Run(null);
         }
 
+        if (!await WaitHealthyAsync(TimeSpan.FromSeconds(60)))
+            throw new InvalidOperationException("The Nexus monitor did not become ready. See monitor-error.log and the scheduled task history.");
+    }
+
+    internal async Task<bool> WaitHealthyAsync(TimeSpan timeout)
+    {
         var deadline = Stopwatch.StartNew();
-        while (deadline.Elapsed < TimeSpan.FromSeconds(60))
+        while (deadline.Elapsed < timeout)
         {
-            var health = await ReadHealthAsync();
-            if (health is not null && health.Managed && health.Root.Equals(root, StringComparison.OrdinalIgnoreCase) &&
-                Windows.PortOwners(Port).SetEquals([health.Pid]) && FindTask() is { } task && (int)task.State == Running) return;
+            var health = await MonitorHealth.ReadAsync();
+            if (health is not null && health.MatchesManagedRoot(root) &&
+                Windows.PortOwners(Port).SetEquals([health.Pid]) && FindTask() is { } task && (int)task.State == Running &&
+                ResolveTaskRoot(task).Equals(root, StringComparison.OrdinalIgnoreCase)) return true;
             await Task.Delay(500);
         }
-        throw new InvalidOperationException("The Nexus monitor did not become ready. See monitor-error.log and the scheduled task history.");
+        return false;
     }
 
     private dynamic? FindTask()
@@ -240,16 +277,16 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
             throw new InvalidOperationException("The existing scheduled task is not a recognized Nexus task.");
         dynamic action = actions.Item(1);
         var path = (string)action.Path;
-        var script = MonitorScript(path, Windows.Arguments("task " + (string)action.Arguments));
-        if (script is null || !Path.IsPathFullyQualified(script) || !Path.GetFileName(script).Equals("Monitor.ps1", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("The existing scheduled task is not a recognized Nexus monitor.");
-        return SetupPath.Normalize(Path.GetDirectoryName(script)!);
+        var args = Windows.Arguments("task " + (string)action.Arguments);
+        return MonitorTaskRoot(path, args) ?? throw new InvalidOperationException("The existing scheduled task is not a recognized Nexus monitor.");
     }
 
     private static bool Matches(string name, string? executable, string[] arguments, string directory, bool stopClients)
     {
         if (stopClients && !string.IsNullOrWhiteSpace(executable) && IsUnderDirectory(executable, Path.Combine(directory, "runtime")))
             return true;
+        if (name.Equals("Nexus.UpdateHelper.exe", StringComparison.OrdinalIgnoreCase))
+            return IsFile(executable, directory, "Nexus.UpdateHelper.exe") && arguments is [_, "monitor-run"];
         if (name.Equals("Nexus.Desktop.exe", StringComparison.OrdinalIgnoreCase))
             return stopClients && IsFile(executable, directory, "Nexus.Desktop.exe");
         if (name.Equals("node.exe", StringComparison.OrdinalIgnoreCase))
@@ -272,6 +309,16 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         }
     }
 
+    internal static string? MonitorTaskRoot(string path, string[] args)
+    {
+        if (Path.IsPathFullyQualified(path) && Path.GetFileName(path).Equals("Nexus.UpdateHelper.exe", StringComparison.OrdinalIgnoreCase)
+            && args is [_, "monitor-run"])
+            return SetupPath.Normalize(Path.GetDirectoryName(path)!);
+        var script = MonitorScript(path, args);
+        return script is not null && Path.IsPathFullyQualified(script) && Path.GetFileName(script).Equals("Monitor.ps1", StringComparison.OrdinalIgnoreCase)
+            ? SetupPath.Normalize(Path.GetDirectoryName(script)!) : null;
+    }
+
     private static string? MonitorScript(string name, string[] args)
     {
         if (!new[] { "powershell.exe", "pwsh.exe" }.Contains(Path.GetFileName(name), StringComparer.OrdinalIgnoreCase)) return null;
@@ -290,7 +337,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
     }
 
     private static bool IsNexusRoot(string directory) =>
-        File.Exists(Path.Combine(directory, "Monitor.ps1")) &&
+        (File.Exists(Path.Combine(directory, "Monitor.ps1")) || File.Exists(Path.Combine(directory, "Nexus.UpdateHelper.exe"))) &&
         File.Exists(Path.Combine(directory, "monitor.mjs")) &&
         File.Exists(Path.Combine(directory, "version.mjs"));
 
@@ -305,25 +352,5 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
 
     private static object? ReadProperty(dynamic instance, string name) => instance.Properties_.Item(name, 0).Value;
 
-    private static async Task<MonitorHealth?> ReadHealthAsync()
-    {
-        try
-        {
-            using var response = await Http.GetAsync($"http://127.0.0.1:{Port}/monitor-status");
-            if (!response.IsSuccessStatusCode) return null;
-            using var document = JsonDocument.Parse(await response.Content.ReadAsStreamAsync());
-            var body = document.RootElement;
-            if (body.GetProperty("application").GetString() != "shared-computer-use-monitor") return null;
-            var directory = body.GetProperty("root").GetString();
-            if (directory is null || !Path.IsPathFullyQualified(directory)) return null;
-            return new(SetupPath.Normalize(directory), body.GetProperty("pid").GetInt32(), body.GetProperty("managed").GetBoolean());
-        }
-        catch (Exception error) when (error is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
-        {
-            return null;
-        }
-    }
-
     private sealed record OwnedProcess(Process Process, bool Monitor);
-    private sealed record MonitorHealth(string Root, int Pid, bool Managed);
 }

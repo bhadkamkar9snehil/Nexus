@@ -1,0 +1,122 @@
+using System.Text.Json.Nodes;
+
+namespace Nexus.Installation;
+
+internal static class RecoverySelfTest
+{
+    internal static void Run()
+    {
+        var parent = Path.Combine(Path.GetTempPath(), "nexus-recovery-test-" + Guid.NewGuid().ToString("N"));
+        var root = Path.Combine(parent, "installed Nexus");
+        var store = Path.Combine(parent, "snapshots");
+        try
+        {
+            Seed(root);
+            var snapshot = RecoverySnapshot.Capture(root, "1.18.4", store, null);
+            var receipt = RecoverySnapshot.Load(snapshot, root);
+            Require(receipt.MatchesPayload(root), "snapshot matches installed payload");
+            Require(!Directory.Exists(Path.Combine(snapshot, "payload", "secrets")), "no secrets in snapshot");
+            Require(!File.Exists(Path.Combine(snapshot, "payload", "monitor.log")), "no live logs in snapshot");
+            Require(!Directory.Exists(Path.Combine(snapshot, "payload", ".sessions")), "no session state in snapshot");
+            File.WriteAllText(Path.Combine(root, "VERSION"), "1.18.5");
+            File.WriteAllText(Path.Combine(root, "Nexus.Setup.exe"), "failed installer");
+            File.WriteAllText(Path.Combine(root, "secrets", "key.txt"), "updated private fixture");
+            File.WriteAllText(Path.Combine(root, "unrelated.txt"), "new user data");
+            Reject(() => RecoverySnapshot.Load(snapshot, Path.Combine(parent, "wrong root")));
+            Require(!receipt.MatchesPayload(root), "partial update detected");
+            var result = UpdateRecovery.RestoreSnapshotAsync(snapshot, root, _ => Task.FromResult(false), saved =>
+            {
+                saved.RestoreFiles(snapshot);
+                return Task.CompletedTask;
+            }).GetAwaiter().GetResult();
+            Require(result.Status == "restored-and-verified", "failed update restores previous payload");
+            Require(receipt.MatchesPayload(root), "restored file checksums verified");
+            Require(File.ReadAllText(Path.Combine(root, "secrets", "key.txt")) == "updated private fixture", "private data preserved");
+            Require(File.ReadAllText(Path.Combine(root, "unrelated.txt")) == "new user data", "unrelated file preserved");
+
+            TestRecoveryOutcome(snapshot, root);
+            TestCorruption(snapshot, root);
+            TestRetention(store, snapshot);
+            Reject(() => RecoverySnapshot.Capture(root, "1.18.4", Path.Combine(root, "nested"), null));
+            File.Delete(Path.Combine(root, "Nexus.Setup.exe"));
+            Reject(() => RecoverySnapshot.Capture(root, "1.18.4", store, null));
+            Require(!Directory.EnumerateDirectories(store, "*.partial").Any(), "failed capture did not publish partial snapshot");
+        }
+        finally { Directory.Delete(parent, true); }
+        Console.WriteLine("Native recovery snapshot tests passed.");
+    }
+
+    private static void Seed(string root)
+    {
+        foreach (var name in new[] { "Nexus.Setup.exe", "Nexus.UpdateHelper.exe", "Nexus.Desktop.exe", "VERSION",
+            @"runtime\node.exe", @"secrets\key.txt", @".sessions\state.json", "monitor.log", "payload.mjs" })
+        {
+            var file = Path.Combine(root, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, name == "VERSION" ? "1.18.4" : "fixture " + name);
+        }
+    }
+
+    private static void TestRecoveryOutcome(string snapshot, string root)
+    {
+        var result = UpdateRecovery.RestoreSnapshotAsync(snapshot, root, _ => Task.FromResult(true),
+            _ => throw new Exception("Healthy installation must not be stopped")).GetAwaiter().GetResult();
+        Require(result.Status == "previous-version-running", "no restore if previous installation remains healthy");
+        result = UpdateRecovery.RestoreSnapshotAsync(snapshot, root, _ => Task.FromResult(false),
+            _ => throw new UnauthorizedAccessException("fixture registry permission denied")).GetAwaiter().GetResult();
+        Require(result.Status == "restore-failed" && result.Error!.Contains("permission denied"), "failed recovery is reported");
+        Require(File.Exists(Path.Combine(snapshot, ".keep")), "failed recovery snapshot is protected");
+        File.Delete(Path.Combine(snapshot, ".keep"));
+    }
+
+    private static void TestCorruption(string snapshot, string root)
+    {
+        var file = Path.Combine(snapshot, "payload", "payload.mjs");
+        var original = File.ReadAllText(file);
+        File.WriteAllText(file, "corrupt snapshot");
+        Reject(() => RecoverySnapshot.Load(snapshot, root));
+        File.WriteAllText(file, original);
+        var manifest = Path.Combine(snapshot, "manifest.json");
+        var json = File.ReadAllText(manifest);
+        var changed = JsonNode.Parse(json)!;
+        changed["Hashes"]![@"..\outside.txt"] = "invalid";
+        File.WriteAllText(manifest, changed.ToJsonString());
+        Reject(() => RecoverySnapshot.Load(snapshot, root));
+        changed = JsonNode.Parse(json)!;
+        changed["Hashes"]![@"secrets\key.txt"] = "invalid";
+        File.WriteAllText(manifest, changed.ToJsonString());
+        Reject(() => RecoverySnapshot.Load(snapshot, root));
+        File.WriteAllText(manifest, json);
+        Require(File.ReadAllText(Path.Combine(root, "VERSION")) == "1.18.4", "corruption refusal left installation unchanged");
+    }
+
+    private static void TestRetention(string store, string snapshot)
+    {
+        var fixtures = Enumerable.Range(1, 3).Select(i => Path.Combine(store,
+            $"snapshot-1.18.3-20261120T0{i}0000-{Guid.NewGuid():N}")).ToArray();
+        foreach (var folder in fixtures)
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, "manifest.json"), "{}");
+        }
+        RecoverySnapshot.Protect(fixtures[0]);
+        Directory.CreateDirectory(Path.Combine(store, "user-notes"));
+        for (var i = 0; i < fixtures.Length; i++) Directory.SetCreationTimeUtc(fixtures[i], DateTime.UtcNow.AddDays(i - 4));
+        RecoverySnapshot.Prune(store);
+        Require(Directory.Exists(snapshot) && Directory.Exists(fixtures[0]) && Directory.Exists(fixtures[2]), "retain current and protected snapshots");
+        Require(!Directory.Exists(fixtures[1]), "prune oldest unprotected snapshot");
+        Require(Directory.Exists(Path.Combine(store, "user-notes")), "retain unrelated directories");
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new Exception("Recovery regression: " + message);
+    }
+
+    private static void Reject(Action action)
+    {
+        try { action(); }
+        catch (Exception error) when (error is InvalidDataException or IOException or InvalidOperationException) { return; }
+        throw new Exception("Unsafe recovery operation was accepted.");
+    }
+}

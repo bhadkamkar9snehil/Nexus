@@ -15,15 +15,16 @@ export function factorySnapshot(raw){
  if(!safePath(raw.instructionsFile)||!label(raw.doingLabel)||!label(raw.handbackLabel)||raw.doingLabel===raw.handbackLabel||!Array.isArray(raw.evaluations)||!raw.evaluations.length||raw.evaluations.length>8||raw.evaluations.some(x=>!bounded(x,300)))throw Error('Factory needs instructions file, distinct labels and 1–8 evaluation criteria');
  return {source,instructionsFile:raw.instructionsFile,doingLabel:raw.doingLabel,handbackLabel:raw.handbackLabel,closeOnSuccess:raw.closeOnSuccess===true,evaluations:raw.evaluations};
 }
-export function gitlabFactoryClient({base=process.env.NEXUS_FACTORY_GITLAB_URL,token=process.env.NEXUS_FACTORY_GITLAB_TOKEN,fetcher=fetch}={}){
+export function gitlabFactoryClient({base=process.env.NEXUS_FACTORY_GITLAB_URL,token=process.env.NEXUS_FACTORY_GITLAB_TOKEN,fetcher=fetch,timeoutMs=15000}={}){
  if(!base||!token)throw Error('Configure coordinator NEXUS_FACTORY_GITLAB_URL and NEXUS_FACTORY_GITLAB_TOKEN');
  let origin;try{origin=new URL(base)}catch{throw Error('Invalid factory GitLab URL')}
  if(!['https:','http:'].includes(origin.protocol)||origin.username||origin.password||origin.search||origin.hash)throw Error('Invalid factory GitLab URL');
  const prefix=origin.href.replace(/\/+$/,'')+'/api/v4';
- return async function api(project,path,{method='GET',body}={}){
+ return async function api(project,path,{method='GET',body,textLimit}={}){
   if(!projectPattern.test(project))throw Error('Invalid factory project');
-  const response=await fetcher(prefix+'/projects/'+encodeURIComponent(project)+path,{method,headers:{'PRIVATE-TOKEN':token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(15000)});
+  const response=await fetcher(prefix+'/projects/'+encodeURIComponent(project)+path,{method,headers:{'PRIVATE-TOKEN':token,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(timeoutMs)});
   if(!response.ok)throw Error('GitLab factory '+method+' HTTP '+response.status);
+  if(textLimit!==undefined){if(method!=='GET'||!Number.isInteger(textLimit)||textLimit<1||textLimit>65536)throw Error('Invalid bounded GitLab text read');const reader=response.body.getReader(),chunks=[];let size=0;try{while(size<textLimit){const {done,value}=await reader.read();if(done)break;const chunk=value.subarray(0,textLimit-size);chunks.push(Buffer.from(chunk));size+=chunk.length;}}finally{await reader.cancel().catch(()=>{});}return Buffer.concat(chunks).toString('utf8');}
   return response.json();
  };
 }

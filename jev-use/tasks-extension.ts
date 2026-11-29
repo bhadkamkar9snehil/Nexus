@@ -1,6 +1,6 @@
 import {ProtocolError,type Server} from '@modelcontextprotocol/server';
 import * as z from 'zod';
-import {taskMeta,validTaskId,requestTaskStop} from './task-state.mjs';
+import {taskMeta,validTaskId,requestTaskStop,HEARTBEAT_STALE_MS,liveSession} from './task-state.mjs';
 import {readProcessOutput,terminalTaskState} from './terminal-sessions.js';
 export const TASKS='io.modelcontextprotocol/tasks';
 const key='io.modelcontextprotocol/clientCapabilities';
@@ -23,10 +23,10 @@ export async function getTask(id:string,seed=false){
  const lastUpdatedAt=new Date(s?.ended_at??s?.started_at??meta.createdAt).toISOString();
  const common={taskId:id,createdAt,lastUpdatedAt,ttlMs:s?.ended_at?Math.max(0,s.ended_at+7*86400000-meta.createdAt):null,pollIntervalMs:1000};
  if(!s){
-  if(now-meta.createdAt<10000)return {...common,status:'working' as const,statusMessage:'Starting managed terminal worker'};
+  if(now-meta.createdAt<HEARTBEAT_STALE_MS)return {...common,status:'working' as const,statusMessage:'Starting managed terminal worker'};
   return {...common,status:'failed' as const,error:{code:-32603,message:'Worker launch not confirmed; inspect the terminal session before retrying.'}};
  }
- if(s.status==='starting'||s.status==='running')return {...common,status:'working' as const,statusMessage:'Managed terminal command active'};
+ if(liveSession(s))return {...common,status:'working' as const,statusMessage:'Managed terminal command active'};
  if(s.status==='terminated')return {...common,status:'cancelled' as const,statusMessage:'Managed worker confirmed termination'};
  // A nonzero command exit is a completed tool result with isError, not a JSON-RPC failure.
  if(s.status==='error')return {...common,status:'completed' as const,statusMessage:'Terminal worker reported an error',result:{isError:true,content:[{type:'text',text:JSON.stringify({session_id:id,state:s.status,error:s.error,exit_code:s.exit_code})}]}};

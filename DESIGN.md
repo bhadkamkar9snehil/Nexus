@@ -106,3 +106,13 @@ Map: monitor-ui/upstream/globals.css
 Map: monitor-ui/upstream/viz.tsx
 Map: monitor-ui/upstream/button.tsx
 Full: .impeccable/design-full.md (read a section when you need its detail)
+
+## Agent UI interaction rules
+
+Use the global Knowns UI, Emil design engineering, Impeccable and Ponytail skills as design references. Nexus DESIGN.md takes precedence over external defaults: keep square geometry, readable text, neutral surfaces, one accent and visible keyboard focus. Use existing Nexus components and telemetry. Do not import a second run store or a component library when a smaller implementation preserves behavior. Keep frequent controls instantaneous; reserve motion for necessary feedback and respect reduced motion. Test extreme tool names, missing values, empty data, keyboard operation, light and dark themes, narrow widths and disconnected states. Use a shared time axis for trace bars; overlap is concurrency, not causality. Missing duration stays unknown. Never expose payload values that Nexus does not retain. Work serially without subagents.
+
+References: https://github.com/emilkowalski/skills and https://knowns-ui.com/docs/trace-waterfall.
+
+## Operational height and density
+
+All operational KPI strips are one non-wrapping row; narrow windows scroll horizontally. Metric values use 19 px and labels 12 px. Supporting text remains visible. Primary record tables cap at 640 px and shrink with viewport height; secondary record lists and tables cap at 480 px and shrink with viewport height. Use the shared nexus-kpis and nexus-scroll classes. Keep table headers sticky, preserve keyboard scrolling and avoid stretching short lists. Full-height Workboard and Conversations retain their existing bounded workspace scroll regions.

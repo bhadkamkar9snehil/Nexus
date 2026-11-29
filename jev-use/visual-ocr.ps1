@@ -24,8 +24,8 @@ try {
     if($decoder.PixelWidth -gt [Windows.Media.Ocr.OcrEngine]::MaxImageDimension -or $decoder.PixelHeight -gt [Windows.Media.Ocr.OcrEngine]::MaxImageDimension){throw 'Image exceeds Windows OCR size limit'}
     $bitmap=Await ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
     $result=Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
-    $words=@()
-    foreach($line in $result.Lines){foreach($word in $line.Words){if($words.Count -ge 500){break};$b=$word.BoundingRect;$words+=@{text=$word.Text;left=$b.X;top=$b.Y;width=$b.Width;height=$b.Height}};if($words.Count -ge 500){break}}
+    $words=@(); $lineIndex=0
+    foreach($line in $result.Lines){foreach($word in $line.Words){if($words.Count -ge 500){break};$b=$word.BoundingRect;$words+=@{text=$word.Text;line=$lineIndex;left=$b.X;top=$b.Y;width=$b.Width;height=$b.Height}};$lineIndex++;if($words.Count -ge 500){break}}
     $body=$result.Text
     if($body.Length -gt 16000){$body=$body.Substring(0,16000)}
     [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)

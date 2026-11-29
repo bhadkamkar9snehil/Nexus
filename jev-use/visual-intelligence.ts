@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto';
-import { open } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import {readBounded} from './file-io.js';
 import { isAbsolute, join } from 'node:path';
 import sharp from 'sharp';
 import { guardPath } from './read-text-file.js';
@@ -11,6 +11,7 @@ import { contractDefinition, recipeDefinition, defineWorkflow, getWorkflow, list
 import { watchManage } from '../visual-watch.mjs';
 import {localOcr,visualNovelty,visualHandover,visualMemoryRecord} from './visual-evidence.js';
 import {visualRetention} from './visual-retention.js';
+import {visualSensitive} from './visual-sensitive.js';
 
 const MODEL = 'jev-1.14.0';
 const MAX = 16 * 1024 * 1024;
@@ -22,27 +23,22 @@ const text = (v: unknown, max = 2000) => {
 const probability = (p: unknown): p is number => typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1;
 const threshold = (v: unknown) => { const t = v ?? 0.8; if (!probability(t) || t <= 0.5) throw new Error('Threshold must exceed 0.5'); return t; };
 type Image = { bytes: Buffer; sha256: string; width: number; height: number };
-type Question = { type: 'noul' | 'choice' | 'score' | 'box'; instructions: string; criteria?: unknown };
+export type Question = { type: 'noul' | 'choice' | 'score' | 'box'; instructions: unknown; criteria?: unknown };
 type Reply = { model: string; answers: Record<string, any>; usage: unknown };
-type Sender = (form: FormData) => Promise<Reply>;
+export type Sender = (form: FormData) => Promise<Reply>;
 const cache = new Map<string, Reply>();
 
 
+export function authorizeVisualUpload(project:string,confirmed:unknown){
+  if(process.env.NEXUS_VISUAL_OUTBOUND!=='1'||confirmed!==true)throw new Error('External image inference requires operator opt-in and explicit task authorization');
+  if(project!=='local'&&!process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Visual project not approved for external inference');
+}
 export async function loadVisual(path: string, external = false): Promise<Image> {
   if (typeof path !== 'string' || !isAbsolute(path)) throw new Error('Absolute image path required');
   // Separate operator-configured outbound root; no implicit Documents/Downloads access for cloud.
   if (external && !process.env.NEXUS_VISUAL_OUTBOUND_ROOTS?.trim()) throw new Error('Visual outbound roots are not configured');
   const resolved = await guardPath(path, undefined, external ? 'NEXUS_VISUAL_OUTBOUND_ROOTS' : 'NEXUS_READ_ROOTS');
-  const file = await open(resolved, 'r');
-  let bytes: Buffer;
-  try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size < 1 || stat.size > MAX) throw new Error('Invalid image size');
-    bytes = Buffer.alloc(stat.size);
-    const result = await file.read(bytes, 0, bytes.length, 0);
-    const after = await file.stat();
-    if (result.bytesRead !== bytes.length || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs) throw new Error('Image changed while reading');
-  } finally { await file.close(); }
+  const bytes=await readBounded(resolved,MAX,'Invalid image size');
   return decodeVisual(bytes);
 }
 export async function decodeVisual(bytes:Buffer):Promise<Image>{
@@ -69,22 +65,41 @@ export async function prepare(image: Image) {
 async function send(form: FormData): Promise<Reply> {
   const key = toolKey();
   if (!key) throw new Error('Jev key not configured');
+  const headers:Record<string,string>={Authorization:'Bearer '+key};
+  const hasImages=[...form.keys()].some(k=>k!=='request');
+  if(hasImages)headers['TypeSafe-Danger-Zone-Images']='true';
+  else headers['Content-Type']='application/json';
+  const body=hasImages?form:await (form.get('request') as Blob).text();
   const res = await fetch('https://api.typesafe.ai/v1/systemone', {
-    method:'POST', headers:{Authorization:'Bearer '+key,'TypeSafe-Danger-Zone-Images':'true'},
-    body:form, redirect:'error', signal:AbortSignal.timeout(15000)
+    method:'POST', headers,
+    body, redirect:'error', signal:AbortSignal.timeout(15000)
   });
   if (!res.ok) throw new Error('TypeSafe visual request failed: HTTP '+res.status);
   return await res.json() as Reply;
 }
-export async function infer(images: Image[], questions: Record<string, Question>, addUsage: (u:unknown)=>void, sender: Sender=send) {
-  if (images.length < 1 || images.length > 4 || Object.keys(questions).length > 12) throw new Error('Visual request bounds exceeded');
+function rememberReply(key:string,reply:Reply){
+  if(cache.size>=128)cache.delete(cache.keys().next().value!);
+  cache.set(key,reply);
+}
+function checkExpandedRequest(state:unknown,questions:unknown,refs:Record<string,string>,prepared:Awaited<ReturnType<typeof prepare>>[]){
+  const payload=JSON.stringify([state,questions]);
+  let bytes=Buffer.byteLength(payload);
+  for(const [i,ref] of Object.values(refs).entries()){
+    const count=payload.split(ref).length-1;
+    if(!count)throw new Error('Every supplied image must be referenced');
+    bytes+=count*prepared[i].bytes.length;
+  }
+  if(bytes>20*1024*1024)throw new Error('Expanded visual request exceeds Nexus budget');
+}
+export async function infer(images: Image[], questions: Record<string, Question>, addUsage: (u:unknown)=>void, sender: Sender=send, customState?: Record<string,unknown>) {
+  if ((!customState && images.length < 1) || images.length > 4 || Object.keys(questions).length > 12 || !Object.keys(questions).length) throw new Error('Visual request bounds exceeded');
   const prepared = await Promise.all(images.map(prepare));
   if (prepared.reduce((s,i)=>s+i.bytes.length,0)>20*1024*1024) throw new Error('Visual request too large');
   const key = hash(JSON.stringify([MODEL,'visual-transform-v3',images.map(i=>i.sha256),questions]));
-  const previous = cache.get(key);
+  const previous = customState?undefined:cache.get(key);
   if (previous) return { reply: previous, cache_hit:true, prepared };
   const state: Record<string,string> = {}, assets: Record<string,object> = {};
-  prepared.forEach((_,i)=>{ const ref='nexus-image-'+images[i].sha256+'-'+i; state['image_'+i]=ref; assets[ref]={type:'image',part:'image_'+i}; });
+  prepared.forEach((_,i)=>{ const ref='nexus-image-'+randomUUID(); state['image_'+i]=ref; assets[ref]={type:'image',part:'image_'+i}; });
   // A caller can use [[image:1]] in an instruction or a criterion to place a reference directly there.
   // Only known, supplied image indexes are accepted; the generated reference never comes from user text.
   const inline=(value:unknown):unknown=>{
@@ -97,15 +112,16 @@ export async function infer(images: Image[], questions: Record<string, Question>
     if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,inline(v)]));
     return value;
   };
-  const wireQuestions=inline(questions);
+  const wireQuestions=inline(questions),wireState=customState?inline(customState):state;
+  checkExpandedRequest(wireState,wireQuestions,state,prepared);
   const form = new FormData();
-  form.append('request',new Blob([JSON.stringify({model:MODEL,state,assets,questions:wireQuestions})],{type:'application/json'}));
+  form.append('request',new Blob([JSON.stringify({model:MODEL,state:wireState,...(images.length?{assets}:{}),questions:wireQuestions})],{type:'application/json'}));
   prepared.forEach((p,i)=>form.append('image_'+i,new Blob([new Uint8Array(p.bytes)],{type:'image/png'}),'image_'+i+'.png'));
   const reply = await sender(form);
   if (reply.model !== MODEL || !reply.answers || Object.keys(questions).some(k=>reply.answers[k]?.type!==questions[k].type)) throw new Error('Invalid visual response');
   addUsage(reply.usage);
-  if(cache.size>=128) cache.delete(cache.keys().next().value!);
-  cache.set(key,reply);
+  if(!customState)rememberReply(key,reply);
+
   return {reply,cache_hit:false,prepared};
 }
 export function boxToPixels(box:any, p:Awaited<ReturnType<typeof prepare>>, image:Image) {
@@ -117,96 +133,111 @@ export function boxToPixels(box:any, p:Awaited<ReturnType<typeof prepare>>, imag
   return {left,top,width:right-left,height:bottom-top};
 }
 
-export async function visualTool(name:string,args:Record<string,any>,root:string,addUsage:(u:unknown)=>void,sender?:Sender,context:{trace?:string;parentSpanId?:string}={}) {
-  const start=Date.now(), project=visualProject(args.project);
-  if(name==='visual_retention')return visualRetention(root,args);
-  if(name==='visual_handover')return visualHandover(root,args,context);
-  if(name==='visual_memory_record')return visualMemoryRecord(root,args);
-  if(name==='visual_ocr'||name==='visual_novelty'){
-    const image=await loadVisual(args.path);
-    return name==='visual_ocr'?localOcr(image):visualNovelty(root,project,image);
+type VisualRequest = {
+  name: string; args: Record<string, any>; root: string;
+  addUsage: (u: unknown) => void; sender?: Sender;
+  context: { trace?: string; parentSpanId?: string }; start: number; project: string;
+};
+
+async function handleRetention({ args, root }: VisualRequest) { return visualRetention(root,args); }
+
+async function handleHandover({ args, root, context }: VisualRequest) { return visualHandover(root,args,context); }
+
+async function handleMemoryRecord({ args, root }: VisualRequest) { return visualMemoryRecord(root,args); }
+
+async function handleOcr({ name, args, root, project }: VisualRequest) {
+  const image=await loadVisual(args.path);
+  return name==='visual_ocr'?localOcr(image):visualNovelty(root,project,image);
+}
+
+async function handleWatchManage({ args, root, project }: VisualRequest) {
+  if(args.action==='create'){
+    if(process.env.NEXUS_VISUAL_OUTBOUND!=='1'||args.confirm_upload!==true||args.confirm_future_frames!==true)throw new Error('Operator opt-in and explicit future-frame authorization required');
+    if(project!=='local'&&!process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Visual project not approved for external inference');
+    await loadVisual(args.path,true);
   }
-  if(name==='visual_watch_manage'){
-    if(args.action==='create'){
-      if(process.env.NEXUS_VISUAL_OUTBOUND!=='1'||args.confirm_upload!==true||args.confirm_future_frames!==true)throw new Error('Operator opt-in and explicit future-frame authorization required');
-      if(project!=='local'&&!process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Visual project not approved for external inference');
-      await loadVisual(args.path,true);
-    }
-    return watchManage(root,args);
+  return watchManage(root,args);
+}
+
+async function handleContractRegistry({ name, args, root, addUsage, sender, project }: VisualRequest) {
+  const isContract=name==='visual_contract_registry',kind=isContract?'contracts':'recipes';
+  if(args.action==='list')return {status:'done',...await listWorkflows(root,kind,project),decisions:0};
+  if(args.action==='define'){
+    const definition=isContract?contractDefinition(args):recipeDefinition(args);
+    return {status:'done',...await defineWorkflow(root,kind,definition),decisions:0};
   }
-  if(name==='visual_contract_registry'||name==='visual_recipe'){
-    const isContract=name==='visual_contract_registry',kind=isContract?'contracts':'recipes';
-    if(args.action==='list')return {status:'done',...await listWorkflows(root,kind,project),decisions:0};
-    if(args.action==='define'){
-      const definition=isContract?contractDefinition(args):recipeDefinition(args);
-      return {status:'done',...await defineWorkflow(root,kind,definition),decisions:0};
-    }
-    const record=await getWorkflow(root,kind,project,args.id);
-    if(args.action==='get')return {status:'done',...record,decisions:0};
-    if(args.action!=='evaluate')throw new Error('Invalid visual workflow action');
-    const definition=record.definition;
-    if(isContract){
-      if((args.references??[]).length!==definition.reference_hashes.length)throw new Error('Registered reference count differs');
-      const result:any=await visualTool('visual_contract',{...args,contract_id:definition.id,checks:definition.checks,threshold:definition.threshold,expected_reference_hashes:definition.reference_hashes},root,addUsage,sender);
-      return {...result,definition_hash:record.hash};
-    }
-    const result:any=await visualTool('visual_route',{...args,question:'Which registered visual state matches image_0?',criteria:definition.states,threshold:definition.threshold},root,addUsage,sender);
-    return {...result,...nextTransition(definition,result.selected),definition_hash:record.hash};
+  const record=await getWorkflow(root,kind,project,args.id);
+  if(args.action==='get')return {status:'done',...record,decisions:0};
+  if(args.action!=='evaluate')throw new Error('Invalid visual workflow action');
+  const definition=record.definition;
+  if(isContract){
+    if((args.references??[]).length!==definition.reference_hashes.length)throw new Error('Registered reference count differs');
+    const result:any=await visualTool('visual_contract',{...args,contract_id:definition.id,checks:definition.checks,threshold:definition.threshold,expected_reference_hashes:definition.reference_hashes},root,addUsage,sender);
+    return {...result,definition_hash:record.hash};
   }
-  if(name==='visual_capture'){
-    if(args.confirm_capture!==true)throw new Error('Explicit capture authorization required');
-    if(!['desktop','browser'].includes(args.source))throw new Error('Invalid capture source');
-    const bytes=await (args.source==='desktop'?captureDesktop(root,args):captureBrowser(root,args));
-    const image=await decodeVisual(bytes);
-    return {status:'done',...await persistVisual(root,image,{project,label:args.label??'Captured visual state',source:args.source,task_id:args.task_id}),decisions:0,elapsed_ms:Date.now()-start};
+  const result:any=await visualTool('visual_route',{...args,question:'Which registered visual state matches image_0?',criteria:definition.states,threshold:definition.threshold},root,addUsage,sender);
+  return {...result,...nextTransition(definition,result.selected),definition_hash:record.hash};
+}
+
+async function handleCapture({ args, root, start, project }: VisualRequest) {
+  if(args.confirm_capture!==true)throw new Error('Explicit capture authorization required');
+  if(!['desktop','browser'].includes(args.source))throw new Error('Invalid capture source');
+  const bytes=await (args.source==='desktop'?captureDesktop(root,args):captureBrowser(root,args));
+  const image=await decodeVisual(bytes);
+  return {status:'done',...await persistVisual(root,image,{project,label:args.label??'Captured visual state',source:args.source,task_id:args.task_id}),decisions:0,elapsed_ms:Date.now()-start};
+}
+
+async function handleAsset({ args, root, project }: VisualRequest) {
+  if(args.action==='list')return {status:'done',...await searchVisual(root,project,''),decisions:0};
+  const image=await readVisualAsset(root,project,args.asset_id);
+  if(args.action==='get')return {status:'done',asset_id:image.sha256,width:image.width,height:image.height,bytes:image.bytes.length,project,decisions:0};
+  if(args.action==='export'){
+    if(args.confirm_export!==true)throw new Error('Explicit asset export authorization required');
+    return {status:'done',...await exportVisual(image,args.destination),project,decisions:0};
   }
-  if(name==='visual_asset'){
-    if(args.action==='list')return {status:'done',...await searchVisual(root,project,''),decisions:0};
-    const image=await readVisualAsset(root,project,args.asset_id);
-    if(args.action==='get')return {status:'done',asset_id:image.sha256,width:image.width,height:image.height,bytes:image.bytes.length,project,decisions:0};
-    if(args.action==='export'){
-      if(args.confirm_export!==true)throw new Error('Explicit asset export authorization required');
-      return {status:'done',...await exportVisual(image,args.destination),project,decisions:0};
-    }
-    throw new Error('Invalid visual asset action');
-  }
-  if(name==='visual_redact'){
-    const image=await loadVisual(args.path), redacted=await redactVisual(image,args.masks);
-    return {status:'done',...await exportVisual(redacted,args.destination),source_hash:image.sha256,redaction_count:args.masks.length,decisions:0};
-  }
-  if(name==='visual_wait'||name==='visual_watch'){
-    // Bounded observation of a caller-maintained image, not a background capture or event publisher.
-    const timeout=args.timeout_ms??10000, interval=args.interval_ms??1000;
-    if(!Number.isSafeInteger(timeout)||timeout<1000||timeout>30000||!Number.isSafeInteger(interval)||interval<250||interval>5000)throw new Error('Invalid observation bounds');
-    let previous='', decisions=0, observations=0, last:any=null;
-    const changes:object[]=[];
-    do {
-      const result:any=await visualTool('visual_verify',args,root,addUsage,sender);
-      decisions+=result.decisions; observations++;
-      const hash=result.asset_hashes[0];
-      if(hash!==previous){changes.push({asset_hash:hash,verdict:result.verdict,observed_at:new Date().toISOString()});previous=hash;}
-      last=result;
-      if(name==='visual_wait'&&result.verdict==='satisfied')return {status:'done',matched:true,observations,decisions,last};
-      if(changes.length>=20||Date.now()-start>=timeout)break;
-      await new Promise(resolve=>setTimeout(resolve,Math.min(interval,Math.max(0,timeout-(Date.now()-start)))));
-    }while(Date.now()-start<timeout);
-    return {status:'done',matched:last?.verdict==='satisfied',timed_out:true,observations,decisions,changes,last,limitation:'Bounded file observation only; no screen capture, durable subscription or event publication.'};
-  }
-  if(name==='visual_search'){
-    const query=text(args.query);
-    if(args.mode!=='semantic')return {status:'done',...await searchVisual(root,project,query),decisions:0};
-    if(process.env.NEXUS_VISUAL_OUTBOUND!=='1'||args.confirm_upload!==true||!process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Semantic metadata search requires approved outbound project and explicit authorization');
-    const found=await searchVisual(root,project,'');
-    const candidates=found.results.slice(0,24).map((r:any)=>({id:r.observation_id,text:r.label})).filter((r:any)=>r.text);
-    if(!candidates.length)return {status:'done',results:[],decisions:0};
-    const ranked=JSON.parse(await decide('jev_rank_results',{query,candidates},addUsage));
-    return {status:'done',...ranked,results:found.results.filter((r:any)=>candidates.some((c:any)=>c.id===r.observation_id)),truncated:found.truncated||found.results.length>24,limitation:'Semantic ranking of authorized labels; raw images remain local.'};
-  }
+  throw new Error('Invalid visual asset action');
+}
+
+async function handleRedact({ args }: VisualRequest) {
+  const image=await loadVisual(args.path), redacted=await redactVisual(image,args.masks);
+  return {status:'done',...await exportVisual(redacted,args.destination),source_hash:image.sha256,redaction_count:args.masks.length,decisions:0};
+}
+
+async function handleWait({ name, args, root, addUsage, sender, start }: VisualRequest) {
+  // Bounded observation of a caller-maintained image, not a background capture or event publisher.
+  const timeout=args.timeout_ms??10000, interval=args.interval_ms??1000;
+  if(!Number.isSafeInteger(timeout)||timeout<1000||timeout>30000||!Number.isSafeInteger(interval)||interval<250||interval>5000)throw new Error('Invalid observation bounds');
+  let previous='', decisions=0, observations=0, last:any=null;
+  const changes:object[]=[];
+  do {
+    const result:any=await visualTool('visual_verify',args,root,addUsage,sender);
+    decisions+=result.decisions; observations++;
+    const hash=result.asset_hashes[0];
+    if(hash!==previous){changes.push({asset_hash:hash,verdict:result.verdict,observed_at:new Date().toISOString()});previous=hash;}
+    last=result;
+    if(name==='visual_wait'&&result.verdict==='satisfied')return {status:'done',matched:true,observations,decisions,last};
+    if(changes.length>=20||Date.now()-start>=timeout)break;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(interval,Math.max(0,timeout-(Date.now()-start)))));
+  }while(Date.now()-start<timeout);
+  return {status:'done',matched:last?.verdict==='satisfied',timed_out:true,observations,decisions,changes,last,limitation:'Bounded file observation only; no screen capture, durable subscription or event publication.'};
+}
+
+async function handleSearch({ args, root, addUsage, project }: VisualRequest) {
+  const query=text(args.query);
+  if(args.mode!=='semantic')return {status:'done',...await searchVisual(root,project,query),decisions:0};
+  if(process.env.NEXUS_VISUAL_OUTBOUND!=='1'||args.confirm_upload!==true||!process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Semantic metadata search requires approved outbound project and explicit authorization');
+  const found=await searchVisual(root,project,'');
+  const candidates=found.results.slice(0,24).map((r:any)=>({id:r.observation_id,text:r.label})).filter((r:any)=>r.text);
+  if(!candidates.length)return {status:'done',results:[],decisions:0};
+  const ranked=JSON.parse(await decide('jev_rank_results',{query,candidates},addUsage));
+  return {status:'done',...ranked,results:found.results.filter((r:any)=>candidates.some((c:any)=>c.id===r.observation_id)),truncated:found.truncated||found.results.length>24,limitation:'Semantic ranking of authorized labels; raw images remain local.'};
+}
+
+async function handleInference({ name, args, root, addUsage, sender, start, project }: VisualRequest) {
   const paths=[args.path,...(Array.isArray(args.references)?args.references:[])];
   if(paths.length>4)throw new Error('Maximum four images');
   const local=['visual_diff','visual_remember'].includes(name);
-  if(!local && (process.env.NEXUS_VISUAL_OUTBOUND!=='1'||args.confirm_upload!==true))throw new Error('External image inference requires operator opt-in and explicit task authorization');
-  if(!local && project!=='local' && !process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Visual project not approved for external inference');
+  if(!local)authorizeVisualUpload(project,args.confirm_upload);
   const images=await Promise.all(paths.map(p=>loadVisual(p,!local)));
   if(args.expected_reference_hashes!==undefined&&JSON.stringify(images.slice(1).map(i=>i.sha256))!==JSON.stringify(args.expected_reference_hashes))throw new Error('Registered reference image changed');
   if(name==='visual_remember')return {status:'done',...await persistVisual(root,images[0],{project,label:text(args.label),source:args.source,task_id:args.task_id}),decisions:0};
@@ -217,8 +248,8 @@ export async function visualTool(name:string,args:Record<string,any>,root:string
     return {status:'done',identical:images[0].sha256===images[1].sha256,mean_normalized_pixel_difference:sum/(raw[0].length*255),asset_hashes:images.map(i=>i.sha256),decisions:0};
   }
   const t=threshold(args.threshold), question=name==='visual_contract'?'Visual contract':text(args.question);
-  const questions:Record<string,Question>={};
   if(name==='visual_contract'){
+    const questions:Record<string,Question>={};
     const contract=text(args.contract_id,128);
     if(!Array.isArray(args.checks)||args.checks.length<1||args.checks.length>12)throw new Error('Supply 1-12 independent assertions');
     const checks=args.checks.map((v:unknown)=>text(v));
@@ -232,6 +263,14 @@ export async function visualTool(name:string,args:Record<string,any>,root:string
     const verdict=results.some((r:any)=>r.verdict==='not_satisfied')?'not_satisfied':results.every((r:any)=>r.verdict==='satisfied')?'satisfied':'uncertain';
     return {status:'done',contract_id:contract,contract_hash:hash(JSON.stringify([contract,checks,t,images.slice(1).map(i=>i.sha256)])),verdict,results,asset_hashes:images.map(i=>i.sha256),model:reply.model,cache_hit,decisions:cache_hit?0:1,elapsed_ms:Date.now()-start};
   }
+  const questions = buildVisualQuestions(name, args, images, question);
+  const {reply,cache_hit,prepared}=await infer(images,questions,addUsage,sender);
+  const common={status:'done',model:reply.model,cache_hit,decisions:cache_hit?0:1,elapsed_ms:Date.now()-start,asset_hashes:images.map(i=>i.sha256)};
+  return interpretVisualResult({ name, args, root, project, question, t, images, questions, reply, prepared, common });
+}
+
+function buildVisualQuestions(name: string, args: Record<string, any>, images: Image[], question: string) {
+  const questions: Record<string, Question> = {};
   if(name==='visual_find'||name==='visual_extract'){
     if(images.length!==1)throw new Error('Localization requires one image');
     questions.exists={type:'noul',instructions:'Is this target clearly visible exactly once in image_0? '+question};
@@ -248,8 +287,15 @@ export async function visualTool(name:string,args:Record<string,any>,root:string
     if(name==='visual_compare'&&images.length<2)throw new Error('Comparison needs a reference image');
     questions.answer={type:'noul',instructions:question};
   } else throw new Error('Unknown visual tool');
-  const {reply,cache_hit,prepared}=await infer(images,questions,addUsage,sender);
-  const common={status:'done',model:reply.model,cache_hit,decisions:cache_hit?0:1,elapsed_ms:Date.now()-start,asset_hashes:images.map(i=>i.sha256)};
+  return questions;
+}
+
+type VisualResult = Pick<VisualRequest, 'name' | 'args' | 'root' | 'project'> & {
+  question: string; t: number; images: Image[]; questions: Record<string, Question>;
+  reply: Reply; prepared: Awaited<ReturnType<typeof prepare>>[];
+  common: { status: string; model: string; cache_hit: boolean; decisions: number; elapsed_ms: number; asset_hashes: string[] };
+};
+async function interpretVisualResult({ name, args, root, project, question, t, images, questions, reply, prepared, common }: VisualResult) {
   if(questions.exists){
     const p=reply.answers.exists.noul, b=reply.answers.location;
     if(!probability(p)||!probability(b.confidence))throw new Error('Invalid localization confidence');
@@ -273,4 +319,28 @@ export async function visualTool(name:string,args:Record<string,any>,root:string
   }
   if(!probability(answer.confidence)||!Number.isFinite(answer.score)||answer.score<0||answer.score>args.levels.length-1)throw new Error('Invalid score');
   return {...common,score:answer.score,confidence:answer.confidence,probabilities:answer.probabilities,verdict:answer.confidence>=t?'rated':'uncertain'};
+}
+
+const visualHandlers = new Map<string, (request: VisualRequest) => Promise<unknown>>([
+  ['visual_sensitive', async ({args}) => visualSensitive(await loadVisual(args.path),args)],
+  ['visual_retention', handleRetention],
+  ['visual_handover', handleHandover],
+  ['visual_memory_record', handleMemoryRecord],
+  ['visual_ocr', handleOcr],
+  ['visual_novelty', handleOcr],
+  ['visual_watch_manage', handleWatchManage],
+  ['visual_contract_registry', handleContractRegistry],
+  ['visual_recipe', handleContractRegistry],
+  ['visual_capture', handleCapture],
+  ['visual_asset', handleAsset],
+  ['visual_redact', handleRedact],
+  ['visual_wait', handleWait],
+  ['visual_watch', handleWait],
+  ['visual_search', handleSearch],
+]);
+
+export async function visualTool(name:string,args:Record<string,any>,root:string,addUsage:(u:unknown)=>void,sender?:Sender,context:{trace?:string;parentSpanId?:string}={}) {
+  const start=Date.now(), project=visualProject(args.project);
+  const request = { name, args, root, addUsage, sender, context, start, project };
+  return (visualHandlers.get(name) ?? handleInference)(request);
 }

@@ -1,26 +1,21 @@
 // Evidence-based shadow replay with revision-bound promotion and rollback.
 import {createHash,randomUUID} from 'node:crypto';
-import {mkdir,readFile,writeFile,rename,rm} from 'node:fs/promises';
+import {serialize,saveJSON} from './coordination-lock.mjs';
+import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {loadFleet,saveFleet,routeFleet} from './fleet.mjs';
 import {listWorkflows} from './fleet-workflows.mjs';
-import {evaluatePolicy,validatePolicy} from './fleet-policy.mjs';
+import {evaluatePolicy,validatePolicy,outcomeSamples,measureOutcomes} from './fleet-policy.mjs';
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const dir=root=>process.env.NEXUS_PEERS_DIR||join(root,'secrets');
 const file=root=>join(dir(root),'fleet-policy-revisions.json');
 const locks=new Map();
-function lock(root,fn){const p=(locks.get(root)??Promise.resolve()).catch(()=>{}).then(fn);locks.set(root,p);return p.finally(()=>{if(locks.get(root)===p)locks.delete(root)})}
+const lock=(root,fn)=>serialize(locks,file(root),fn);
 async function read(root){try{const rows=JSON.parse(await readFile(file(root),'utf8'));if(!Array.isArray(rows))throw Error('Invalid policy ledger');return rows}catch(e){if(e.code==='ENOENT')return [];throw e}}
-async function write(root,rows){await mkdir(dir(root),{recursive:true});const tmp=file(root)+'.'+randomUUID();try{await writeFile(tmp,JSON.stringify(rows),{mode:0o600});await rename(tmp,file(root))}finally{await rm(tmp,{force:true}).catch(()=>{})}}
+const write=(root,rows)=>saveJSON(file(root),rows,0);
 function proposedPolicy(policy,kind,strategy){const rules=validatePolicy(policy).rules.map(r=>({...r})),existing=rules.find(r=>r.project===null&&r.kind===kind);if(existing)existing.strategy=strategy;else rules.push({project:null,kind,strategy});return validatePolicy({rules});}
 export function replayPolicy(workflows,policy,{minSamples=5}={}){
- const samples=[];
- for(const w of workflows)for(const s of w.steps??[]){
-  if(!s.reviewEvidence||!['accepted','rejected'].includes(s.state)||!s.result||!s.routeEvidence||!s.targetUsed)continue;
-  const e=s.routeEvidence;
-  if(e.truncated||!Array.isArray(e.candidates)||!e.candidates.length)continue;
-  samples.push({workflow:w.id,step:s.id,project:w.project??null,kind:s.kind,target:s.targetUsed,accepted:s.state==='accepted',runtime:s.result.runtime,model:s.result.model,effort:s.effort??null,durationMs:s.result.executionMs??null,usage:s.result.usage??null,ci:s.ciEvidence?.status??null,request:e.request,candidates:e.candidates});
- }
+ const samples=outcomeSamples(workflows).filter(s=>s.accepted!==null&&!s.truncated&&Array.isArray(s.candidates)&&s.candidates.length&&Number.isFinite(s.request?.observedAt));
  const groups=[];
  for(const kind of new Set(samples.map(s=>s.kind))){
   const rows=samples.filter(s=>s.kind===kind),evalStrategy=(strategy,proposal)=>{
@@ -28,10 +23,10 @@ export function replayPolicy(workflows,policy,{minSamples=5}={}){
     const p=evaluatePolicy(proposal,s.request,0);
     // Simulate the exact proposed policy; project overrides retain precedence.
     const d=routeFleet(s.candidates,{...s.request,strategy:p.strategy,requireKnownQuota:p.requireKnownQuota,policy:p},s.request.observedAt);
-    return {recorded:s.target,chosen:d.chosen?.address??null,accepted:s.accepted};
+    return {...s,recorded:s.target,chosen:d.chosen?.address??null};
    });
    const matched=chosen.filter(r=>r.chosen===r.recorded);
-   return {strategy,matched:matched.length,changed:chosen.filter(r=>r.chosen&&r.chosen!==r.recorded).length,unroutable:chosen.filter(r=>!r.chosen).length,accepted:matched.filter(r=>r.accepted).length,acceptanceRate:matched.length?matched.filter(r=>r.accepted).length/matched.length:null};
+   return {strategy,matched:matched.length,changed:chosen.filter(r=>r.chosen&&r.chosen!==r.recorded).length,unroutable:chosen.filter(r=>!r.chosen).length,...measureOutcomes(matched)};
   };
   const current=rows.map(s=>evaluatePolicy(policy,s.request,0).strategy),baseline=current.every(x=>x===current[0])?current[0]:null;
   const base=evalStrategy(baseline??'mixed',policy),alternatives=['priority','fastest','lowest_tokens'].map(strategy=>evalStrategy(strategy,proposedPolicy(policy,kind,strategy)));
@@ -39,7 +34,7 @@ export function replayPolicy(workflows,policy,{minSamples=5}={}){
   const best=alternatives.filter(x=>x.strategy!==baseline&&x.matched>=minSamples&&base&&base.matched>=minSamples&&x.acceptanceRate>base.acceptanceRate&&x.unroutable===0).sort((a,b)=>b.acceptanceRate-a.acceptanceRate||b.matched-a.matched)[0];
   groups.push({kind,samples:rows.length,baseline,baselineReplay:base,alternatives,recommendation:best?.strategy??null,reason:best?'Higher acceptance among matched historical assignments; not causal':'Insufficient comparative evidence or no observed improvement'});
  }
- return {groups,minSamples,evidenceHash:digest(samples),limitations:'Only matched historical assignments have outcomes. Changed selections are unknown; no randomized comparison, no fabricated cost or acceptance.'};
+ return {groups,minSamples,evidenceHash:digest(samples),limitations:'Only matched historical assignments have outcomes. Changed selections are unknown; no randomized comparison. Reported USD is not verified subscription spend.'};
 }
 export async function policyReport(root){
  const config=await loadFleet(root),report=replayPolicy(await listWorkflows(root),config.routingPolicy);

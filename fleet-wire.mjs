@@ -19,7 +19,7 @@ export function cleanLineage(x){
 }
 export function cleanUsage(u){
   const n=v=>Number.isSafeInteger(v)&&v>=0?v:null;
-  return {status:u?.status==='reported'&&n(u?.inputTokens)!==null&&n(u?.outputTokens)!==null?'reported':'unknown',inputTokens:n(u?.inputTokens),outputTokens:n(u?.outputTokens),cacheReadTokens:n(u?.cacheReadTokens),cacheCreationTokens:n(u?.cacheCreationTokens)};
+  return {status:u?.status==='reported'&&n(u?.inputTokens)!==null&&n(u?.outputTokens)!==null?'reported':'unknown',inputTokens:n(u?.inputTokens),outputTokens:n(u?.outputTokens),cacheReadTokens:n(u?.cacheReadTokens),cacheCreationTokens:n(u?.cacheCreationTokens),...(Number.isFinite(u?.reportedCostUsd)&&u.reportedCostUsd>=0&&u.reportedCostUsd<=1000000?{reportedCostUsd:u.reportedCostUsd}:{})};
 }
 export function validateFleetMeta(raw){
   const targetAgent=raw.targetAgent,fromAgent=raw.fromAgent;
