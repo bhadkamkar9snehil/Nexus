@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { receive, sendMessage, peerFleetInventory, deliveryCapability } from './peers.mjs';
+import { receive, sendMessage, peerFleetInventory, deliveryCapability, peerProcessingReceipt } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
 import { emit } from './events.mjs';
 import {sharedEventStore} from './peer-message-store.mjs';
@@ -69,6 +69,7 @@ export async function startWebhook(root, options = {}) {
       req.on('end', async () => {
         try {
           const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+          if(payload.processingReceipt===1){const result=await peerProcessingReceipt(root,req.headers.authorization,payload);res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(result.json??{}));return;}
           if(payload.deliveryProbe===1){const probe=await deliveryCapability(root,req.headers.authorization,payload,req.url==='/peer/agent-message');res.writeHead(probe.status,{'Content-Type':'application/json'}).end(JSON.stringify(probe.json??{}));return;}
           let receipt;const status=await receive(root, req.headers.authorization, payload, async m => {
             notify(`Message from ${m.peer}`, m.subject || m.body, 'inbox');

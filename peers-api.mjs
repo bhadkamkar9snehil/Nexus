@@ -1,5 +1,6 @@
 // JSON API behind the Peers page of the monitor UI (loopback only, same-origin requests with an X-Nexus header).
 import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, runTailscale, tailnet } from './peers-auto.mjs';
+import {consumerConfig,consumerList,consumptionView,remoteHistory,resolveConsumption} from './peer-consumption.mjs';
 import {storageHealth,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from './peer-message-store.mjs';
 import { compactMailbox, listPeers, loadMailboxSettings, mailboxStats, mailboxSummary, markRead, readMailbox, removePeer, saveMailboxSettings, selfName, sendMessage, setPeer } from './peers.mjs';
 import { loadResponderConfig, saveResponderConfig } from './agent-responder.mjs';
@@ -92,6 +93,10 @@ export async function handleApi(root, method, url, body, { run = runTailscale, f
       const all = [...await readMailbox(root, { box: 'in', peer, limit:limit+1, sinceAt,beforeSeq }), ...await readMailbox(root, { box: 'out', peer, limit:limit+1, sinceAt,beforeSeq })].sort((a,b)=>a.seq-b.seq);
       const page=all.slice(-limit);return {status:200,json:{messages:page,hasMore:all.length>limit,nextBefore:all.length>limit?page[0].seq:null}};
     }
+    if(method==='GET'&&path==='/api/mail/consumption')return {status:200,json:{...consumptionView(root,{agent:url.searchParams.get('agent')||undefined,recordId:url.searchParams.get('id')||undefined,before:Number(url.searchParams.get('before'))||undefined}),consumers:consumerList(root)}};
+    if(method==='GET'&&path==='/api/mail/receipts')return {status:200,json:{history:remoteHistory(root,url.searchParams.get('id'))}};
+    if(method==='POST'&&path==='/api/mail/consumer'){if(body.agent!=='@inbox'&&!(await loadFleet(root)).profiles.some(p=>p.id===body.agent))return fail(400,'Select an existing agent profile');return {status:200,json:consumerConfig(root,body)};}
+    if(method==='POST'&&path==='/api/mail/resolve')return {status:200,json:resolveConsumption(root,body)};
     if(method==='GET'&&path==='/api/mail/outbox')return {status:200,json:outboxStatus(root,{peer:url.searchParams.get('peer')||undefined,beforeSeq:Number(url.searchParams.get('before'))||undefined})};
     if(method==='GET'&&path==='/api/mail/status')return {status:200,json:outboundStatus(root,url.searchParams.get('id'))??{state:'not_found'}};
     if(method==='POST'&&path==='/api/mail/retry')return {status:200,json:retryOutbound(root,String(body.id))};

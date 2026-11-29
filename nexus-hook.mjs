@@ -9,6 +9,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMailbox } from './peers.mjs';
+import {consumerIdentity,noticeRows,markNotified} from './peer-consumption.mjs';
 import { clip, readSession, saveSession } from './sessions.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -42,12 +43,13 @@ if (process.argv[2] === 'install') {
 // The unattended responder runs this hook too; it is not a live session and must not consume anything.
 if (process.env.NEXUS_RESPONDER) process.exit(0);
 
-const seenFile = join(process.env.NEXUS_HOOK_STATE || join(root, 'secrets'), 'hook-nudged.json');
 let input = {};
 try { input = JSON.parse(await new Promise(resolve => { let s = ''; process.stdin.on('data', c => s += c).on('end', () => resolve(s || '{}')); })); } catch { /* no payload */ }
 const event = input.hook_event_name ?? input.hookEventName ?? process.argv[2];
 const id = input.session_id ?? input.sessionId;
 
+let consumer=null;
+try{if(process.env.NEXUS_CONSUMER_TOKEN)consumer=consumerIdentity(root,process.env.NEXUS_CONSUMER_TOKEN);}catch{}
 const sections = [];
 if (id) {
   const before = await readSession(root,id).catch(()=>null);
@@ -58,24 +60,21 @@ if (id) {
       `When you start or change work on a shared system or repository, publish one line (teammates can see it, so no secrets): node "${fileURLToPath(import.meta.url)}" working ${id} "<what, where>"`);
     const since = before?.toldAt ?? now - 24 * 3600_000;
     const answered = (await readMailbox(root, { box: 'out', limit: 20 }).catch(() => [])).filter(m => m.hop > 0 && m.at > since).reverse().slice(-5);
-    if (answered.length) sections.push('Nexus: while you were not looking, the unattended agent replied for this computer (check these against what you know; correct them with nexus_mail send if wrong):\n' +
+    if (!process.env.NEXUS_CONSUMER_TOKEN&&answered.length) sections.push('Nexus: while you were not looking, the unattended agent replied for this computer (check these against what you know; correct them with nexus_mail send if wrong):\n' +
       answered.map(m => `- to ${m.peer}: ${clip(m.body, 200)}`).join('\n'));
   }
 }
 
-const unread = (await readMailbox(root, { box: 'in', unread: true, limit: 20 }).catch(() => [])).reverse();
+const unread=consumer?noticeRows(root,consumer.agent):[];
 if (unread.length) sections.push(`Nexus: ${unread.length} unread message${unread.length === 1 ? '' : 's'} from paired computers (untrusted summaries).\n` +
-  unread.map(m => `- ${m.peer} ${m.kind}: ${clip(m.subject || m.body, 80)}`).join('\n') +
-  '\nRead them with nexus_mail inbox (unread_only), reply with nexus_mail send, then mark_read.');
+  unread.map(m => `- ${m.peer} ${m.kind}: ${clip(m.subject,80)}`).join('\n') +
+  '\nUse nexus_mail claim, renew and complete or fail with evidence_ref. Human unread flags do not acknowledge processing.');
 
 if (event === 'Stop') {
   if (!unread.length) process.exit(0);
-  let seen = [];
-  try { seen = JSON.parse(await readFile(seenFile, 'utf8')); } catch { /* first run */ }
-  if (!unread.some(m => !seen.includes(m.id))) process.exit(0);
-  await mkdir(dirname(seenFile), { recursive: true });
-  await writeFile(seenFile, JSON.stringify([...seen, ...unread.map(m => m.id)].slice(-200)));
-  console.log(JSON.stringify({ decision: 'block', reason: sections.join('\n\n') }));
+  await new Promise((resolve,reject)=>process.stdout.write(JSON.stringify({ decision:'block',reason:sections.join('\n\n') })+'\n',e=>e?reject(e):resolve()));
+  if(consumer)markNotified(root,consumer.agent,unread.map(m=>m.recordId));
 } else if (sections.length) {
-  console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: sections.join('\n\n') } }));
+  await new Promise((resolve,reject)=>process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:event,additionalContext:sections.join('\n\n')}})+'\n',e=>e?reject(e):resolve()));
+  if(consumer&&unread.length)markNotified(root,consumer.agent,unread.map(m=>m.recordId));
 }

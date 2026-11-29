@@ -1,5 +1,6 @@
 // Peer-to-peer connections between Nexus installations: no hub. Each side keeps the other's token and a per-peer
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
+import {dueReceipts,receiptForPeer,importPeerReceipt} from './peer-consumption.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ import { candidates, cleanAddresses, routeOf, timeoutFor } from './peer-routes.m
 import { loadFleet, publicFleet, validAgentId } from './fleet.mjs';
 import { validateFleetMeta, cleanRemoteProfiles } from './fleet-wire.mjs';
 import {resolveMention} from './fleet-mentions.mjs';
-import {envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats} from './peer-message-store.mjs';
+import {envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats} from './peer-message-store.mjs';
 
 const kinds = ['mail', 'chat'];
 const maxBody = 64 * 1024;
@@ -203,6 +204,12 @@ const deliveryKey=peer=>createHash('sha256').update(JSON.stringify([pairingKey(p
 function checkGrant(peer,kind,fleet){
  if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind]||fleet&&!peer.own)throw Error('Peer missing, disabled, unpaired or not permitted');
 }
+export async function peerProcessingReceipt(root,authorization,payload){
+ const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
+ const principal=authenticatedPrincipal(root,pairingKey(p));if(!principal)return {status:404};
+ const result=receiptForPeer(root,{principal,recordId:payload.recordId,messageId:payload.messageId});
+ if(!result)return {status:404};if(!p.allow?.[result.kind])return {status:403};return {status:200,json:result};
+}
 export async function deliveryCapability(root,authorization,payload,fleet){
  const peer=await authenticatedPeer(root,authorization);
  if(!peer)return {status:401};
@@ -277,9 +284,20 @@ export async function tickOutbox(root,{fetcher=fetch,clock=Date.now,random=Math.
  return Promise.all(claims.map(c=>deliverClaim(root,c,{fetcher,clock,random})));
 }
 export async function wakePairedOutbox(root){for(const p of (await load(root)).peers.filter(p=>p.enabled&&p.outbound))wakeOutbound(root,p.name);}
+export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={}){
+ const peers=(await load(root)).peers;
+ await Promise.all(dueReceipts(root).map(async r=>{
+  const p=peers.find(p=>p.name===r.peer);if(!p?.enabled||!p.outbound||deliveryKey(p)!==r.recipientKey)return;
+  for(const url of candidates(p)){
+   try{const res=await peerFetch(url+(r.fleet?'/peer/agent-message':'/peer/message'),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.outbound},body:JSON.stringify({processingReceipt:1,recordId:r.recordId,messageId:r.messageId}),signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher);if(!res.ok)continue;importPeerReceipt(root,r,await res.json());break;}
+   catch(e){log('Processing receipt '+r.messageId+': '+(e?.code??e?.name??'error'));}
+  }
+ }));
+}
 export function startOutbox(root,{log=()=>{}}={}){
  const tick=()=>{void tickOutbox(root).catch(e=>log('Peer outbox: '+(e?.code??e?.name??'error')));};
- const timer=setInterval(tick,2000);timer.unref();tick();return()=>clearInterval(timer);
+ let checking=false;const receiptTick=()=>{if(checking)return;checking=true;void tickProcessingReceipts(root,{log}).catch(e=>log('Receipt poll: '+(e?.code??e?.name??'error'))).finally(()=>checking=false);};
+ const receipts=setInterval(receiptTick,10000);receipts.unref();const timer=setInterval(tick,2000);timer.unref();tick();receiptTick();return()=>{clearInterval(timer);clearInterval(receipts);};
 }
 
 async function authenticatedPeer(root,authorization){

@@ -1,4 +1,7 @@
 import { networkInterfaces } from 'node:os';
+import {randomUUID} from 'node:crypto';
+import {consumerIdentity,claimMessage,advanceClaim,consumptionView,remoteHistory} from '../../peer-consumption.mjs';
+const consumerOwner=randomUUID();
 import { listPeers, addPeer, setPeer, removePeer, sendMessage, readMailbox, markRead } from '../../peers.mjs';
 import {outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from '../../peer-message-store.mjs';
 import { loadWebhookConfig, configureWebhooks } from '../../webhook-config.mjs';
@@ -42,6 +45,15 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
   registry.bind('nexus_mail', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId }) => {
     let output: string;
     const action = (args.action as string | undefined) ?? 'inbox';
+          const credential=process.env.NEXUS_CONSUMER_TOKEN;
+          if(['claim','renew','complete','fail','consumption','receipt_history'].includes(action)){
+            const identity=consumerIdentity(root,credential);
+            const context={agent:identity.agent,owner:consumerOwner,token:credential};
+            if(action==='claim'){const claimed=claimMessage(root,context);return JSON.stringify({status:'done',result:claimed?'claimed':'no_work',...claimed});}
+            if(action==='consumption'||action==='receipt_history')return JSON.stringify({status:'done',...consumptionView(root,{agent:identity.agent,recordId:args.record_id as string|undefined,limit:args.limit as number|undefined,before:args.before_seq as number|undefined})});
+            return JSON.stringify({status:'done',receipt:advanceClaim(root,{...context,recordId:required('record_id'),generation:Number(args.generation),action:action==='complete'?'processed':action==='fail'?'failed':'renew',evidence:args.evidence_ref as string|undefined})});
+          }
+          if(credential&&['inbox','wait','mark_read'].includes(action))throw Error('Use the scoped consumption claim and receipt tools; human unread state is separate');
           if (action === 'send') output = JSON.stringify({ status: 'done', ...await sendMessage(root, { to: required('to'), kind: args.kind as string | undefined, subject: args.subject as string | undefined, body: required('body', 64 * 1024),requestKey:args.request_key as string|undefined,queueOnly:true,trace:traceId,parentSpanId:spanId }) });
           else if (action === 'wait') {
             // Realtime without protocol support: hold the call until a peer message is unread, then return it.
@@ -50,7 +62,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
             while (!messages.length && Date.now() < end) { await new Promise(r => setTimeout(r, 250)); messages = await readMailbox(root, { box: 'in', unread: true }); }
             output = JSON.stringify({ status: 'done', result: messages.length ? 'message' : 'timeout', messages });
           }
-          else if(action==='status')output=JSON.stringify({status:'done',delivery:outboundStatus(root,required('message_id'))});
+          else if(action==='status'){const id=required('message_id');output=JSON.stringify({status:'done',delivery:outboundStatus(root,id),processingReceipts:remoteHistory(root,id)});}
           else if(action==='retry')output=JSON.stringify({status:'done',delivery:retryOutbound(root,required('message_id'))});
           else if(action==='cancel')output=JSON.stringify({status:'done',delivery:cancelOutbound(root,required('message_id'))});
           else if (action === 'inbox' || action === 'outbox') output = JSON.stringify({ status: 'done', messages: await readMailbox(root, { box: action === 'inbox' ? 'in' : 'out', unread: args.unread_only === true, limit: args.limit as number | undefined }),...(action==='outbox'?{outbox:outboxStatus(root,{peer:args.to as string|undefined,limit:args.limit as number|undefined,beforeSeq:args.before_seq as number|undefined})}:{}) });

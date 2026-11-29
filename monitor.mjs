@@ -11,7 +11,7 @@ import {startOutbox,wakePairedOutbox} from './peers.mjs';
 import { startRelay } from './relay-client.mjs';
 import { startAutoUpdate } from './auto-update.mjs';
 import { startVisualWatches } from './visual-watch.mjs';
-import { respondTo } from './agent-responder.mjs';
+import { startConsumption } from './agent-responder.mjs';
 import { firewall } from './firewall.mjs';
 import { handleApi } from './peers-api.mjs';
 import { startWorkflows } from './fleet-workflows.mjs';
@@ -175,11 +175,11 @@ createServer(async (req, res) => {
   console.log('Computer & Browser Use Monitor: ' + origin);
   // Admin: the peer port is opened automatically. Peers: pair with the owner's own Tailscale devices, answer chat with the owner's agent.
   firewall({ create: true }).then(f => { if (f.created) console.log('Opened inbound port ' + f.port + ' for peers.'); else if (!f.open) console.error('Peer port ' + f.port + ' is closed in Windows Firewall; run Nexus as administrator once, or use Open port on the Peers page.'); });
-  startWebhook(import.meta.dirname, { onMessage: m => respondTo(import.meta.dirname, m, { log: console.error }) }).catch(e => console.error('Webhook receiver not started: ' + e.message));
+  startWebhook(import.meta.dirname).catch(e => console.error('Webhook receiver not started: ' + e.message));
   startEventDelivery(import.meta.dirname, { log: console.error });
   if(managed){startVisualWatches(import.meta.dirname,{log:console.error});startWorkflows(import.meta.dirname,{log:console.error});startTriggers(import.meta.dirname,{execute:runFleetProfile,log:console.error});startChat(import.meta.dirname,{execute:runFleetProfile,loadResponder:loadResponderConfig,log:console.error});}
   startPeerDiscovery(import.meta.dirname, { log: console.log });
-  if(managed)startOutbox(import.meta.dirname,{log:console.error});
+  if(managed){startOutbox(import.meta.dirname,{log:console.error});startConsumption(import.meta.dirname,{log:console.error});}
   startRelay(import.meta.dirname, { port: Number(process.env.NEXUS_WEBHOOK_PORT || 8770), log: console.log,onConnected:()=>wakePairedOutbox(import.meta.dirname) });
   startAutoUpdate(import.meta.dirname, { log: console.error });
 });

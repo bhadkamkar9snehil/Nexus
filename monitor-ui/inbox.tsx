@@ -10,6 +10,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
   const { info, error } = usePeerInfo('inbox');
   const [query, setQuery] = useState('');
   const [showOutbox,setShowOutbox]=useState(false);
+  const [showProcessing,setShowProcessing]=useState(false);
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [thread, setThread] = useState<{ peer: string; messages: Msg[] }>();
   const [mailError, setMailError] = useState('');
@@ -57,12 +58,13 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
     if (box?.clientHeight && key !== last.current) { last.current = key; box.scrollTop = box.scrollHeight; }
   }, [activeName, newest, mobileThread]);
 
+  if(showProcessing)return <ProcessingPanel close={()=>setShowProcessing(false)}/>;
   if(showOutbox)return <OutboxPanel close={()=>setShowOutbox(false)}/>;
   if (!info) return <p role="status" className="text-sm text-muted-foreground">{error || 'Loading…'}</p>;
   if (!peers.length) return <div className="rounded-2xl border bg-canvas p-8 text-center">
     <p className="text-sm font-medium">No computers paired yet</p>
     <p className="mt-1 text-xs text-muted-foreground">Messages from paired computers appear here.</p>
-    <button type="button" className="mr-3 underline" onClick={()=>setShowOutbox(true)}>Outgoing delivery</button>
+    <button type="button" className="mr-3 underline" onClick={()=>setShowOutbox(true)}>Outgoing delivery</button><button type="button" className="border-b p-3 text-left text-sm font-medium hover:bg-surface-2" onClick={()=>setShowProcessing(true)}>Agent processing</button>
     <a href="#/peers" className="mt-4 inline-flex h-8 items-center rounded-lg border px-3 text-xs font-medium hover:bg-surface-2">Pair a computer</a>
   </div>;
 
@@ -71,7 +73,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
 
   return <div className="flex h-[calc(100dvh-11.5rem)] min-h-[24rem] min-w-0 overflow-hidden rounded-2xl border bg-canvas md:h-[calc(100dvh-7.5rem)]">
     <aside aria-label="Conversations" className={cn('flex w-full min-w-0 flex-col md:w-72 md:shrink-0 md:border-r', mobileThread && active && 'hidden md:flex')}>
-      <button type="button" className="border-b p-3 text-left text-sm font-medium hover:bg-surface-2" onClick={()=>setShowOutbox(true)}>Outgoing delivery</button>
+      <button type="button" className="border-b p-3 text-left text-sm font-medium hover:bg-surface-2" onClick={()=>setShowOutbox(true)}>Outgoing delivery</button><button type="button" className="border-b p-3 text-left text-sm font-medium hover:bg-surface-2" onClick={()=>setShowProcessing(true)}>Agent processing</button>
       <div className="relative border-b p-3">
         <Search aria-hidden="true" className="pointer-events-none absolute left-6 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
         <input type="search" aria-label="Search inbox" placeholder="Search inbox" className={cn(field, 'pl-9')} value={query} onChange={e => setQuery(e.target.value)} />
@@ -124,6 +126,7 @@ function Message({ m, name,onChange }: { m: Msg; name: string;onChange:()=>void 
     <header className="mb-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs text-muted-foreground">
       <span className="font-medium">{m.box === 'out' ? 'You' : name}{m.fromAgent?' / '+m.fromAgent:''}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
       {m.kind === 'mail' && <Chip>Mail</Chip>}{m.box==='out'&&m.deliveryState&&<span>{m.deliveryState==='stored'||m.deliveryState==='delivered'&&m.confirmation==='stored'?'Stored':m.deliveryState==='legacy-http'||m.deliveryState==='delivered'&&m.confirmation==='legacy-http'?'HTTP accepted':m.deliveryState==='pending'?'Delivery unconfirmed':m.deliveryState}</span>}
+      {m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {m.consumptionState}</span>}
       <time dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
       {auto && <span className="inline-flex items-center gap-1"><Bot className="size-3" aria-hidden="true" />Agent replied automatically</span>}
     </header>
@@ -178,9 +181,10 @@ function Compose({ peer, onSent }: { peer: Peer; onSent: () => void }) {
   </form>;
 }
 
-type Delivery={id:string;peer?:string;state:string;confirmation?:string;attempts?:number;createdAt?:number;nextAttemptAt?:number;lastError?:string;expiresAt?:number};
+type Delivery={id:string;peer?:string;state:string;consumptionState?:string;consumptionEvidence?:string;confirmation?:string;attempts?:number;createdAt?:number;nextAttemptAt?:number;lastError?:string;expiresAt?:number};
 type Outbox={queues:{peer:string;depth:number;oldestAt:number;nextAttemptAt:number}[];messages:Delivery[];nextBefore:number|null};
 function OutboxPanel({close}:{close:()=>void}){
+ const [receiptHistory,setReceiptHistory]=useState<{id:string;history:ProcessingHistory[]}|null>(null);
  const [data,setData]=useState<Outbox|null>(null),[before,setBefore]=useState<number|null>(null),[error,setError]=useState(''),[revision,refresh]=useState(0);
  useEffect(()=>{let stopped=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const r=await api('/api/mail/outbox'+(before?'?before='+before:''));if(!stopped){setData(r);setError('');}}catch(e){if(!stopped)setError((e as Error).message);}finally{if(!stopped)timer=setTimeout(poll,2500);}}void poll();return()=>{stopped=true;clearTimeout(timer);};},[before,revision]);
  const control=(id:string,action:'cancel'|'retry')=>{void api('/api/mail/'+action,{id}).then(()=>refresh(n=>n+1)).catch(e=>setError(e.message));};
@@ -192,11 +196,45 @@ function OutboxPanel({close}:{close:()=>void}){
   <div className="divide-y border">{data?.messages.map(m=><div key={m.id} className="p-3 text-sm">
    <div className="flex flex-wrap justify-between gap-2"><strong>{m.peer??'Previous pairing'} — {m.state}</strong><span>{m.createdAt?time(m.createdAt):''}</span></div>
    <div className="break-all text-xs text-muted-foreground">{m.id}</div>
-   <div className="text-xs">{m.attempts!==undefined?'Attempts: '+m.attempts:''}{m.confirmation?' · '+m.confirmation:''}{m.nextAttemptAt?' · Next: '+time(m.nextAttemptAt):''}{m.expiresAt?' · Expiry: '+time(m.expiresAt):''}</div>
+   <div className="text-xs">{m.attempts!==undefined?'Attempts: '+m.attempts:''}{m.confirmation?' · '+m.confirmation:''}{m.consumptionState?' · Agent: '+m.consumptionState:''}{m.consumptionEvidence?' · '+m.consumptionEvidence:''}{m.nextAttemptAt?' · Next: '+time(m.nextAttemptAt):''}{m.expiresAt?' · Expiry: '+time(m.expiresAt):''}</div>
    {m.lastError&&<p className="text-xs">{m.lastError}</p>}
+   {m.consumptionState&&<button type="button" className="underline text-xs" onClick={()=>{void api('/api/mail/receipts?id='+encodeURIComponent(m.id)).then(r=>setReceiptHistory({id:m.id,history:r.history})).catch(e=>setError(e.message));}}>Processing receipts</button>}
+   {receiptHistory?.id===m.id&&<div className="border p-2 text-xs">{receiptHistory.history.map(h=><p key={h.seq}>{time(h.at)} | {h.state} | {h.evidence??''}</p>)}<button className="underline" onClick={()=>setReceiptHistory(null)}>Close history</button></div>}
    {m.state==='queued'&&<button className="underline text-xs" onClick={()=>control(m.id,'cancel')}>Cancel</button>}
    {m.state==='failed'&&m.expiresAt&&m.expiresAt>Date.now()&&<button className="underline text-xs" onClick={()=>control(m.id,'retry')}>Retry after correcting peer settings</button>}
   </div>)}</div>
   <div className="flex gap-4 text-sm">{before&&<button className="underline" onClick={()=>setBefore(null)}>Newest</button>}{data?.nextBefore&&<button className="underline" onClick={()=>setBefore(data.nextBefore)}>Older</button>}</div>
+ </section>;
+}
+
+type ProcessingRow={recordId:string;messageId:string;taskId?:string;agent:string;peer:string;state:string;sequence:number;generation:number;updatedAt:number;evidence?:string;attempts:number};
+type ProcessingHistory={seq:number;state:string;generation:number;at:number;evidence?:string};
+type ProcessingView={rows:ProcessingRow[];history?:ProcessingHistory[];cursors:{agent:string;seq:number;generation:number}[];legacyHistoryBefore:number;nextBefore:number|null;consumers:{agent:string;enabled:number;replay_safe:number}[]};
+function ProcessingPanel({close}:{close:()=>void}){
+ const [data,setData]=useState<ProcessingView|null>(null),[error,setError]=useState(''),[before,setBefore]=useState<number|null>(null),[selected,setSelected]=useState(''),[agent,setAgent]=useState('@inbox'),[token,setToken]=useState(''),[safe,setSafe]=useState(false),[evidence,setEvidence]=useState(''),[revision,refresh]=useState(0);
+ useEffect(()=>{let cancelled=false;let timer:ReturnType<typeof setTimeout>;async function poll(){try{const r=await api('/api/mail/consumption'+(selected?'?id='+encodeURIComponent(selected):before?'?before='+before:''));if(!cancelled)setData(r);}catch(e){if(!cancelled)setError((e as Error).message);}finally{if(!cancelled)timer=setTimeout(poll,2500);}}void poll();return()=>{cancelled=true;clearTimeout(timer);};},[selected,before,revision]);
+ const configure=(enabled:boolean,rotate=false)=>{setToken('');setError('');void api('/api/mail/consumer',{agent,enabled,replaySafe:safe,rotate}).then(r=>{setToken(r.token??'');refresh(n=>n+1);}).catch(e=>setError(e.message));};
+ const resolve=(id:string,state:'processed'|'failed')=>{void api('/api/mail/resolve',{recordId:id,state,evidence}).then(()=>{setEvidence('');refresh(n=>n+1);}).catch(e=>setError(e.message));};
+ return <section className="border bg-canvas p-4 space-y-4 text-sm">
+  <header className="flex items-center justify-between"><h2 className="text-base font-semibold">Agent processing</h2><button className="underline" onClick={close}>Back to inbox</button></header>
+  {error&&<p role="status">{error}</p>}
+  <div className="border p-3 space-y-2"><h3 className="font-medium">Consumer subscription</h3><p>Use @inbox for untargeted mail, or an existing agent profile ID. Set the issued token as NEXUS_CONSUMER_TOKEN in the agent host and its MCP process.</p>
+   <input className={field} value={agent} onChange={e=>{setAgent(e.target.value);setToken('');}} aria-label="Agent identity"/>
+   <label className="flex items-center gap-2"><input type="checkbox" checked={safe} onChange={e=>setSafe(e.target.checked)}/> Work is read-only or idempotent; permit interrupted replay</label>
+   <div className="flex flex-wrap gap-4"><button className="underline" onClick={()=>configure(true)}>Enable</button><button className="underline" onClick={()=>configure(true,true)}>Rotate token</button><button className="underline" onClick={()=>configure(false)}>Revoke</button></div>
+   {token&&<div className="space-y-1"><p>Copy the token now. Nexus stores only its digest.</p><input className={field} type="password" readOnly value={token} aria-label="Consumer token"/><button className="underline" onClick={()=>void navigator.clipboard.writeText(token).catch(e=>setError(e.message))}>Copy token</button><button className="underline ml-3" onClick={()=>setToken('')}>Hide token</button></div>}
+   {data?.consumers.map(c=><p key={c.agent}>{c.agent}: {c.enabled?'enabled':'revoked'}; replay {c.replay_safe?'permitted':'not permitted'}</p>)}
+  </div>
+  {!!data?.legacyHistoryBefore&&<p>Messages through sequence {data.legacyHistoryBefore} predate processing receipts. Their processing state is unknown.</p>}
+  {data?.cursors.map(c=><p key={c.agent}>{c.agent}: checkpoint {c.seq}, generation {c.generation}</p>)}
+  <div className="divide-y border">{data?.rows.map(r=><div key={r.recordId} className="p-3 space-y-1">
+   <div className="flex flex-wrap justify-between"><strong>{r.agent} / {r.state}</strong><span>{time(r.updatedAt)}</span></div>
+   <p className="break-all text-xs">{r.peer} / {r.messageId}{r.taskId?' / Task '+r.taskId:''}</p><p>Sequence {r.sequence}; generation {r.generation}; attempts {r.attempts}</p>
+   {r.evidence&&<p>Evidence: {r.evidence}</p>}
+   <button className="underline" onClick={()=>setSelected(r.recordId)}>Receipt history</button>
+   {['uncertain','agent_claimed','gap'].includes(r.state)&&selected===r.recordId&&<div className="space-y-2"><p>Reconcile only after checking the external outcome.</p><input className={field} value={evidence} onChange={e=>setEvidence(e.target.value)} placeholder="Evidence identifier"/><button disabled={!evidence} className="underline" onClick={()=>resolve(r.recordId,'processed')}>Record processed</button><button disabled={!evidence} className="ml-4 underline" onClick={()=>resolve(r.recordId,'failed')}>Record failed</button></div>}
+  </div>)}</div>
+  {selected&&<div className="border p-3"><button className="underline" onClick={()=>setSelected('')}>All records</button>{data?.history?.map(h=><p key={h.seq}>{time(h.at)} | {h.state} | generation {h.generation}{h.evidence?' | '+h.evidence:''}</p>)}</div>}
+  {!selected&&<div className="flex gap-4">{before&&<button className="underline" onClick={()=>setBefore(null)}>Newest</button>}{data?.nextBefore&&<button className="underline" onClick={()=>setBefore(data.nextBefore)}>Older</button>}</div>}
  </section>;
 }

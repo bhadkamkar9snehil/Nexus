@@ -3,6 +3,8 @@
 // Safeguards against loops and runaway cost: only paired enabled peers, chat only, a hop counter (default 6), the reply
 // "NO_REPLY" ends a conversation, one agent run per peer at a time, and a timeout.
 import { execFile, spawn } from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption} from './peer-consumption.mjs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,8 +15,8 @@ import { acquireWorkspace,finishWorkspace,workspaceEvidence } from './fleet-work
 import { loadFleet, publicFleet, routeFleet, acquireFleetRun } from './fleet.mjs';
 import { profileCommand, parseAgentOutput } from './fleet-adapters.mjs';
 import {claimSession,recordSession} from './fleet-sessions.mjs';
-import {batchProfile,enqueueChat} from './fleet-chat.mjs';
-import { claimFleetAssignment, finishFleetAssignment, taskPrompt, acceptFleetResult } from './fleet-jobs.mjs';
+import {batchProfile,enqueueChat,hasChatHandoff} from './fleet-chat.mjs';
+import { claimFleetAssignment, finishFleetAssignment, taskPrompt, acceptFleetResult,completedFleetAssignment } from './fleet-jobs.mjs';
 
 const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
 const configFile = (root) => join(folder(root), 'agent-responder.json');
@@ -149,6 +151,9 @@ export async function runFleetProfile(root, id, {prompt,kind='chat',deadline=nul
     return fail('Agent execution could not start or complete; inspect local runtime diagnostics','failed');
   }finally{if(promptDir)await rm(promptDir,{recursive:true,force:true}).catch(()=>{});}
 }
+async function sendFleetResult(root,message,selected,result,send=sendMessage,trace={}){
+ return send(root,{to:message.peer,kind:'mail',subject:'Fleet result '+message.task.id,body:result.answer.slice(0,60000),fromAgent:selected,result:{id:message.task.id,state:result.state,runtime:result.runtime,model:result.model,executionMs:result.executionMs,usage:result.usage,...(result.workspaceEvidence?{workspaceEvidence:result.workspaceEvidence}:{}),...(result.resumeAvailable?{resumeAvailable:true}:{})},queueOnly:true,...trace});
+}
 async function respondFleet(root,message,peer,config,fleet,{send,span,log}){
   const target=message.targetAgent||peer.responder?.agentId||fleet.defaultAgent;
   const full=(peer.responder?.autonomy??config.autonomy)==='full';
@@ -171,12 +176,11 @@ async function respondFleet(root,message,peer,config,fleet,{send,span,log}){
     if(claim?.created)await finishFleetAssignment(root,claim.id,result);
     let receipt;
     if(message.task){
-      receipt=await send(root,{to:message.peer,kind:'mail',subject:'Fleet result '+message.task.id,body:result.answer.slice(0,60000),fromAgent:selected,result:{id:message.task.id,state:result.state,runtime:result.runtime,model:result.model,executionMs:result.executionMs,usage:result.usage,...(result.workspaceEvidence?{workspaceEvidence:result.workspaceEvidence}:{}),...(result.resumeAvailable?{resumeAvailable:true}:{})},trace:span.traceId,parentSpanId:span.spanId});
+      receipt=await sendFleetResult(root,message,selected,result,send,{trace:span.traceId,parentSpanId:span.spanId});
     }else if(result.answer.trim()!==NO_REPLY){
       const extended=message.targetAgent||message.fromAgent;
       receipt=await send(root,{to:message.fromAgent?message.peer+'/'+message.fromAgent:message.peer,kind:'chat',subject:('re: '+(message.subject??'')).slice(0,200),body:result.answer.slice(0,60000),requestKey:'reply-'+message.id,hop:(message.hop??0)+1,...(extended?{fromAgent:selected}:{}),trace:span.traceId,parentSpanId:span.spanId});
     }
-    await markRead(root,[message.id]);
     const outcome=!receipt?'finished':receipt.delivered?'replied':['queued','sending'].includes(receipt.state)?'reply_queued':'transport_error';
     span.finish(outcome==='transport_error'?'error':result.state==='completed'?'passed':result.state==='blocked'?'blocked':'error',result.state==='completed'?outcome:'agent_error',{executionMs:result.executionMs,responder:result.runtime});
     return result.state==='completed'?outcome:result.state;
@@ -207,7 +211,7 @@ export async function respondTo(root, message, { log = () => {}, send = sendMess
     if(message.mentionStatus&&message.mentionStatus!=='resolved')return blocked('no_agent','mention '+message.mentionStatus);
     let fleet;
     try{fleet=await loadFleet(root);}catch(error){log('Fleet config: '+error.message);return blocked('no_agent','invalid fleet configuration');}
-    const batched=batchProfile(message,peer,fleet,config);if(batched){try{enqueueChat(root,message,batched);span.finish('passed','queued');return 'queued for chat batch';}catch(e){log('Fleet chat queue: '+e.message);return blocked('queue_error','chat retained in mailbox');}}
+    const batched=batchProfile(message,peer,fleet,config);if(batched){try{if(!enqueueChat(root,message,batched)&&!hasChatHandoff(root,message.id))throw Error('Chat handoff failed');span.finish('passed','queued');return 'queued for chat batch';}catch(e){log('Fleet chat queue: '+e.message);return blocked('queue_error','chat retained in mailbox');}}
     if(message.targetAgent||message.task||peer.responder?.agentId||fleet.defaultAgent||fleet.autoRoute)
       return respondFleet(root,message,peer,config,fleet,{send,span,log});
   }
@@ -243,14 +247,57 @@ export async function respondTo(root, message, { log = () => {}, send = sendMess
     const result = await run(agent, prompt, config.timeoutMs, { cwd, trace: span.traceId, parentSpanId: span.spanId });
     executionMs = performance.now() - started;
     const answer = result.error ? `I could not handle that: ${result.error.slice(0, 500)}` : result.out;
-    await markRead(root, [message.id]);
-    if (!answer || answer.trim() === NO_REPLY){span.finish('passed','finished',{queueMs,executionMs,responder});return 'finished';}
+    if (!answer || answer.trim() === NO_REPLY){span.finish(result.error?'error':'passed',result.error?'agent_error':'finished',{queueMs,executionMs,responder});return result.error?'failed':'finished';}
     const receipt=await send(root, { to: message.peer, kind: 'chat', subject: ('re: ' + (message.subject ?? '')).slice(0, 200), body: answer.slice(0, 60_000), requestKey:'reply-'+message.id,hop: hop + 1,trace:span.traceId,parentSpanId:span.spanId });
     const replyState=receipt?.delivered?'replied':['queued','sending'].includes(receipt?.state)?'reply_queued':'transport_error';
     span.finish(result.error||replyState==='transport_error'?'error':'passed',result.error?'agent_error':replyState,{queueMs,executionMs,responder,responseBytes:Buffer.byteLength(answer)});
-    return replyState;
+    return result.error?'failed':replyState;
     } finally { if (mcpHolder) await rm(mcpHolder.dir, { recursive: true, force: true }); }
   }).catch((error) => { span.finish('error', 'responder_error', { queueMs, executionMs, responder }); log('Agent responder: ' + error.message); return 'error'; });
   busy.set(message.peer, next);
   return next;
+}
+
+// The monitor owns automatic consumption. Each claim persists before a provider starts.
+// A restarted monitor recovers unstarted work; unknown side effects stay uncertain.
+export async function tickConsumption(root,{log=()=>{},respond=respondTo,active=new Set(),owner=randomUUID()}={}){
+ const config=await loadResponderConfig(root),profiles=(await loadFleet(root)).profiles;
+ const agents=[];for(const head of pendingAgents(root)){const a=head.agent;if(active.has(a))continue;if(a==='@results'){agents.push(a);continue;}if(!config.enabled||a!=='@responder'&&!profiles.some(p=>p.id===a&&p.enabled))continue;const peer=await getPeer(root,head.peer);if(peer?.responder?.enabled===false)continue;agents.push(a);}
+ const started=[];
+ for(const agent of agents.slice(0,Math.max(0,4-active.size))){
+  // A configured manual consumer owns its subscription instead of the responder.
+  const job=claimMessage(root,{agent,owner,managed:true});if(!job||job.gap)continue;
+  const {message,claim}=job;
+  const identity={agent,owner,recordId:claim.recordId,generation:claim.generation,managed:true};
+  active.add(agent);
+  const task=(async()=>{
+   const renew=setInterval(()=>{try{advanceClaim(root,{...identity,action:'renew'});}catch(e){log('Consumption renewal: '+(e?.code??e?.name??'error'));}},20000);renew.unref();
+   try{
+    const peer=await getPeer(root,message.peer);
+    if(!peer?.enabled||!peer.allow?.[message.kind]||message.targetAgent&&!peer.own){advanceClaim(root,{...identity,action:'failed',evidence:'peer_grant_revoked'});return;}
+    // Persist the launch boundary before calling any agent or external operation.
+    const profile=profiles.find(p=>p.id===agent),replaySafe=Boolean(!message.task&&!message.result&&profile&&['claude','codex'].includes(profile.runtime)&&!profile.fullOnly&&(peer.responder?.autonomy??config.autonomy)!=='full');
+    advanceClaim(root,{...identity,action:'start',replaySafe});
+    const result=await respond(root,message,{log});
+    const completed=['finished','replied','reply_queued','fleet result recorded','queued for chat batch'].includes(result);
+    const retryable=['disabled','peer is not an enabled chat peer','no agent','invalid fleet configuration','chat retained in mailbox','assignment already claimed'].includes(result);
+    advanceClaim(root,{...identity,action:completed?'processed':result==='error'||result==='transport_error'||retryable?'uncertain':'failed',evidence:result==='queued for chat batch'?'durable_chat_handoff':result==='fleet result recorded'?'fleet_result_recorded':completed?'responder_completed':retryable?'responder_unavailable':result==='error'||result==='transport_error'?'execution_unconfirmed':'responder_rejected'});
+   }catch(e){try{advanceClaim(root,{...identity,action:'uncertain',evidence:'execution_interrupted'});}catch{}log('Consumption: '+(e?.code??e?.name??'error'));}
+   finally{clearInterval(renew);active.delete(agent);}
+  })();
+  started.push(task);
+ }
+ return started;
+}
+async function reconcileHandoffs(root){
+ for(const {claim,message,allowed} of uncertainHandoffs(root)){
+  if(!allowed)continue;
+  if(hasChatHandoff(root,message.id)){resolveConsumption(root,{recordId:claim.recordId,state:'processed',evidence:'durable_chat_handoff'});continue;}
+  if(message.task&&message.targetAgent){const result=await completedFleetAssignment(root,message);if(!result)continue;const r=await sendFleetResult(root,message,message.targetAgent,result);if(r?.delivered||['queued','sending'].includes(r?.state))resolveConsumption(root,{recordId:claim.recordId,state:result.state==='completed'?'processed':'failed',evidence:'durable_result_'+r.id});}
+ }
+}
+export function startConsumption(root,{log=()=>{}}={}){
+ const active=new Set(),owner=randomUUID();let busy=false;
+ const tick=()=>{if(busy)return;busy=true;void reconcileHandoffs(root).then(()=>tickConsumption(root,{log,active,owner})).catch(e=>log('Consumption: '+(e?.code??e?.name??'error'))).finally(()=>busy=false);};
+ const timer=setInterval(tick,2000);timer.unref();tick();return()=>clearInterval(timer);
 }

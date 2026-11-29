@@ -22,6 +22,7 @@ export function batchProfile(message,peer,fleet,responder){
  if(!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false||responder.enabled===false||message.kind!=='chat'||message.task||message.result||!message.targetAgent||message.mentionStatus&&message.mentionStatus!=='resolved'||(message.hop??0)>=(responder.maxHops??6))return null;
  return fleet.profiles.find(p=>p.id===message.targetAgent&&p.enabled&&['batch','resume'].includes(p.chatMode)&&p.chatSince>0&&message.at>=p.chatSince&&['claude','codex'].includes(p.runtime))??null;
 }
+export function hasChatHandoff(root,recordId){if(!existsSync(file(root)))return false;return use(root,db=>Boolean(db.prepare('SELECT 1 FROM messages WHERE mail_id=?').get(recordId)));}
 export function enqueueChat(root,message,profile){
  if(!profile||typeof message.body!=='string'||message.body.length>60000||!message.id||!message.peer)return false;
  const group=hash([message.peer,profile.id,message.fromAgent??null]),id=hash([message.peer,message.messageId??message.id]);
@@ -52,13 +53,7 @@ function prefix(rows){
 async function select(root,{now,responder}){
  const fleet=await loadFleet(root),profiles=fleet.profiles.filter(p=>p.enabled&&p.chatMode!=='off'&&p.chatSince>0);
  if(!profiles.length||responder.enabled===false)return null;
- // Recover messages stored before a monitor interruption. Only explicit target IDs and post-activation messages.
- const peerCache=new Map();
- for(const m of await readMailbox(root,{box:'in',unread:true,limit:2000,sinceAt:Math.min(...profiles.map(p=>p.chatSince))})){
-  if(m.kind!=='chat'||m.task||m.result||!profiles.some(p=>p.id===m.targetAgent))continue;
-  if(!peerCache.has(m.peer))peerCache.set(m.peer,await getPeer(root,m.peer));
-  const p=batchProfile(m,peerCache.get(m.peer),fleet,responder);if(p)enqueueChat(root,m,p);
- }
+ // The coordination consumer hands off new messages durably. Never scan human unread flags for execution.
  if(!existsSync(file(root)))return null;
  const agents=await publicFleet(root,{config:fleet});
  const rows=use(root,db=>({active:db.prepare("SELECT agent,group_key FROM batches WHERE state IN ('running','sending')").all(),queued:db.prepare("SELECT * FROM messages WHERE state='queued' ORDER BY at,id LIMIT 2000").all()}));

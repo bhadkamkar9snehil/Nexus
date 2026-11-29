@@ -1,5 +1,6 @@
 // Local coordination storage: #38 identities, #39 mailbox and event journal.
 import {DatabaseSync,backup} from 'node:sqlite';
+import {migrateConsumption,registerArrival,expireBodies} from './peer-consumption.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,statSync,writeFileSync,existsSync,appendFileSync,copyFileSync,readdirSync,openSync,readSync,closeSync,constants} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
@@ -99,7 +100,7 @@ export function use(root,fn,{events=false}={}){
  try{mkdirSync(directory,{recursive:true});db=new DatabaseSync(join(directory,'peer-messages.sqlite'));
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
   const version=db.prepare('PRAGMA user_version').get().user_version;
-  if(![0,1,2,3].includes(version))throw Error('Unsupported coordination database version');
+  if(![0,1,2,3,4].includes(version))throw Error('Unsupported coordination database version');
   if(version===0)transaction(db,()=>{
    if(db.prepare('PRAGMA user_version').get().user_version!==0||db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='metadata'").get())return;
    db.exec("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL); CREATE TABLE peer_principals(peer TEXT PRIMARY KEY,principal TEXT NOT NULL UNIQUE,remote_id TEXT UNIQUE); CREATE TABLE messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,box TEXT NOT NULL,peer TEXT NOT NULL,at INTEGER NOT NULL,read INTEGER NOT NULL DEFAULT 0,record TEXT NOT NULL); CREATE INDEX messages_box_peer_seq ON messages(box,peer,seq DESC); CREATE INDEX messages_at ON messages(at); CREATE TABLE message_identities(box TEXT NOT NULL,owner TEXT NOT NULL,message_id TEXT NOT NULL,request_key TEXT NOT NULL,payload_hash TEXT NOT NULL,record_id TEXT NOT NULL,state TEXT NOT NULL,wire TEXT,receipt TEXT,PRIMARY KEY(box,owner,message_id),UNIQUE(box,owner,request_key)); CREATE INDEX identity_record ON message_identities(record_id);");
@@ -122,6 +123,7 @@ export function use(root,fn,{events=false}={}){
    if(db.prepare('PRAGMA user_version').get().user_version!==2)return;
    db.exec("CREATE TABLE outbox(message_id TEXT PRIMARY KEY,seq INTEGER NOT NULL,peer TEXT NOT NULL,recipient_key TEXT NOT NULL,fleet INTEGER NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,next_attempt INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,last_attempt INTEGER,lease_until INTEGER NOT NULL DEFAULT 0,generation INTEGER NOT NULL DEFAULT 0,mode TEXT NOT NULL DEFAULT 'none',state TEXT NOT NULL DEFAULT 'queued',error TEXT,acknowledged_at INTEGER,task_id TEXT); CREATE INDEX outbox_due ON outbox(state,next_attempt,seq); CREATE INDEX outbox_peer ON outbox(peer,state,seq); CREATE INDEX outbox_task ON outbox(task_id,seq); UPDATE message_identities SET state='uncertain' WHERE box='out' AND state='pending'; PRAGMA user_version=3;");
   });
+  if(db.prepare('PRAGMA user_version').get().user_version===3)transaction(db,()=>{if(db.prepare('PRAGMA user_version').get().user_version!==3)return;migrateConsumption(db);db.exec('PRAGMA user_version=4');});
   return fn(db);
  }catch(e){storageLog(directory,'storage_error',{code:String(e.code??e.name).slice(0,60)});throw e}finally{db?.close()}
 }
@@ -141,11 +143,12 @@ export function reserveOutbound(root,{to,recipientKey,deliveryKey=recipientKey,f
   insertMessage(db,{...payload,id:messageId,box:'out',peer:to,at:now,messageId,requestKey:key,senderDeviceId:deviceId,trace,parentSpanId});
   db.prepare('INSERT INTO message_identities(box,owner,message_id,request_key,payload_hash,record_id,state,wire) VALUES(?,?,?,?,?,?,?,?)').run('out','self',messageId,key,contentHash,messageId,'queued',JSON.stringify(wire));
   const seq=db.prepare('SELECT seq FROM messages WHERE id=?').get(messageId).seq;
-  db.prepare('INSERT INTO outbox(message_id,seq,peer,recipient_key,fleet,bytes,created_at,expires_at,next_attempt,task_id) VALUES(?,?,?,?,?,?,?,?,?,?)').run(messageId,seq,to,deliveryKey,Number(fleet),bytes,now,expires,now,payload.task?.id??null);
+  db.prepare('INSERT INTO outbox(message_id,seq,peer,recipient_key,fleet,bytes,created_at,expires_at,next_attempt,task_id,receipt_agent,receipt_kind,receipt_task) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(messageId,seq,to,deliveryKey,Number(fleet),bytes,now,expires,now,payload.task?.id??null,payload.targetAgent??null,payload.kind,payload.task?.id??payload.result?.id??null);
   appendEvent(db,{name:'peer.delivery',data:{messageId,peer:to,state:'queued',attempts:0}});
   return {message_id:messageId,request_key:key,record_id:messageId,state:'queued',wire,receipt:null};
  }));
 }
+export function authenticatedPrincipal(root,peerKey){return use(root,db=>db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(peerKey)?.principal??null)}
 export function lookupInbound(root,{peerKey,messageId,requestKey,remoteId,payload}){
  return use(root,db=>transaction(db,()=>{
   const p=principal(db,peerKey,remoteId,configuredPairs(root).filter(p=>p.inbound).map(pairingKey)),prior=findIdentity(db,'in',p.principal,messageId,requestKey,hash(payload));
@@ -161,6 +164,7 @@ export function acceptInbound(root,{peerKey,messageId,requestKey,remoteId,payloa
   const receipt={messageId,requestKey,recordId:m.id,state:'stored'};
   insertMessage(db,m);
   db.prepare('INSERT INTO message_identities(box,owner,message_id,request_key,payload_hash,record_id,state,receipt) VALUES(?,?,?,?,?,?,?,?)').run('in',p.principal,messageId,requestKey,h,m.id,'stored',JSON.stringify(receipt));
+  registerArrival(db,m);
   if(recordEvent&&sharedEventStore(root))appendEvent(db,{name:'peer.message',eventId:m.id,deduplicate:true,data:{messageId:m.messageId,recordId:m.id,requestKey:m.requestKey,from:m.peer,kind:m.kind,subject:m.subject??''}});
   return {created:true,message:m,receipt};
  }));
@@ -168,8 +172,8 @@ export function acceptInbound(root,{peerKey,messageId,requestKey,remoteId,payloa
 export function readMessages(root,{box,peer,unread=false,limit,sinceAt=0,beforeSeq}={}){
  return use(root,db=>{
   const terms=[],args=[];if(box){terms.push('m.box=?');args.push(box)}if(peer){terms.push('m.peer=?');args.push(peer)}if(unread)terms.push('m.read=0');if(sinceAt){terms.push('m.at>=?');args.push(sinceAt)}if(beforeSeq){terms.push('m.seq<?');args.push(beforeSeq)}
-  const rows=db.prepare("SELECT m.seq,m.record,m.read,i.state,i.receipt,o.attempts,o.next_attempt,o.error,o.expires_at FROM messages m LEFT JOIN message_identities i ON i.record_id=m.id LEFT JOIN outbox o ON o.message_id=m.id"+(terms.length?' WHERE '+terms.join(' AND '):'')+' ORDER BY m.seq '+(limit?'DESC LIMIT ?':'ASC')).all(...args,...(limit?[limit]:[]));
-  return rows.map(r=>({...JSON.parse(r.record),seq:r.seq,read:Boolean(r.read),...(r.state?{deliveryState:r.state}:{}),...(r.receipt?{confirmation:JSON.parse(r.receipt).confirmation}:{}),...(r.attempts!=null?{attempts:r.attempts,nextAttemptAt:r.next_attempt,lastError:r.error,expiresAt:r.expires_at}:{})}));
+  const rows=db.prepare("SELECT m.seq,m.record,m.read,i.state,i.receipt,o.attempts,o.next_attempt,o.error,o.expires_at,coalesce(c.state,rc.state) AS consumption_state,coalesce(c.evidence,json_extract(rc.record,'$.evidence')) AS consumption_evidence FROM messages m LEFT JOIN message_identities i ON i.record_id=m.id LEFT JOIN outbox o ON o.message_id=m.id LEFT JOIN consumption c ON c.record_id=m.id LEFT JOIN remote_consumption rc ON rc.message_id=m.id"+(terms.length?' WHERE '+terms.join(' AND '):'')+' ORDER BY m.seq '+(limit?'DESC LIMIT ?':'ASC')).all(...args,...(limit?[limit]:[]));
+  return rows.map(r=>({...JSON.parse(r.record),seq:r.seq,read:Boolean(r.read),...(r.state?{deliveryState:r.state}:{}),...(r.consumption_state?{consumptionState:r.consumption_state,consumptionEvidence:r.consumption_evidence}:{}),...(r.receipt?{confirmation:JSON.parse(r.receipt).confirmation}:{}),...(r.attempts!=null?{attempts:r.attempts,nextAttemptAt:r.next_attempt,lastError:r.error,expiresAt:r.expires_at}:{})}));
  });
 }
 export function readFlags(root,ids){return use(root,db=>transaction(db,()=>{
@@ -177,7 +181,8 @@ export function readFlags(root,ids){return use(root,db=>transaction(db,()=>{
  for(const id of ids){if(q.run(id).changes)continue;const rows=db.prepare("SELECT record_id FROM message_identities WHERE box='in' AND message_id=? LIMIT 2").all(id);if(rows.length===1)q.run(rows[0].record_id);}
 }))}
 export function pruneMessages(root,cutoff){return use(root,db=>transaction(db,()=>{
- const r=cutoff?db.prepare("DELETE FROM messages WHERE at<? AND NOT EXISTS(SELECT 1 FROM message_identities i WHERE i.record_id=messages.id AND i.state IN ('pending','queued','sending','uncertain'))").run(cutoff):{changes:0};
+ expireBodies(db,cutoff);
+ const r=cutoff?db.prepare("DELETE FROM messages WHERE at<? AND NOT EXISTS(SELECT 1 FROM consumption c WHERE c.record_id=messages.id AND c.state IN ('agent_claimed','uncertain')) AND NOT EXISTS(SELECT 1 FROM message_identities i WHERE i.record_id=messages.id AND i.state IN ('pending','queued','sending','uncertain'))").run(cutoff):{changes:0};
  return {pruned:Number(r.changes),remaining:db.prepare('SELECT count(*) AS n FROM messages').get().n};
 }))}
 // Operator-only export to a new file. Stop writers before downgrade; never overwrite source history.
@@ -312,8 +317,8 @@ export function exportLegacyAuxiliary(root,destination){
 }
 
 const OUTBOX_ACTIVE="('queued','sending')";
-const outboxRow=(db,id)=>db.prepare("SELECT o.*,i.request_key,i.wire,i.receipt FROM outbox o JOIN message_identities i ON i.message_id=o.message_id AND i.box='out' AND i.owner='self' WHERE o.message_id=?").get(id);
-const deliveryView=r=>r?{id:r.message_id,messageId:r.message_id,requestKey:r.request_key,peer:r.peer,state:r.state,delivered:r.state==='delivered',attempts:r.attempts,createdAt:r.created_at,lastAttemptAt:r.last_attempt,nextAttemptAt:r.state==='queued'?r.next_attempt:null,expiresAt:r.expires_at,lastError:r.error,acknowledgedAt:r.acknowledged_at,...(r.receipt?JSON.parse(r.receipt):{})}:null;
+const outboxRow=(db,id)=>db.prepare("SELECT o.*,i.request_key,i.wire,i.receipt,rc.state AS consumption_state,json_extract(rc.record,'$.evidence') AS consumption_evidence FROM outbox o JOIN message_identities i ON i.message_id=o.message_id AND i.box='out' AND i.owner='self' LEFT JOIN remote_consumption rc ON rc.message_id=o.message_id WHERE o.message_id=?").get(id);
+const deliveryView=r=>r?{id:r.message_id,messageId:r.message_id,requestKey:r.request_key,peer:r.peer,state:r.state,delivered:r.state==='delivered',attempts:r.attempts,createdAt:r.created_at,lastAttemptAt:r.last_attempt,nextAttemptAt:r.state==='queued'?r.next_attempt:null,expiresAt:r.expires_at,lastError:r.error,acknowledgedAt:r.acknowledged_at,...(r.receipt?JSON.parse(r.receipt):{}),...(r.consumption_state?{consumptionState:r.consumption_state,consumptionEvidence:r.consumption_evidence}:{})}:null;
 function deliveryEvent(db,r,state,error=null){
  appendEvent(db,{name:'peer.delivery',data:{messageId:r.message_id,peer:r.peer,state,attempts:r.attempts,error}});
 }

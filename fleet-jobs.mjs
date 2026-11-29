@@ -142,6 +142,7 @@ export async function dispatchFleetJob(root,raw,{execute,fetcher=fetch,send=send
     return safeView(root,await update(root,id,row=>row.state==='dispatching'?{...row,state:'delivery_unknown',note:'No verified transport receipt; do not automatically repeat the task'}:row));
   }
 }
+export async function completedFleetAssignment(root,message){const t=message.task;if(!t)return null;const row=await read(root,stableId(['in',message.peer,t.id]));return row&&terminal.has(row.state)&&row.result&&row.requestHash===digest([message.body,message.targetAgent,t])?row.result:null;}
 // Store an incoming assignment before running. A duplicate never launches another process.
 export async function claimFleetAssignment(root,message){
   const t=message.task,id=stableId(['in',message.peer,t.id]),requestHash=digest([message.body,message.targetAgent,t]);
