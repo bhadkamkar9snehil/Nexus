@@ -1,5 +1,5 @@
 // Versioned fleet metadata on a separate peer endpoint. Older receivers refuse it.
-import { kinds, runtimes, validAgentId } from './fleet.mjs';
+import { kinds, runtimes, validAgentId,runtimeSuspension } from './fleet.mjs';
 import {cleanAccountSnapshot} from './fleet-accounts.mjs';
 import {roleRequirements,tags,roleNames} from './fleet-roles.mjs';
 import {validProject} from './fleet-policy.mjs';
@@ -56,7 +56,7 @@ export function cleanRemoteProfiles(rows,peer){
     const clamp=(x,min,max,fallback)=>Number.isInteger(x)&&x>=min&&x<=max?x:fallback;
     const account=cleanAccountSnapshot(r.account);
     result.push({account:account?.runtime===r.runtime?account:null,accountInvalid:r.account!=null&&account?.runtime!==r.runtime,address:peer+'/'+r.id,peer,id:r.id,runtime:r.runtime,model:r.model??null,effort:typeof r.effort==='string'?r.effort.slice(0,20):null,
-      roles:Array.isArray(r.roles)?r.roles.filter(v=>roleNames.includes(v)).slice(0,6):[],skills:Array.isArray(r.skills)?r.skills.filter(v=>typeof v==='string'&&/^[a-z][a-z0-9_.-]{0,39}$/.test(v)).slice(0,24):[],projects:Array.isArray(r.projects)?r.projects.filter(validProject).slice(0,24):[],available:r.available===true,enabled:r.enabled===true,sessionResume:r.sessionResume===true,resourceReasons:Array.isArray(r.resourceReasons)?r.resourceReasons.filter(x=>typeof x==='string').slice(0,8).map(x=>x.slice(0,120)):[],hostTokensRemaining:r.hostTokensRemaining==null?null:clamp(r.hostTokensRemaining,0,100000000,0),fullOnly:r.fullOnly===true,adapter:r.adapter==='supported'?'supported':'experimental',busy:r.busy===true,
+      roles:Array.isArray(r.roles)?r.roles.filter(v=>roleNames.includes(v)).slice(0,6):[],skills:Array.isArray(r.skills)?r.skills.filter(v=>typeof v==='string'&&/^[a-z][a-z0-9_.-]{0,39}$/.test(v)).slice(0,24):[],projects:Array.isArray(r.projects)?r.projects.filter(validProject).slice(0,24):[],available:!runtimeSuspension(r.runtime)&&r.available===true,enabled:!runtimeSuspension(r.runtime)&&r.enabled===true,suspendedReason:runtimeSuspension(r.runtime),sessionResume:r.sessionResume===true,resourceReasons:Array.isArray(r.resourceReasons)?r.resourceReasons.filter(x=>typeof x==='string').slice(0,8).map(x=>x.slice(0,120)):[],hostTokensRemaining:r.hostTokensRemaining==null?null:clamp(r.hostTokensRemaining,0,100000000,0),fullOnly:r.fullOnly===true,adapter:runtimeSuspension(r.runtime)?'suspended':r.adapter==='supported'?'supported':'experimental',busy:r.busy===true,
       capabilities:Array.isArray(r.capabilities)?r.capabilities.filter(x=>kinds.includes(x)):[],
       priority:clamp(r.priority,0,100,0),maxPromptChars:clamp(r.maxPromptChars,200,60000,200),maxDurationMs:clamp(r.maxDurationMs,1000,900000,1000),
       maxTurnsPerHour:clamp(r.maxTurnsPerHour,1,100,1),recentTurns:clamp(r.recentTurns,0,100000,100000),allowFull:r.allowFull===true,

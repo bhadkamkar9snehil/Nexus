@@ -8,7 +8,7 @@ import {TriggerControls} from './fleet-triggers';
 import {KnowledgeControls,TeamControls} from './fleet-knowledge';
 import {AccountControls,PolicyControls,OutcomesPanel,type AccountConfig,type RoutingRule,type AccountSummary} from './fleet-controls';
 
-const runtimes=['claude','codex','antigravity','hermes'];
+const runtimes=['claude','codex','hermes'];
 const kinds=['chat','research','plan','implement','test','review','other'];
 type HostPolicy={maxConcurrent:number;maxCpuPercent:number;minFreeRamMiB:number;maxTurnsPerHour:number|null;maxTokensPerHour:number|null};
 const hostDefault:HostPolicy={maxConcurrent:4,maxCpuPercent:100,minFreeRamMiB:0,maxTurnsPerHour:null,maxTokensPerHour:null};
@@ -21,7 +21,7 @@ type Inventory={self:string;agents:Agent[];peers:{peer:string;status:string}[];r
 type Decision={semantic?:{status:string;reason?:string;selected?:string};chosen:{address:string;timeLimitMs:number}|null;candidates:{address:string;eligible:boolean;reasons:string[];timeLimitMs:number}[];estimatedInputTokens:number;estimateBasis:string;policyDecision?:{revision:number;strategy:string;matchedScopes:{project:string|null;kind:string|null}[]}};
 type Job={id:string;state:string;target:string;direction:string;createdAt:number;request?:{goal:string;kind:string};result?:{answer:string;runtime?:string;model?:string;executionMs?:number;usage?:{status:string;inputTokens:number|null;outputTokens:number|null}}};
 const blank=():Profile=>({id:'',runtime:'claude',model:null,effort:null,workspace:null,executable:null,enabled:false,allowFull:false,capabilities:[...kinds],priority:50,maxPromptChars:12000,maxDurationMs:300000,maxTurnsPerHour:12});
-const status=(a:Agent)=>!a.enabled?'Disabled':!a.available?'Runtime unavailable':a.adapter!=='supported'?'Not verified':a.busy?'Busy':a.recentTurns>=a.maxTurnsPerHour?'Turn limit':'Available';
+const status=(a:Agent)=>a.runtime==='antigravity'?'Suspended':!a.enabled?'Disabled':!a.available?'Runtime unavailable':a.adapter!=='supported'?'Not verified':a.busy?'Busy':a.recentTurns>=a.maxTurnsPerHour?'Turn limit':'Available';
 const cell='border-b px-3 py-2 align-top';
 const Field=({label,children}:{label:string;children:React.ReactNode})=><label className="space-y-1 text-xs font-medium"><span className="block">{label}</span>{children}</label>;
 
@@ -50,7 +50,7 @@ export function FleetView(){
    {inv.peers.length>0&&<p className="p-3 text-xs text-muted-foreground">{inv.peers.map(p=>p.peer+': '+p.status).join(' · ')}</p>}
   </Panel>
   <Panel icon={Bot} title="Configure this computer" meta={inv.self+' · policy revision '+config.revision} actions={<><Button size="sm" variant="outline" disabled={busy||config.profiles.length>=24} onClick={()=>change({...config,profiles:[...config.profiles,blank()]})}>Add agent</Button><Button size="sm" disabled={!dirty||busy} onClick={()=>act(async()=>{const saved=await api('/api/fleet/config',{...config,profiles:config.profiles.map(p=>({...p,aliases:p.aliases?.map(a=>a.trim()).filter(Boolean),roles:p.roles??[],resources:p.resources?{...p.resources,exclusive:p.resources.exclusive.map(x=>x.trim()).filter(Boolean)}:undefined,skills:p.skills?.map(a=>a.trim()).filter(Boolean),projects:p.projects?.map(a=>a.trim()).filter(Boolean)})),routingPolicy:{rules:(config.routingPolicy?.rules??[]).map(r=>({...r,allowedPeers:r.allowedPeers===null?null:r.allowedPeers.map(v=>v.trim()).filter(Boolean)}))}});ConfigState(saved);Dirty(false);invalidate();await refresh(false,true);})}>Save profiles</Button></>}>
-   <div className="grid gap-3 sm:grid-cols-2"><Field label="Default reply agent"><select className={field} value={config.defaultAgent??''} onChange={e=>change({...config,defaultAgent:e.target.value||null})}><option value="">Legacy / automatic</option>{config.profiles.filter(p=>p.enabled&&p.id).map(p=><option key={p.id}>{p.id}</option>)}</select></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.autoRoute} onChange={e=>change({...config,autoRoute:e.target.checked})}/>Auto-route owner chat when no default is selected</label></div>
+   <div className="grid gap-3 sm:grid-cols-2"><Field label="Default reply agent"><select className={field} value={config.defaultAgent??''} onChange={e=>change({...config,defaultAgent:e.target.value||null})}><option value="">Legacy / automatic</option>{config.profiles.some(p=>p.id===config.defaultAgent&&p.runtime==='antigravity')&&<option value={config.defaultAgent??''} disabled>Antigravity default (suspended)</option>}{config.profiles.filter(p=>p.enabled&&p.id&&p.runtime!=='antigravity').map(p=><option key={p.id}>{p.id}</option>)}</select></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.autoRoute} onChange={e=>change({...config,autoRoute:e.target.checked})}/>Auto-route owner chat when no default is selected</label></div>
    {config.profiles.map((p,i)=><div key={i} className="mt-3 space-y-3 border p-3">
     <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold">{p.id||'New agent'}</p><Button size="sm" variant="outline" onClick={()=>{const profiles=config.profiles.filter((_,n)=>n!==i);change({...config,profiles,defaultAgent:profiles.some(a=>a.id===config.defaultAgent)?config.defaultAgent:null});}}>Remove</Button></div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -58,7 +58,7 @@ export function FleetView(){
      <Field label="Mention aliases (comma separated)"><input className={field} value={p.aliases?.join(',')??''} onChange={e=>edit(i,{aliases:e.target.value.split(',')})}/></Field>
      <Field label="Skill tags (comma separated)"><input className={field} value={p.skills?.join(',')??''} onChange={e=>edit(i,{skills:e.target.value.split(',')})}/></Field>
      <Field label="Project memberships"><input className={field} value={p.projects?.join(',')??''} onChange={e=>edit(i,{projects:e.target.value.split(',')})}/></Field>
-     <Field label="Runtime"><select className={field} value={p.runtime} onChange={e=>edit(i,{runtime:e.target.value,executable:null,accountBucket:null,provider:null,adapterOptIn:false,effort:null,chatMode:'off',model:null})}>{runtimes.map(r=><option key={r}>{r}</option>)}</select></Field>
+     <Field label="Runtime"><select className={field} value={p.runtime} onChange={e=>edit(i,{runtime:e.target.value,executable:null,accountBucket:null,provider:null,adapterOptIn:false,effort:null,chatMode:'off',model:null})}>{p.runtime==='antigravity'&&<option value="antigravity" disabled>Antigravity (suspended)</option>}{runtimes.map(r=><option key={r}>{r}</option>)}</select></Field>
      <Field label="Model"><input className={field} value={p.model??''} placeholder="Runtime default" onChange={e=>edit(i,{model:e.target.value||null})}/></Field>
      {p.runtime==='hermes'&&<Field label="Explicit Hermes provider"><input className={field} value={p.provider??''} onChange={e=>edit(i,{provider:e.target.value||null})} placeholder="Existing configured provider"/></Field>}
      <Field label="Effort"><select disabled={p.runtime==='hermes'} className={field} value={p.effort??''} onChange={e=>edit(i,{effort:e.target.value||null})}>{['','low','medium','high','xhigh','max'].map(v=><option key={v} value={v}>{v||'Runtime default'}</option>)}</select></Field>
@@ -76,7 +76,7 @@ export function FleetView(){
     </div>
     <div className="flex flex-wrap gap-3 text-xs">{['planner','developer','tester','reviewer','docs','operations'].map(r=><label key={r}><input type="checkbox" checked={p.roles?.includes(r)??false} onChange={e=>edit(i,{roles:e.target.checked?[...(p.roles??[]),r]:(p.roles??[]).filter(v=>v!==r)})}/> {r}</label>)}</div>
     <div className="flex flex-wrap gap-3 text-xs">{kinds.map(k=><label className="flex items-center gap-1" key={k}><input type="checkbox" checked={p.capabilities.includes(k)} onChange={e=>edit(i,{capabilities:e.target.checked?[...p.capabilities,k]:p.capabilities.filter(v=>v!==k)})}/>{k}</label>)}</div>
-    <div className="flex flex-wrap gap-4 text-sm">{['antigravity','hermes'].includes(p.runtime)&&<label className="flex items-center gap-2"><input type="checkbox" checked={p.adapterOptIn===true} onChange={e=>edit(i,{adapterOptIn:e.target.checked})}/>Enable native headless adapter (Full tasks only; live acceptance pending)</label>}<label className="flex items-center gap-2"><input type="checkbox" checked={p.enabled} onChange={e=>edit(i,{enabled:e.target.checked})}/>Enabled</label><label className="flex items-center gap-2"><input type="checkbox" checked={p.allowFull} onChange={e=>edit(i,{allowFull:e.target.checked})}/>Allow Full execution (owner only)</label></div>
+    <div className="flex flex-wrap gap-4 text-sm">{p.runtime==='hermes'&&<label className="flex items-center gap-2"><input type="checkbox" checked={p.adapterOptIn===true} onChange={e=>edit(i,{adapterOptIn:e.target.checked})}/>Enable native headless adapter (Full tasks only; live acceptance pending)</label>}<label className="flex items-center gap-2"><input type="checkbox" checked={p.enabled&&p.runtime!=='antigravity'} disabled={p.runtime==='antigravity'} onChange={e=>edit(i,{enabled:e.target.checked})}/>Enabled</label><label className="flex items-center gap-2"><input type="checkbox" checked={p.allowFull} onChange={e=>edit(i,{allowFull:e.target.checked})}/>Allow Full execution (owner only)</label></div>
    </div>)}
   </Panel>
   <Panel icon={Activity} title="Route a task" meta="Preview excludes unavailable, busy, out-of-budget and unauthorized agents">
@@ -89,7 +89,7 @@ export function FleetView(){
     <Field label="Public semantic hint (optional Jev input)"><textarea className={field} rows={2} value={hint} onChange={e=>{Hint(e.target.value);Outbound(false);invalidate()}} placeholder="Non-sensitive task description only"/></Field><label className="text-sm"><input type="checkbox" checked={outbound} disabled={!hint.trim()} onChange={e=>{Outbound(e.target.checked);invalidate()}}/> Authorize Jev hint and capability metadata upload</label>
     <Field label="Routing strategy"><select className={field} value={strategy} onChange={e=>{Strategy(e.target.value);invalidate()}}><option value="priority">Profile priority</option><option value="fastest">Observed fastest</option><option value="lowest_tokens">Observed lowest tokens</option></select></Field>
     <Field label="Project scope (optional)"><input className={field} value={project} onChange={e=>{Project(e.target.value);invalidate()}} placeholder="Project policy label"/></Field>
-    <Field label="Target"><select className={field} value={target} onChange={e=>{Target(e.target.value);invalidate()}}><option value="">Automatic</option>{inv.agents.map(a=><option key={a.address}>{a.address}</option>)}</select></Field>
+    <Field label="Target"><select className={field} value={target} onChange={e=>{Target(e.target.value);invalidate()}}><option value="">Automatic</option>{inv.agents.filter(a=>a.runtime!=='antigravity').map(a=><option key={a.address}>{a.address}</option>)}</select></Field>
     <Field label="Deadline (local time)"><input type="datetime-local" className={field} value={deadline} onChange={e=>{Deadline(e.target.value);invalidate()}}/></Field>
     <div className="flex flex-col justify-end gap-2 text-sm"><label><input type="checkbox" checked={full} onChange={e=>{Full(e.target.checked);invalidate()}}/> Request Full execution</label><label><input type="checkbox" checked={known} onChange={e=>{Known(e.target.checked);invalidate()}}/> Require reported provider quota</label></div>
    </div>
@@ -110,7 +110,7 @@ export function FleetView(){
   <ChatBatches/>
   <TeamControls/>
   <KnowledgeControls/>
-  <TriggerControls agents={inv.agents}/>
+  <TriggerControls agents={inv.agents.filter(a=>a.runtime!=='antigravity')}/>
   <WorkspaceRecords/>
  </div>;
 }

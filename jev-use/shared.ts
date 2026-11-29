@@ -12,7 +12,7 @@ import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
 import { attachClaudeChannel, CHANNEL_INSTRUCTIONS } from './channel.js';
-import { jevClient, toolKey, withToolKey } from './key-routing.js';
+import { jevClient, requireJevKey, withToolKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 import { parseWindowState } from './typescript/native.js';
 import { Driver } from './typescript/run.js';
@@ -42,6 +42,7 @@ async function warmBrowserEndpoint(profile: string) {
 }
 
 async function browserTask(args: object, choice: 'chrome' | 'edge', addUsage: (usage: unknown) => void) {
+  const key=requireJevKey();
   const profile = join(root, choice === 'edge' ? 'EdgeProfile' : 'ChromeProfile');
   const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
     .filter((path): path is string => Boolean(path))
@@ -53,7 +54,7 @@ async function browserTask(args: object, choice: 'chrome' | 'edge', addUsage: (u
     const child = spawn(process.execPath, ['--import', new URL('./browser-usage.mjs', import.meta.url).href, browser], {
       windowsHide: true,
       cwd: root,
-      env: { ...process.env, TYPESAFE_API_KEY: toolKey(), JEV_PROFILE: profile, JEV_CDP_URL: cdpUrl, CHROME_PATH: choice === 'edge' ? edge : undefined },
+      env: { ...process.env, TYPESAFE_API_KEY: key, JEV_PROVIDER:'typesafe', JEV_PROFILE: profile, JEV_CDP_URL: cdpUrl, CHROME_PATH: choice === 'edge' ? edge : undefined },
       stdio: ['pipe', 'pipe', 'ignore', 'ipc'],
     });
     const { stdin, stdout } = child;
@@ -96,6 +97,7 @@ async function browserTask(args: object, choice: 'chrome' | 'edge', addUsage: (u
 }
 
 async function desktopTask(goal: string, app: string, expect: string, text: string | undefined, limit: number, addUsage: (usage: unknown) => void, windowId?: number, launchAumid?: string) {
+  requireJevKey();
   const client = new Client({ name: 'shared-jev', version: '1.0.0' });
   const transport = new StdioClientTransport({ command: driverExe, args: driverArgs, stderr: 'ignore' });
   const trace: string[] = [];

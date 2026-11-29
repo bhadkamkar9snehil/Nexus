@@ -10,6 +10,8 @@ import {tags,roleNames,roleExclusions} from './fleet-roles.mjs';
 import {resourcePolicy,resourceRequest,resourceView,reserveResources,hostBudget} from './fleet-resources.mjs';
 
 export const runtimes = ['claude','codex','antigravity','hermes'];
+// Temporary provider hold: keep old configuration and receipts readable.
+export const runtimeSuspension=runtime=>runtime==='antigravity'?'Antigravity temporarily suspended pending terms review':null;
 export const kinds = ['chat','research','plan','implement','test','review','other'];
 const idPattern = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,119}$/;
@@ -105,7 +107,7 @@ export async function saveFleet(root, raw) {
 async function executableFile(path) { try { return (await stat(path)).isFile()?path:null; } catch { return null; } }
 const where = name => new Promise(resolve=>execFile(process.platform==='win32'?'where.exe':'which',[name],{windowsHide:true,timeout:2500},(e,out)=>resolve(e?[]:out.trim().split(/\r?\n/).filter(Boolean))));
 export async function resolveRuntime(runtime, explicit) {
-  if(!runtimes.includes(runtime))return null;
+  if(!runtimes.includes(runtime)||runtimeSuspension(runtime))return null;
   if(explicit)return executableFile(explicit);
   const now=Date.now(), cached=cache.get(runtime);
   if(cached && now-cached.at<15000)return cached.path;
@@ -124,9 +126,9 @@ export async function resolveRuntime(runtime, explicit) {
   for(const choice of choices)if((path=await executableFile(choice)))break;
   cache.set(runtime,{at:now,path}); return path;
 }
-export function hostCapabilities(runtime){return {contractVersion:1,headless:['claude','codex','antigravity','hermes'].includes(runtime),model:true,effort:runtime!=='hermes',resume:['claude','codex'].includes(runtime)?'managed-read-only':false,liveSteer:false,cancel:'process-timeout-only',usage:runtime==='hermes'?'unknown':'structured-result',wake:'new headless turn',safeMode:['claude','codex'].includes(runtime),verification:['claude','codex'].includes(runtime)?'native adapter':'contract implemented; live acceptance pending'};}
+export function hostCapabilities(runtime){return {contractVersion:1,headless:!runtimeSuspension(runtime)&&runtimes.includes(runtime),model:true,effort:runtime!=='hermes',resume:['claude','codex'].includes(runtime)?'managed-read-only':false,liveSteer:false,cancel:'process-timeout-only',usage:runtime==='hermes'?'unknown':'structured-result',wake:'new headless turn',safeMode:['claude','codex'].includes(runtime),verification:['claude','codex'].includes(runtime)?'native adapter':'contract implemented; live acceptance pending'};}
 export async function runtimeInventory(){
-  return Promise.all(runtimes.map(async runtime=>({runtime,available:Boolean(await resolveRuntime(runtime)),adapter:['claude','codex'].includes(runtime)?'supported':'experimental',hostCapabilities:hostCapabilities(runtime),modelCatalog:'unknown',quota:'unknown'})));
+  return Promise.all(runtimes.filter(runtime=>!runtimeSuspension(runtime)).map(async runtime=>({runtime,available:Boolean(await resolveRuntime(runtime)),adapter:['claude','codex'].includes(runtime)?'supported':'experimental',hostCapabilities:hostCapabilities(runtime),modelCatalog:'unknown',quota:'unknown'})));
 }
 async function recentRows(root){
   let handle;
@@ -158,14 +160,14 @@ export async function publicFleet(root,{config,own=true}={}){
   const rows=await recentRows(root), now=Date.now(), since=now-3600000;
   const accounts=snapshots(root,config,rows,now),capacity=await resourceView(root,config.resources,config.profiles),budget=hostBudget(config.resources,rows,0,now);
   return Promise.all(config.profiles.map(async p=>({
-    id:p.id,runtime:p.runtime,model:p.model,effort:p.effort,enabled:p.enabled,roles:p.roles,skills:p.skills,projects:own?p.projects:[],hostCapabilities:hostCapabilities(p.runtime),sessionResume:['claude','codex'].includes(p.runtime),fullOnly:!['claude','codex'].includes(p.runtime),resourceReasons:[...(capacity.profiles[p.id]??[]),...budget.reasons],hostTokensRemaining:budget.remainingReportedTokens,
+    id:p.id,runtime:p.runtime,model:p.model,effort:p.effort,enabled:p.enabled&&!runtimeSuspension(p.runtime),suspendedReason:runtimeSuspension(p.runtime),roles:p.roles,skills:p.skills,projects:own?p.projects:[],hostCapabilities:hostCapabilities(p.runtime),sessionResume:['claude','codex'].includes(p.runtime),fullOnly:!['claude','codex'].includes(p.runtime),resourceReasons:[...(capacity.profiles[p.id]??[]),...budget.reasons],hostTokensRemaining:budget.remainingReportedTokens,
     available:Boolean(await resolveRuntime(p.runtime,p.executable)),capabilities:p.capabilities,
     priority:p.priority,maxPromptChars:p.maxPromptChars,maxDurationMs:p.maxDurationMs,maxTurnsPerHour:p.maxTurnsPerHour,
     ...usageSummary(rows,p.id,since),maxReportedTokensPerHour:p.maxReportedTokensPerHour,
     account:own&&p.accountBucket?accounts.get(p.accountBucket):null,
     busy:active.has(key(root,p.id)),quota:{status:'unknown',source:'not reported'},
     ...(own?{allowFull:p.allowFull}:{}),
-    adapter:['claude','codex'].includes(p.runtime)||(p.adapterOptIn&&p.allowFull&&(p.runtime!=='hermes'||(p.provider&&p.model)))?'supported':'experimental'
+    adapter:runtimeSuspension(p.runtime)?'suspended':['claude','codex'].includes(p.runtime)||(p.adapterOptIn&&p.allowFull&&(p.runtime!=='hermes'||(p.provider&&p.model)))?'supported':'experimental'
   })));
 }
 // Estimated tokens are advisory, not a provider quota or measured consumption.
@@ -180,6 +182,7 @@ export function routeFleet(candidates,request={},now=Date.now()){
   const decisions=candidates.map(c=>{
     const reasons=[...policyExclusions(request.policy,c,request),...roleExclusions(c,request),...(c.resourceReasons??[])];
     if(request.contextPeers&&!request.contextPeers.includes(c.peer))reasons.push('project context not authorized for peer');
+    if(runtimeSuspension(c.runtime))reasons.push(runtimeSuspension(c.runtime));
     if(request.target && c.address!==request.target)reasons.push('not pinned target');
     if(request.runtime&&c.runtime!==request.runtime)reasons.push('runtime mismatch');
     if(request.model&&c.model!==request.model)reasons.push('model mismatch');
@@ -207,6 +210,7 @@ export function routeFleet(candidates,request={},now=Date.now()){
   return {policy:'fleet-v1',...(request.policy?{policyDecision:request.policy}:{}),strategy,chosen:decisions.find(d=>d.eligible)??null,candidates:decisions,estimatedInputTokens:Math.ceil(chars/3),estimateBasis:'characters / 3; excludes agent context and output',providerUsage:'unknown unless reported by adapter'};
 }
 export async function acquireFleetRun(root,p,{promptChars,timeoutMs}={}){
+  if(runtimeSuspension(p.runtime))throw Error(runtimeSuspension(p.runtime));
   const k=key(root,p.id);
   if(active.has(k))throw new Error('Agent busy');
   const id=randomUUID(), start=Date.now(), t=performance.now();

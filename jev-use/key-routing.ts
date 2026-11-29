@@ -29,4 +29,8 @@ export function toolKey(tool = context.getStore() ?? '') {
 }
 
 export function withToolKey<T>(tool: string, task: () => T): T { return context.run(tool, task); }
-export function jevClient(config: TypeSafeClientConfig = {}) { return new TypeSafeClient({ ...config, apiKey: toolKey() }); }
+export function requireJevKey() { const key=toolKey(); if(!key?.trim())throw new Error('Jev key not configured. Use deterministic Nexus tools or configure a TypeSafe key.');return key; }
+export function jevClient(config: TypeSafeClientConfig = {}) { return new TypeSafeClient({ ...config, apiKey: requireJevKey() }); }
+export async function optionalJev<T>(work:()=>Promise<T>):Promise<{status:'ranked';result:T}|{status:'unavailable';reason:string}>{
+ try{return {status:'ranked',result:await work()};}catch{return {status:'unavailable',reason:'Jev key or service unavailable; returning local results'};}
+}

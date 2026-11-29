@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption} from './peer-consumption.mjs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join,basename } from 'node:path';
 import { getPeer, markRead, readMailbox, selfName, sendMessage } from './peers.mjs';
 import { discoverSessions, formatSessionContext, selectWorkspace } from './sessions.mjs';
 import { beginPeerSpan } from './peer-telemetry.mjs';
@@ -84,7 +84,10 @@ function findClaude(name) {
 }
 
 async function agentCommand(config) {
-  if (config.command) return { command: config.command, args: config.args ?? [] };
+  if (config.command) {
+    if (/^(agy|antigravity)(\.(exe|cmd|bat|ps1))?$/i.test(basename(config.command))) return null;
+    return { command: config.command, args: config.args ?? [] };
+  }
   const claude = await findClaude('claude');
   // Name a model: otherwise the owner's interactive default (possibly the smallest one) writes the replies.
   if (claude) return { command: claude, args: [...claudeArgs(config.autonomy, config.own, config.mcpConfig), '--model', config.model ?? 'sonnet'] };

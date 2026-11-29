@@ -1,8 +1,9 @@
 // Fixed native-agent adapters. Credentials stay with their installed CLI.
 // No Nexus-selected provider/billing fallback. New native adapters require explicit profile opt-in and Full scope.
-import { resolveRuntime } from './fleet.mjs';
+import { resolveRuntime,runtimeSuspension } from './fleet.mjs';
 import {validSessionId} from './fleet-sessions.mjs';
 export async function profileCommand(profile,{cwd,full=false,promptFile,resumeSession}={}){
+  if(runtimeSuspension(profile.runtime))throw Error(runtimeSuspension(profile.runtime));
   const command=await resolveRuntime(profile.runtime,profile.executable);
   if(!command)throw new Error('Runtime executable unavailable');
   if(full&&!profile.allowFull)throw new Error('Profile does not permit full execution');

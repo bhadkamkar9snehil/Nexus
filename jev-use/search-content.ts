@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { realpath, stat } from 'node:fs/promises';
-import { jevClient } from './key-routing.js';
+import { jevClient,optionalJev } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 
 export async function searchContent(root: string, pattern: string, query: string, addUsage: (usage: unknown) => void) {
@@ -35,12 +35,14 @@ export async function searchContent(root: string, pattern: string, query: string
   if (!matches.length) return JSON.stringify({ status: 'done', matches: [], truncated, decisions: 0, steps: 0, elapsed_ms: Date.now() - started });
   const criteria = Object.fromEntries(matches.map((match, i) => ['m' + i, JSON.stringify(match)]));
   criteria.none = 'None of these excerpts answers the query';
-  const answer = await chooseBoundedWithTypeSafe(
+  const ranked = await optionalJev(()=>chooseBoundedWithTypeSafe(
     jevClient({ timeout: 8000, retry: { maxRetries: 0 }, logLevel: 'off' }),
     'Which excerpt best answers this search request? ' + query,
     { scope: path, candidate_count: matches.length }, criteria,
-  );
+  ));
+  if(ranked.status==='unavailable')return JSON.stringify({status:'done',best:null,confidence:null,matches,truncated,semantic:ranked,decisions:0,steps:0,elapsed_ms:Date.now()-started});
+  const answer=ranked.result;
   addUsage(answer.usage);
   const best = answer.selectedId === 'none' ? null : matches[Number(answer.selectedId.slice(1))];
-  return JSON.stringify({ status: 'done', best, confidence: answer.confidence, matches, truncated, decisions: 1, steps: 0, elapsed_ms: Date.now() - started });
+  return JSON.stringify({ status: 'done', best, confidence: answer.confidence, matches, truncated, semantic:{status:'ranked'}, decisions: 1, steps: 0, elapsed_ms: Date.now() - started });
 }

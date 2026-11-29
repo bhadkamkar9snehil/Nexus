@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { jevClient } from './key-routing.js';
+import { jevClient,requireJevKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 
 const execute = promisify(execFile);
@@ -12,6 +12,7 @@ type Node = { role?: string; name?: string; text?: string; ref?: string; disable
 type Input = { goal: string; url: string; expect: string; browser: 'chrome' | 'edge'; session: string; maxSteps: number; fields: Record<string, string> };
 
 export async function playwrightBrowser(input: Input, addUsage: (usage: unknown) => void) {
+  requireJevKey();
   const session = 'jev-' + input.browser + '-' + input.session;
   const lock = join(root, '.sessions', session + '.lock');
   await mkdir(join(root, '.sessions'), { recursive: true });

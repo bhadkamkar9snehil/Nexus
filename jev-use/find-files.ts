@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { jevClient } from './key-routing.js';
+import { jevClient,optionalJev } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 
 const execute = promisify(execFile);
@@ -70,15 +70,15 @@ export async function findFiles(options: Options, addUsage: (usage: unknown) => 
   const coverage = driveCoverage(options.drive, index?.running ? index.drives : undefined);
   let best: FileRow | null = null;
   let decisions = 0;
+  let semantic:{status:string;reason?:string}={status:'not_requested'};
   if (options.query && matches.length) {
     const candidates = matches.slice(0, 24);
     const criteria = Object.fromEntries(candidates.map((row, index) => ['f' + index, JSON.stringify(row)]));
     criteria.none = 'No candidate matches the request';
-    const answer = await chooseBoundedWithTypeSafe(jevClient({ timeout: 8000, retry: { maxRetries: 0 }, logLevel: 'off' }), options.query,
-      { source: 'NTFS metadata, content not inspected' }, criteria);
-    addUsage(answer.usage);
-    decisions = 1;
-    best = answer.selectedId === 'none' ? null : candidates[Number(answer.selectedId.slice(1))];
+    const ranked=await optionalJev(()=>chooseBoundedWithTypeSafe(jevClient({ timeout: 8000, retry: { maxRetries: 0 }, logLevel: 'off' }), options.query!,
+      { source: 'NTFS metadata, content not inspected' }, criteria));
+    if(ranked.status==='ranked'){const answer=ranked.result;addUsage(answer.usage);decisions=1;best=answer.selectedId==='none'?null:candidates[Number(answer.selectedId.slice(1))]??null;semantic={status:'ranked'};}
+    else semantic=ranked;
   }
-  return JSON.stringify({ status: 'done', engine: 'uffs', coverage, matches, best, limited, rankedCandidates: options.query ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, decisions, steps: 0 });
+  return JSON.stringify({ status: 'done', engine: 'uffs', coverage, matches, best, semantic, limited, rankedCandidates: decisions ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, decisions, steps: 0 });
 }

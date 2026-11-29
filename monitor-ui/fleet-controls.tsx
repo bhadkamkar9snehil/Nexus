@@ -6,7 +6,7 @@ import {api,field} from './mail';
 export type AccountConfig={id:string;runtime:string;maxConcurrent:number;maxTurnsPerHour:number|null;maxTokensPerHour:number|null};
 export type RoutingRule={project:string|null;kind:string|null;strategy:string|null;allowedRuntimes:string[]|null;allowedPeers:string[]|null;requireKnownQuota:boolean;denyFull:boolean};
 export type AccountSummary={key:string;runtime:string;id:string;observedTokens:number;observedTurns:number;activeRuns:number;unknownUsage:number;coverage:string;unreachablePeers:string[];contributions:{peer:string;conflict:boolean;snapshot:{observedAt:number;reportedTokens:number;turns:number;maxConcurrent:number}}[]};
-const runtimes=['claude','codex','antigravity','hermes'],kinds=['chat','research','plan','implement','test','review','other'];
+const runtimes=['claude','codex','hermes'],kinds=['chat','research','plan','implement','test','review','other'];
 const Field=({label,children}:{label:string;children:React.ReactNode})=><label className="block space-y-1 text-xs font-medium"><span>{label}</span>{children}</label>;
 const cell='border-b p-2 text-left align-top';
 const optionalNumber=(v:string)=>v===''?null:Number(v);
@@ -18,7 +18,7 @@ export function AccountControls({accounts,summary,change,inUse,peerCount}:{accou
   {!summary.length&&<p className="mt-2 text-sm text-muted-foreground">No configured account buckets observed. Refresh fleet for remote contributions.</p>}
   {accounts.map((a,i)=><div key={i} className="border p-3 mt-3 space-y-2"><div className="flex justify-between items-center"><p className="font-medium text-sm">{a.id}</p><Button size="sm" variant="outline" disabled={inUse.includes(a.id)} onClick={()=>change(accounts.filter((_,n)=>n!==i))}>Remove</Button></div><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
    <Field label="Opaque bucket ID"><input className={field} value={a.id} disabled={inUse.includes(a.id)} onChange={e=>edit(i,{id:e.target.value})}/></Field>
-   <Field label="Runtime"><select className={field} value={a.runtime} disabled={inUse.includes(a.id)} onChange={e=>edit(i,{runtime:e.target.value})}>{runtimes.map(r=><option key={r}>{r}</option>)}</select></Field>
+   <Field label="Runtime"><select className={field} value={a.runtime} disabled={inUse.includes(a.id)} onChange={e=>edit(i,{runtime:e.target.value})}>{a.runtime==='antigravity'&&<option value="antigravity" disabled>Antigravity (suspended)</option>}{runtimes.map(r=><option key={r}>{r}</option>)}</select></Field>
    <Field label="Concurrent local turns"><input className={field} type="number" min={1} max={4} value={a.maxConcurrent} onChange={e=>edit(i,{maxConcurrent:Number(e.target.value)})}/></Field>
    <Field label="Local hourly turn budget"><input className={field} type="number" min={1} max={1000} value={a.maxTurnsPerHour??''} placeholder="No local cap" onChange={e=>edit(i,{maxTurnsPerHour:optionalNumber(e.target.value)})}/></Field>
    <Field label="Local hourly reported token budget"><input className={field} type="number" min={1} max={100000000} value={a.maxTokensPerHour??''} placeholder="No local cap" onChange={e=>edit(i,{maxTokensPerHour:optionalNumber(e.target.value)})}/></Field>

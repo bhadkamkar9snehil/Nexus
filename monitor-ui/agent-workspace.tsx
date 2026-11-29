@@ -18,7 +18,7 @@ const label=(s:string)=>s.replaceAll('_',' ');
 const matchesFilter=(x:WorkItem,f:string)=>f==='All'||f==='Active'&&!terminal(x.state)||f==='Attention'&&attention(x.state)||f==='Done'&&terminal(x.state);
 const workHref=(key:string)=>'#/workboard/'+encodeURIComponent(key);
 const taskName=(x:WorkItem)=>x.goal.split(/\r?\n/)[0]||x.title;
-const agentState=(a:Agent)=>!a.enabled?'Disabled':!a.available?'Unavailable':a.adapter!=='supported'?'Unverified':a.busy?'Busy':a.recentTurns>=a.maxTurnsPerHour?'Turn limit':'Available';
+const agentState=(a:Agent)=>a.runtime==='antigravity'?'Suspended':!a.enabled?'Disabled':!a.available?'Unavailable':a.adapter!=='supported'?'Unverified':a.busy?'Busy':a.recentTurns>=a.maxTurnsPerHour?'Turn limit':'Available';
 export function useWorkspace():WorkspaceData{
  const [agents,A]=useState<Agent[]>([]),[workflows,W]=useState<Workflow[]>([]),[jobs,J]=useState<Job[]>([]),[self,S]=useState(''),[error,E]=useState(''),[agentError,AE]=useState(''),[updated,U]=useState(0),[revision,R]=useState(0);
  useEffect(()=>{let stop=false,timer:ReturnType<typeof setTimeout>;async function poll(){const r=await Promise.allSettled([api('/api/workflows'),api('/api/fleet/jobs')]);if(stop)return;if(r[0].status==='fulfilled')W(r[0].value.workflows??[]);if(r[1].status==='fulfilled')J(r[1].value.jobs??[]);E(r.some(x=>x.status==='rejected')?'Some work data is unavailable; showing last received records.':'');if(r.every(x=>x.status==='fulfilled'))U(Date.now());timer=setTimeout(poll,3000);}void poll();return()=>{stop=true;clearTimeout(timer)}},[revision]);

@@ -12,7 +12,8 @@ try{
  process.env.TYPESAFE_LOG_LEVEL='off';
  const args=JSON.parse(await readFile(process.argv[2],'utf8'));
  const {semanticJudge}=await import('./semantic-intelligence.ts');
- const {withToolKey}=await import('./key-routing.ts');
+ const {withToolKey,requireJevKey}=await import('./key-routing.ts');
+ withToolKey('jev_semantic_judge',()=>requireJevKey());
  const result=await withToolKey('jev_semantic_judge',()=>semanticJudge(args,()=>{}));
  process.stdout.write(JSON.stringify(result)+'\n');
 }catch{process.stderr.write('Semantic routing unavailable\n');process.exitCode=1}
