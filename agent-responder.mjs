@@ -201,7 +201,7 @@ export async function respondTo(root, message, { log = () => {}, send = sendMess
   const hop = message.hop ?? 0;
   const peer = await getPeer(root, message.peer);
   if(message.kind!=='chat')return 'not a chat message';
-  const span=beginPeerSpan(root,'peer_responder',{peer:message.peer,kind:message.kind,trace:message.trace,parent:message.parentSpanId,messageId:message.messageId,hop,bytes:Buffer.byteLength(message.body)});
+  const span=beginPeerSpan(root,'peer_responder',{peer:message.peer,kind:message.kind,trace:message.trace,parent:message.parentSpanId,messageId:message.messageId,taskId:message.task?.id??message.result?.id,agentId:message.targetAgent,hop,bytes:Buffer.byteLength(message.body)});
   const blocked=(reason,label)=>{span.finish('blocked',reason);return label;};
   if(!config.enabled)return blocked('disabled','disabled');
   if(!peer?.enabled||peer.allow?.chat===false)return blocked('peer_disabled','peer is not an enabled chat peer');

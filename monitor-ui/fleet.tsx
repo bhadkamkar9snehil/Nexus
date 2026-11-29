@@ -41,7 +41,7 @@ export function FleetView(){
  function invalidate(){DecisionState(null);Key('');ContextVersion(undefined);Prompt('');}
  if(!inv||!config)return <p role="status" className="text-sm">{error||'Loading fleet...'}</p>;
  const chosenJob=jobs.find(j=>j.id===selected);
- return <div className="space-y-4">
+ return <div className="space-y-2">
   {error&&<p role="alert" className="border p-3 text-sm text-destructive">{error}</p>}
   <Panel icon={Network} title="Agent fleet" meta="Owner-paired computers and configured agent profiles" actions={<Button size="sm" variant="outline" disabled={busy} onClick={()=>act(()=>refresh())}>Refresh fleet</Button>} pad="none">
    <div className="grid gap-2 border-b p-3 sm:grid-cols-2 lg:grid-cols-4">{inv.runtimes.map(r=><div key={r.runtime} className="border p-3"><p className="font-medium text-sm capitalize">{r.runtime}</p><p className="text-xs text-muted-foreground">{r.available?'Runtime available':'Runtime unavailable'} / {r.adapter==='supported'?'Adapter available':'Not verified'}</p></div>)}</div>

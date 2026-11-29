@@ -84,7 +84,7 @@ export function Panel({ icon, title, meta, actions, children, className, pad = "
 }) {
   return (
     <Tag className={cn("flex min-w-0 flex-col border bg-surface", className)}>
-      <header className="flex min-h-10 flex-wrap items-center gap-2 border-b px-2 py-1.5">
+      <header className="flex min-h-9 flex-wrap items-center gap-1.5 border-b px-2 py-1">
         {icon && <IconTile icon={icon} className="size-6 rounded-none border-none"/>}
         <div className="min-w-40 flex-1">
           <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
@@ -92,7 +92,7 @@ export function Panel({ icon, title, meta, actions, children, className, pad = "
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </header>
-      <div className={cn("min-h-0 flex-1 bg-surface", pad === "default" && "p-2", pad === "tight" && "p-2")}>{children}</div>
+      <div className={cn("min-h-0 flex-1 bg-surface", pad === "default" && "p-2", pad === "tight" && "p-1.5")}>{children}</div>
     </Tag>
   );
 }

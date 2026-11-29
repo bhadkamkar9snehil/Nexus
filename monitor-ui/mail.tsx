@@ -8,7 +8,7 @@ export type Responder = { enabled: boolean; autonomy: Autonomy; agentId?: string
 export type Peer = { name: string; url: string; enabled: boolean; paired: boolean; own: boolean; route?: 'lan' | 'tailscale' | 'relay'; online: boolean | null; allow: Record<Kind, boolean>; responder?: Partial<Responder> };
 export type Info = { self: { name: string; addresses: string[]; tailscale: boolean }; peers: Peer[]; responder: Responder };
 type InboxPeerInfo = Pick<Info, 'peers' | 'responder'>;
-export type Msg = { id: string; messageId?:string; requestKey?:string;deliveryState?:string; consumptionState?:string;consumptionEvidence?:string; confirmation?:string; attempts?:number; nextAttemptAt?:number;lastError?:string;expiresAt?:number; box: 'in' | 'out'; at: number; kind: Kind; subject?: string; body: string; read: boolean; hop?: number; targetAgent?: string; fromAgent?: string };
+export type Msg = { id: string; trace?:string;task?:{id:string};result?:{id:string}; messageId?:string; requestKey?:string;deliveryState?:string; consumptionState?:string;consumptionEvidence?:string; confirmation?:string; attempts?:number; nextAttemptAt?:number;lastError?:string;expiresAt?:number; box: 'in' | 'out'; at: number; kind: Kind; subject?: string; body: string; read: boolean; hop?: number; targetAgent?: string; fromAgent?: string };
 export type Summary = { peer: string; unread: number; latest: { at: number; box: Msg['box']; preview: string } };
 
 export const field = 'w-full min-w-0 rounded-none border bg-surface px-2 py-1.5 text-sm';

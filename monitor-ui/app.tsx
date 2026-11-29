@@ -66,8 +66,8 @@ function App(){
     {view==='health'&&<HealthView runtime={runtime} error={runtimeError} checking={checking} refresh={checkHealth}/>}
     {view==='usage'&&<><Metrics runs={mcpRuns}/><Panel icon={Bot} title="Usage ledger" meta="Reported API responses · this recorded window" pad="none"><div className="scrollbar-thin max-h-[480px] overflow-auto rounded-xl"><table className="w-full min-w-[620px] text-left text-xs"><thead className="sticky top-0 bg-surface text-muted-foreground"><tr>{['Tool','Input tokens','Output tokens','Estimated USD','Coverage'].map(v=><th className="border-b px-4 py-3 font-medium" key={v}>{v}</th>)}</tr></thead><tbody>{mcpRuns.map(r=><tr className="border-b last:border-0" key={r.id}><td className="px-4 py-3">{names[r.tool]??r.tool}</td><td className="px-4 py-3 tabular-nums">{r.inputTokens==null?'—':number(r.inputTokens)}</td><td className="px-4 py-3 tabular-nums">{r.outputTokens==null?'—':number(r.outputTokens)}</td><td className="px-4 py-3 tabular-nums">{r.estimatedJevUsd==null?'—':money(r.estimatedJevUsd)}</td><td className="px-4 py-3">{r.inputTokens==null?'Unknown':r.usagePartial?'Partial':'Reported'}</td></tr>)}</tbody></table></div></Panel><p className="text-2xs text-subtle-foreground">Estimate uses the historical $0.042 per million input tokens. Not a bill. Missing usage is unknown, not free; direct Cua calls are outside this ledger.</p></>}
     {view==='updates'&&<UpdatesView/>}
-    {view==='workboard'&&<Workboard task={arg}/> }
-    {view==='inbox'&&<InboxView peer={arg} open={name=>go('inbox/'+encodeURIComponent(name))}/>}
+    {view==='workboard'&&<Workboard task={arg} runs={runs}/> }
+    {view==='inbox'&&<InboxView peer={arg} runs={runs} open={name=>go('inbox/'+encodeURIComponent(name))}/>}
     {view==='peers'&&<DevicesView/>}
     {view==='settings'&&<SettingsView accent={accent} setAccent={Accent} dark={dark} theme={theme}/>}
    </div></div>

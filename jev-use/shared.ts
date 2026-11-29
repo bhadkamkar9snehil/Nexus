@@ -212,10 +212,13 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
     estimatedJevUsd: inputTokens * 0.042 / 1_000_000,
     usagePartial: decisions === undefined || decisions > usageResponses,
   } : {};
+  // Preserve explicit managed-agent correlation without logging prompt or project contents.
+  const scopedId=(value:string|undefined)=>value&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(value)?value:undefined;
+  const assignment={fleetJobId:scopedId(process.env.NEXUS_FLEET_JOB_ID),agentId:scopedId(process.env.NEXUS_FLEET_AGENT),workflowId:scopedId(process.env.NEXUS_WORKFLOW_ID),workflowStepId:scopedId(process.env.NEXUS_WORKFLOW_STEP_ID)};
   const record = (details: object) => {
     if (!monitored) return;
     try {
-      appendFileSync(join(root, 'runs.jsonl'), JSON.stringify({ id, tool: params.name, at: Date.now(), source:'mcp',spanId,client:identity, clientVersion,traceId:traceId&&/^[a-f0-9]{32}$/.test(traceId)?traceId:undefined,parentSpanId:parentSpanId&&/^[a-f0-9]{16}$/.test(parentSpanId)?parentSpanId:undefined,requestBytes, requestFields, ...details }) + '\n');
+      appendFileSync(join(root, 'runs.jsonl'), JSON.stringify({ id, tool: params.name, at: Date.now(), source:'mcp',...assignment,spanId,client:identity, clientVersion,traceId:traceId&&/^[a-f0-9]{32}$/.test(traceId)?traceId:undefined,parentSpanId:parentSpanId&&/^[a-f0-9]{16}$/.test(parentSpanId)?parentSpanId:undefined,requestBytes, requestFields, ...details }) + '\n');
     } catch {
       console.error('Could not write SharedJev monitoring event');
     }

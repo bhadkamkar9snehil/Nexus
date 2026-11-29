@@ -26,7 +26,7 @@ export function WorkflowsView({initialId}:{initialId:string}){
  function request(){return {title,project:project.trim()||undefined,deadline:new Date(deadline).toISOString(),maxParallel:parallel,maxTokens:tokens?Number(tokens):null,maxAddedSteps:added,allowFullChildren:fullChildren,steps:draft.map(s=>({...s,resources:s.resources.map(r=>r.trim()).filter(Boolean),ci:s.ci?{...s.ci,requiredJobs:s.ci.requiredJobs.map(r=>r.trim()).filter(Boolean)}:undefined}))};}
  const w=rows.find(x=>x.id===selected)||rows[0];
  async function control(type:string,step?:string){if(!w)return;await api('/api/workflows/control/'+w.id,{action:type,step,evidence,revision:w.revision,confirm:true});Action(null);Evidence('');await refresh();}
- return <div className="space-y-4">
+ return <div className="space-y-2">
   {error&&<p role="alert" className="border p-3 text-sm text-destructive">{error}</p>}
   <Panel icon={Network} title="Workflow coordinator" meta="Durable task graphs across owner-paired agents" actions={<Button variant="outline" size="sm" onClick={()=>Creating(!creating)}>{creating?'Close builder':'New workflow'}</Button>}>
     <div className="grid grid-cols-2 gap-2 md:grid-cols-4">{[['Active',rows.filter(r=>r.state==='active').length],['Needs attention',rows.filter(r=>r.state==='attention').length],['Completed',rows.filter(r=>r.state==='completed').length],['Recorded',rows.length]].map(([label,count])=><div className="border p-3" key={label}><p className="text-xs text-muted-foreground">{label}</p><p className="text-xl font-semibold tabular-nums">{count}</p></div>)}</div>

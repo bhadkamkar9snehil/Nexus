@@ -5,14 +5,17 @@ import { cn } from './utils';
 import { Kind, Msg, Peer, Summary, api, describe, field, peerStatus, time, usePeerInfo } from './mail';
 import { RichMessage } from './rich-message';
 import {useWorkspace,WorkspaceInspector} from './agent-workspace';
+import {ExecutionView,relatedRuns} from './execution-flow';
+import type {Run} from './data';
 
 // A messaging page: the list and the thread fill the window, the thread scrolls inside, the composer stays put.
-export function InboxView({ peer, open }: { peer: string; open: (name: string) => void }) {
+export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: string) => void;runs?:Run[] }) {
   const { info, error } = usePeerInfo('inbox');
   const work=useWorkspace();
   const [agent,setAgent]=useState(''),[inspect,setInspect]=useState(()=>window.innerWidth>=1100),[scope,setScope]=useState('all');
   const [query, setQuery] = useState('');
   const [showOutbox,setShowOutbox]=useState(false);
+  const [view,V]=useState<'Chat'|'Flow'|'Timeline'|'Evidence'>('Chat'),[traceMessage,TraceMessage]=useState('');
   const [showProcessing,setShowProcessing]=useState(false);
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [thread, setThread] = useState<{ peer: string; messages: Msg[] }>();
@@ -31,10 +34,12 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
   const activeName = active?.paired ? active.name : '';
   const messages = activeName && thread?.peer === activeName ? thread.messages : undefined;
   const newest = messages?.at(-1)?.id;
-  useEffect(()=>{setAgent('');setScope('all');follow.current=true},[activeName]);
+  useEffect(()=>{setAgent('');setScope('all');V('Chat');TraceMessage('');follow.current=true},[activeName]);
   useEffect(()=>{if(peer)showMobileThread(true)},[peer]);
   const shown=messages?.filter(m=>(!agent||m.fromAgent===agent||m.targetAgent===agent)&&(scope==='all'||scope==='chat'&&m.kind==='chat'||scope==='mail'&&m.kind==='mail'||scope==='pending'&&['queued','sending','failed','uncertain'].includes(m.deliveryState??'')));
 
+  const traceMessages=(shown??[]).filter(m=>!traceMessage||m.id===traceMessage);
+  const executionRuns=relatedRuns(runs,{tasks:traceMessages.flatMap(m=>[m.task?.id,m.result?.id].filter((x):x is string=>!!x)),messages:traceMessages.flatMap(m=>m.messageId?[m.messageId]:[]),traceIds:traceMessages.flatMap(m=>m.trace?[m.trace]:[])});
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -44,7 +49,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
           const { messages }: { messages: Msg[] } = await api('/api/mail?peer=' + encodeURIComponent(activeName));
           if (stopped) return;
           setThread({ peer: activeName, messages });
-          if (!document.hidden && !showOutbox && !showProcessing && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
+          if (!document.hidden && view==='Chat' && !showOutbox && !showProcessing && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
             const ids = messages.filter(m => m.box === 'in' && !m.read && (!agent||m.fromAgent===agent||m.targetAgent===agent) && (scope==='all'||scope===m.kind)).map(m => m.id);
             if (ids.length) await api('/api/mail/read', { ids });
           }
@@ -56,7 +61,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [activeName, mobileThread, revision,showOutbox,showProcessing,agent,scope]);
+  }, [activeName, mobileThread, revision,showOutbox,showProcessing,agent,scope,view]);
 
   // A refresh must never move the page or interrupt reading older messages: only a new newest message scrolls to the bottom.
   useLayoutEffect(()=>{
@@ -64,7 +69,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
     if(!box?.clientHeight||!newest||key===last.current)return;
     const changed=last.current.split(':')[0]!==activeName;last.current=key;
     if(changed||follow.current)box.scrollTop=box.scrollHeight;
-  },[activeName,newest,mobileThread,showOutbox,showProcessing]);
+  },[activeName,newest,mobileThread,showOutbox,showProcessing,view]);
 
   const diagnostics=showOutbox||showProcessing;
   if (!info) return <p role="status" className="text-sm text-muted-foreground">{error || 'Loading…'}</p>;
@@ -111,12 +116,14 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
           <span className="nw-muted">{peerStatus(active)}</span><button className="nw-control" onClick={()=>setInspect(x=>!x)} aria-pressed={inspect}>{inspect?'Hide work':'Show work'}</button>
           <a href="#/peers" aria-label={`Settings for ${active.name}`} title="Device settings" className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground"><Settings2 className="size-4" aria-hidden="true" /></a>
         </header>
-        <div className="nw-toolbar"><div className="nw-tabs">{['all','chat','mail','pending'].map(s=><button key={s} aria-current={scope===s} onClick={()=>setScope(s)}>{s==='all'?'All':s==='pending'?'Delivery issues':s==='chat'?'Chat':'Mail'}</button>)}</div><select aria-label="Filter conversation by agent" value={agent} onChange={e=>setAgent(e.target.value)}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div>
+        <div className="nf-tools nf-chat-modes"><div className="nw-tabs">{(['Chat','Flow','Timeline','Evidence'] as const).map(v=><button key={v} aria-current={view===v} onClick={()=>{V(v);TraceMessage('')}}>{v}</button>)}</div>{view!=='Chat'&&(traceMessage?<button onClick={()=>TraceMessage('')}>Show conversation operations</button>:<span className="nw-muted">All correlated operations</span>)}</div>
+        <div className="nw-toolbar"><div className="nw-tabs">{['all','chat','mail','pending'].map(s=><button key={s} aria-current={scope===s} onClick={()=>{setScope(s);TraceMessage('')}}>{s==='all'?'All':s==='pending'?'Delivery issues':s==='chat'?'Chat':'Mail'}</button>)}</div><select aria-label="Filter conversation by agent" value={agent} onChange={e=>{setAgent(e.target.value);TraceMessage('')}}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div>
         {(mailError||error)&&<p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-destructive">{mailError||error}</p>}
-        <div ref={history} onScroll={e=>{const b=e.currentTarget;follow.current=b.scrollHeight-b.scrollTop-b.clientHeight<160}} role="log" aria-label="Messages" tabIndex={0} className="nw-history scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
+        {view!=='Chat'&&<div className="nf-chat-execution">{view==='Evidence'&&<details className="nf-message-evidence"><summary>Message evidence ({traceMessages.length} messages)</summary>{traceMessages.map(m=><div className="nw-detail" key={m.id}><div className="nw-between nw-muted"><span>{m.fromAgent??(m.box==='out'?'You':active.name)}</span><time>{time(m.at)}</time></div><RichMessage text={m.body}/></div>)}</details>}<ExecutionView runs={executionRuns} mode={view==='Flow'?'Flow':view==='Evidence'?'Evidence':'Timeline'}/></div>}
+        <div hidden={view!=='Chat'} ref={history} onScroll={e=>{const b=e.currentTarget;follow.current=b.scrollHeight-b.scrollTop-b.clientHeight<160}} role="log" aria-label="Messages" tabIndex={0} className="nw-history scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
           {!messages?.length && <p className="text-sm text-muted-foreground">{!activeName ? 'Pairing pending' : messages ? 'No messages yet' : mailError ? 'Messages unavailable' : 'Loading messages…'}</p>}
           {messages?.length&&!shown?.length?<p className="nw-empty">No messages match this filter.</p>:null}
-          {shown?.map((m,i)=><div key={m.id} className="nw-message-wrap">{(i===0||new Date(shown[i-1].at).toDateString()!==new Date(m.at).toDateString())&&<div className="nw-date">{new Date(m.at).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</div>}<Message m={m} name={active.name} onChange={()=>refreshMail(n=>n+1)}/></div>)}
+          {shown?.map((m,i)=><div key={m.id} className="nw-message-wrap">{(i===0||new Date(shown[i-1].at).toDateString()!==new Date(m.at).toDateString())&&<div className="nw-date">{new Date(m.at).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</div>}<Message m={m} name={active.name} grouped={i>0&&sameAuthor(shown[i-1],m)} onTrace={()=>{TraceMessage(m.id);V('Timeline')}} onChange={()=>refreshMail(n=>n+1)}/></div>)}
         </div>
         {activeName && <Compose key={activeName} peer={active} agents={work.agents.filter(a=>a.peer===active.name&&a.enabled).map(a=>a.id)} selectedAgent={agent} onSent={() => refreshMail(n => n + 1)} />}
       </> : <p className="p-4 text-sm text-muted-foreground">Select a computer to read its messages.</p>}
@@ -125,7 +132,8 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
   </div>{diagnostics&&<div className="min-h-0 flex-1 overflow-auto">{showProcessing?<ProcessingPanel close={()=>setShowProcessing(false)}/>:<OutboxPanel close={()=>setShowOutbox(false)}/>}</div>}</>;
 }
 
-function Message({ m, name,onChange }: { m: Msg; name: string;onChange:()=>void }) {
+function sameAuthor(a:Msg,b:Msg){return a.box===b.box&&a.fromAgent===b.fromAgent&&a.targetAgent===b.targetAgent&&a.kind===b.kind&&b.at-a.at<120000&&new Date(a.at).toDateString()===new Date(b.at).toDateString()&&!a.subject&&!b.subject&&!describe(a).event&&!describe(b).event;}
+function Message({ m, name,onChange,grouped,onTrace }: { m: Msg; name: string;onChange:()=>void;grouped:boolean;onTrace:()=>void }) {
   const [deliveryError,setDeliveryError]=useState('');
   const d = describe(m);
   if (d.event && m.box==='in') return <p className="nw-event flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
@@ -133,12 +141,12 @@ function Message({ m, name,onChange }: { m: Msg; name: string;onChange:()=>void 
     <time className="shrink-0" dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
   </p>;
   const auto = m.kind === 'chat' && (m.hop ?? 0) > 0;
-  return <article title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm', m.box === 'out' ? 'nw-message-out' : 'nw-message-in')}>
+  return <article title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm', grouped&&'nf-grouped',m.box === 'out' ? 'nw-message-out' : 'nw-message-in')}>
     <header className="nw-message-meta">
-      <span className="nw-author" title={m.box==='out'?'Local sender':name}>{m.fromAgent|| (m.box==='out'?'You':name)}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
+      <span className={cn('nw-author',grouped&&'nf-sr-only')} title={m.box==='out'?'Local sender':name}>{m.fromAgent|| (m.box==='out'?'You':name)}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
       {m.kind === 'mail' && <span>Mail</span>}{m.box==='out'&&m.deliveryState&&<span>{m.deliveryState==='stored'||m.deliveryState==='delivered'&&m.confirmation==='stored'?'Stored':m.deliveryState==='legacy-http'||m.deliveryState==='delivered'&&m.confirmation==='legacy-http'?'HTTP accepted':m.deliveryState==='pending'?'Delivery unconfirmed':m.deliveryState}</span>}
       {m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {m.consumptionState}</span>}
-      {auto&&<span title="Agent replied automatically">Auto</span>}
+      {auto&&!grouped&&<span title="Agent replied automatically">Auto</span>}{(m.messageId||m.trace||m.task||m.result)&&<button className="nf-trace-link" onClick={onTrace}>Trace</button>}
       <time title={time(m.at)} dateTime={new Date(m.at).toISOString()}>{new Date(m.at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</time>
     </header>
     {d.title && <p className="mb-1 break-words font-medium">{d.title}</p>}

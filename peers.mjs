@@ -223,7 +223,7 @@ function retryDelay(response,now){
 const transientStatus=s=>s===408||s===429||s>=500;
 export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,random=Math.random}={}){
  const {wire,peer:to,message_id:messageId}=claim,kind=wire.kind,fleet=Boolean(claim.fleet);
- const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace:wire.trace,parent:wire.parentSpanId,messageId,hop:wire.hop,bytes:Buffer.byteLength(wire.body)});
+ const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace:wire.trace,parent:wire.parentSpanId,messageId,taskId:wire.task?.id??wire.result?.id,agentId:wire.fromAgent,hop:wire.hop,bytes:Buffer.byteLength(wire.body)});
  let httpStatus;
  const priorAmbiguous=claim.mode==='modern';
  const settle=(state,error,extra={})=>{
@@ -357,7 +357,7 @@ export async function receive(root, authorization, payload, onMessage, {fleet=fa
   // Only a paired, token-checked peer gets here. Without a mailbox of our own it could not reach us over the internet.
   const offered = advertised.find(u => isRelayAddress(u) && u.startsWith('https://'));
   if (offered && !await relayAddress(root)) { await setupRelay(root, new URL(offered).origin); addressCache.at = 0; }
-  const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
+  const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,taskId:payload.task?.id??payload.result?.id,agentId:payload.targetAgent,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
   const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...meta,...(payload.hop===undefined?{}:{hop:payload.hop})};
   let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});

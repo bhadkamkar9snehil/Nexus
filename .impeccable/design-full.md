@@ -118,7 +118,7 @@ Square collaboration controls and panels. Retain documented shared radius tokens
 
 ## Components
 
-Reuse Panel, IconTile, Button and SegmentBar. Sources: [monitor-ui/upstream/viz.tsx](monitor-ui/upstream/viz.tsx), [monitor-ui/upstream/button.tsx](monitor-ui/upstream/button.tsx). Panel headers have a 40px minimum height and 8px horizontal padding. The body uses 8px padding unless the list/table requires none. Use explicit text labels, focus states, concise message attribution, task goals as primary labels, and compact progress bars with recorded counts. Use actual recorded metadata or labeled observations. Missing usage/readiness is unknown, not zero. Distinguish reachability, transport, processing and execution outcome.
+Reuse Panel, IconTile, Button and SegmentBar. Sources: [monitor-ui/upstream/viz.tsx](monitor-ui/upstream/viz.tsx), [monitor-ui/upstream/button.tsx](monitor-ui/upstream/button.tsx). Panel headers have a 36px minimum height and 8px horizontal padding. The body uses 8px padding unless the list/table requires none. Use explicit text labels, focus states, concise message attribution, task goals as primary labels, and compact progress bars with recorded counts. Use actual recorded metadata or labeled observations. Missing usage/readiness is unknown, not zero. Distinguish reachability, transport, processing and execution outcome.
 
 ## Do's and Don'ts
 
