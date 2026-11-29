@@ -11,7 +11,7 @@ type InboxPeerInfo = Pick<Info, 'peers' | 'responder'>;
 export type Msg = { id: string; messageId?:string; requestKey?:string;deliveryState?:string; consumptionState?:string;consumptionEvidence?:string; confirmation?:string; attempts?:number; nextAttemptAt?:number;lastError?:string;expiresAt?:number; box: 'in' | 'out'; at: number; kind: Kind; subject?: string; body: string; read: boolean; hop?: number; targetAgent?: string; fromAgent?: string };
 export type Summary = { peer: string; unread: number; latest: { at: number; box: Msg['box']; preview: string } };
 
-export const field = 'w-full min-w-0 rounded-lg border bg-surface px-3 py-2 text-sm';
+export const field = 'w-full min-w-0 rounded-none border bg-surface px-2 py-1.5 text-sm';
 export const time = (at: number) => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const peerStatus = (p: Peer) => !p.enabled ? 'Disabled' : !p.paired ? 'Pairing' : p.online === null ? 'Paired' : p.online ? 'Online' : 'Offline';
 
