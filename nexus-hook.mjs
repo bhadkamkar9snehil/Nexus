@@ -50,7 +50,7 @@ const id = input.session_id ?? input.sessionId;
 
 const sections = [];
 if (id) {
-  const before = await readSession(root, id);
+  const before = await readSession(root,id).catch(()=>null);
   const now = Date.now();
   await saveSession(root, id, { cwd: input.cwd, ...(input.prompt ? { topic: clip(input.prompt, 200) } : {}), ...(event === 'Stop' ? {} : { toldAt: now }) }).catch(() => {});
   if (event !== 'Stop') {

@@ -49,7 +49,7 @@ function Keys(){
 }
 
 type MailSettings={retentionDays:number;maxMessages:number};
-type MailStats={totalMessages:number;fileBytes:number;oldestAt:number|null;newestAt:number|null};
+type MailStats={totalMessages:number;fileBytes:number;oldestAt:number|null;newestAt:number|null;schemaVersion?:number;eventCount?:number;migration?:{malformed?:number;duplicates?:number};eventMigration?:{malformed?:number;duplicates?:number}};
 
 function formatBytes(bytes:number){
  if(bytes<1024)return `${bytes} B`;
@@ -99,7 +99,7 @@ function MailboxHistory(){
 
  return <Panel icon={History} title="Chat & mailbox history" meta={stats?`${stats.totalMessages} stored · ${formatBytes(stats.fileBytes)}`:'Server-managed'}>
   <div className="max-w-xl space-y-4">
-   <p className="text-xs text-muted-foreground">Messages are stored on this computer in the local mailbox. Retention prunes messages older than the configured days; display limit controls how many recent messages load per conversation.</p>
+   <p className="text-xs text-muted-foreground">Messages and events use the local coordination database. Retention prunes expired message contents but preserves delivery identities. Display limit controls the recent messages loaded per conversation.</p>
    <div className="grid gap-4 sm:grid-cols-2">
     <label className="space-y-1.5 text-sm">
      <span className="block font-medium">Keep history (days)</span>
@@ -112,6 +112,7 @@ function MailboxHistory(){
      <span className="block text-2xs text-muted-foreground">50 to 2000 (default 200)</span>
     </label>
    </div>
+   {stats?.schemaVersion&&<p className="text-xs text-muted-foreground">Database schema {stats.schemaVersion} · {stats.eventCount??0} retained events · {(stats.migration?.malformed??0)+(stats.eventMigration?.malformed??0)} rejected legacy rows (source preserved)</p>}
    {stats?.oldestAt&&<p className="text-2xs text-muted-foreground">Oldest stored message: {new Date(stats.oldestAt).toLocaleString()}</p>}
    <div className="flex flex-wrap gap-2">
     <Button size="sm" disabled={busy} onClick={()=>void save()}>Save history settings</Button>

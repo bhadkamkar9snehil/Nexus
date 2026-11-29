@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { receive, sendMessage, peerFleetInventory } from './peers.mjs';
+import { receive, sendMessage, peerFleetInventory, deliveryCapability } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
 import { emit } from './events.mjs';
+import {sharedEventStore} from './peer-message-store.mjs';
 import { accepts, loadWebhookConfig } from './webhook-config.mjs';
 import { notify } from './notify.mjs';
 
@@ -45,11 +46,11 @@ export function summarize(kind, body) {
     const details = [duration ? 'duration ' + duration : '', jobs.length ? jobs.join(', ') : '',
       failed.length ? 'failed jobs: ' + failed.join(', ') : ''].filter(Boolean).join('; ');
     return { project, title: ('Pipeline' + id + ' ' + status + ' on ' + ref + sha +
-      (details ? '; ' + details : '')).slice(0, 240) };
+      (details ? '; ' + details : '')).slice(0, 240),pipelineId:Number.isSafeInteger(attrs.id)&&attrs.id>0?attrs.id:null,sha:/^[0-9a-f]{40}$/i.test(rawSha)?rawSha.toLowerCase():null,status,jobs:builds.slice(0,100).map(job=>({id:Number.isSafeInteger(job.id)?job.id:null,name:safe(job.name),status:safe(job.status).slice(0,24),stage:safe(job.stage)})) };
   }
   if (kind === 'merge_request') return { project, title: `MR !${body.object_attributes?.iid} ${body.object_attributes?.action}: ${body.object_attributes?.title}` };
   if (kind === 'note') return { project, title: `Comment by ${body.user?.username}` };
-  if (kind === 'issue') return { project, title: `Issue #${body.object_attributes?.iid} ${body.object_attributes?.action}: ${body.object_attributes?.title}` };
+  if (kind === 'issue') return { project, title: `Issue #${body.object_attributes?.iid} ${body.object_attributes?.action}: ${body.object_attributes?.title}`.slice(0,400),iid:Number.isSafeInteger(body.object_attributes?.iid)?body.object_attributes.iid:null,action:String(body.object_attributes?.action??'').slice(0,40),labels:(Array.isArray(body.labels)?body.labels:[]).slice(0,50).map(l=>String(l.title??'').slice(0,80)).filter(Boolean) };
   return { project, title: `${kind} to ${body.ref ?? ''}` };
 }
 
@@ -68,13 +69,15 @@ export async function startWebhook(root, options = {}) {
       req.on('end', async () => {
         try {
           const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          done(await receive(root, req.headers.authorization, payload, m => {
+          if(payload.deliveryProbe===1){const probe=await deliveryCapability(root,req.headers.authorization,payload,req.url==='/peer/agent-message');res.writeHead(probe.status,{'Content-Type':'application/json'}).end(JSON.stringify(probe.json??{}));return;}
+          let receipt;const status=await receive(root, req.headers.authorization, payload, async m => {
             notify(`Message from ${m.peer}`, m.subject || m.body, 'inbox');
             // Minimal payload: the body stays in the mailbox (nexus_mail).
-            emit(root, { name: 'peer.message', eventId: m.id, data: { messageId: m.id, from: m.peer, kind: m.kind, subject: m.subject ?? '' } }).catch(() => {});
-            options.onMessage?.(m);
-          },{fleet:req.url==='/peer/agent-message'}));
-        } catch { done(400); }
+            if(!sharedEventStore(root))await emit(root, { name: 'peer.message', eventId: m.id, deduplicate:true,data: { messageId:m.messageId,recordId:m.id,requestKey:m.requestKey,from:m.peer,kind:m.kind,subject:m.subject??'' } }).catch(() => {});
+            Promise.resolve().then(()=>options.onMessage?.(m)).catch(()=>{});
+          },{fleet:req.url==='/peer/agent-message',onReceipt:r=>{receipt=r;},recordEvent:true});
+          if(status===200&&receipt&&payload.messageVersion===1)res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(receipt));else done(status);
+        } catch(error) { done(error instanceof SyntaxError?400:503); }
       });
       return;
     }
@@ -105,7 +108,7 @@ export async function startWebhook(root, options = {}) {
         const event = { id: randomBytes(4).toString('hex'), at: Date.now(), kind, ...summarize(kind, body) };
         const config = await loadWebhookConfig(root);
         if (!accepts(config, kind, event.project)) return done(202);
-        const recorded = await emit(root, { name: 'gitlab.event', eventId: String(req.headers['x-gitlab-event-uuid'] || event.id), data: { kind, project: event.project, title: event.title }, deduplicate: true });
+        const recorded = await emit(root, { name: 'gitlab.event', eventId: String(req.headers['x-gitlab-event-uuid'] || event.id), data: { kind, project: event.project, title: event.title,...(kind==='issue'?{iid:event.iid,action:event.action,labels:event.labels}:kind==='pipeline'?{pipelineId:event.pipelineId,sha:event.sha,status:event.status,jobs:event.jobs}:{}) }, deduplicate: true });
         if (!recorded) return done(200);
         events.unshift(event);
         if (config.notify.includes(kind)) notify(event.project || 'GitLab', event.title);

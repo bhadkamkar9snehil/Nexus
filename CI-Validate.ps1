@@ -1,4 +1,5 @@
 # Branch-only validation. Produces bounded evidence for GitLab; never publishes or installs Nexus.
+param([switch]$Regression)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $evidence = Join-Path $root 'ci-evidence'
@@ -42,7 +43,8 @@ try {
         } finally { Pop-Location }
     }
     Invoke-ValidationStep 'package-check' {
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Test-Package.ps1')
+        $packageArgs=@();if($Regression){$packageArgs+= '-Regression'}
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Test-Package.ps1') @packageArgs
         if ($LASTEXITCODE -ne 0) { throw 'Package check failed' }
     }
     Invoke-ValidationStep 'mcp-tool-call' {
@@ -61,7 +63,7 @@ try {
             }
         } finally { Remove-Item -LiteralPath $requestFile -Force -ErrorAction SilentlyContinue }
     }
-    Invoke-ValidationStep 'headless-tests' {
+    if ($Regression) { Invoke-ValidationStep 'headless-tests' {
         Push-Location (Join-Path $root 'jev-use')
         try {
             $files = @(Get-ChildItem '.\typescript\*.test.ts' |
@@ -71,6 +73,7 @@ try {
             & node --import tsx --test --test-reporter=junit ("--test-reporter-destination=$junitFile") $files
             if ($LASTEXITCODE -ne 0) { throw 'Headless tests failed' }
         } finally { Pop-Location }
+    }
     }
     $status = 'passed'
 } catch {

@@ -4,25 +4,21 @@ import { existsSync, statSync } from 'node:fs';
 import { mkdir, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import {getAgentSession,putAgentSession,listAgentSessions} from './peer-message-store.mjs';
 
 const ACTIVE_MS = 12 * 3600_000;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SECRET_RE = /\b(glpat-[A-Za-z0-9_-]{10,}|ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_-]{16,}|xox[baprs]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{20,}|Bearer\s+[A-Za-z0-9._-]{16,})\b/g;
-const folder = (root) => join(process.env.NEXUS_HOOK_STATE || process.env.NEXUS_PEERS_DIR || join(root, 'secrets'), 'sessions');
-const file = (root, id) => join(folder(root), String(id).replace(/[^\w-]/g, '_').slice(0, 80) + '.json');
 
 export const clip = (text, n) => String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 export const scrubSecrets = (text) => String(text ?? '').replace(SECRET_RE, '[REDACTED]');
 
 export async function readSession(root, id) {
-  try { return JSON.parse(await readFile(file(root, id), 'utf8')); } catch { return null; }
+  return getAgentSession(root,id);
 }
 
 export async function saveSession(root, id, change) {
-  const session = { ...await readSession(root, id), ...change, id, at: Date.now() };
-  await mkdir(folder(root), { recursive: true });
-  await writeFile(file(root, id), JSON.stringify(session));
-  return session;
+  return putAgentSession(root,id,change);
 }
 
 async function readHeadAndTail(filePath, headBytes = 12_288, tailBytes = 49_152) {
@@ -201,10 +197,7 @@ async function discoverCodex(codexSessionsDir, cutoff) {
 /** Discovers active sessions across Nexus hooks, Antigravity, Claude Code, and Codex. */
 export async function discoverSessions(root, { maxAgeMs = ACTIVE_MS, limit = 15, home = homedir(), includeHosts = true } = {}) {
   const cutoff = Date.now() - maxAgeMs;
-  const hookNames = await readdir(folder(root)).catch(() => []);
-  const hookRows = (await Promise.all(hookNames.map(async n => {
-    try { return JSON.parse(await readFile(join(folder(root), n), 'utf8')); } catch { return null; }
-  }))).filter(s => s && s.at >= cutoff);
+  const hookRows=listAgentSessions(root).filter(s=>s.at>=cutoff);
 
   const hostRows = includeHosts ? (await Promise.all([
     discoverAntigravity(join(home, '.gemini', 'antigravity', 'brain'), cutoff),
@@ -273,8 +266,7 @@ export function formatSessionContext(sessions, { own = false, maxChars = 6000 } 
 
 /** One line per recently active hook-published session, as much of it as this audience may see. */
 export async function describeSessions(root, own) {
-  const names = await readdir(folder(root)).catch(() => []);
-  const all = await Promise.all(names.map(async n => { try { return JSON.parse(await readFile(join(folder(root), n), 'utf8')); } catch { return null; } }));
+  const all=listAgentSessions(root);
   return all.filter(s => s && Date.now() - s.at < ACTIVE_MS && (own || s.claim)).sort((a, b) => b.at - a.at).slice(0, 15).map(s => {
     const parts = [`last active ${new Date(s.at).toISOString()}`, own && s.cwd ? `folder ${basename(s.cwd)}` : '', s.claim ? `working on: ${s.claim}` : '', own && s.topic ? `last request: ${s.topic}` : ''];
     return '- ' + parts.filter(Boolean).join('; ');

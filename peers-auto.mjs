@@ -9,6 +9,7 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { addPeer, listPeers, removePeer, selfName, setPeer, updateRoutes } from './peers.mjs';
 import { cleanAddresses } from './peer-routes.mjs';
+import {wakeOutbound} from './peer-message-store.mjs';
 import { isRelayAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 
 export const PEER_PORT = Number(process.env.NEXUS_WEBHOOK_PORT || 8770);
@@ -56,7 +57,7 @@ export async function handleHello(root, remoteIp, body, run = runTailscale) {
 }
 
 /** Pairs with every online device of the same Tailscale account that runs Nexus and is not paired yet. */
-export async function discoverAndPair(root, { run = runTailscale, fetcher = fetch, log = () => {} } = {}) {
+export async function discoverAndPair(root, { run = runTailscale, fetcher = fetch, log = () => {}, onOnline=()=>{} } = {}) {
   const net = await tailnet(run);
   if (!net) return [];
   const paired = [];
@@ -68,7 +69,7 @@ export async function discoverAndPair(root, { run = runTailscale, fetcher = fetc
     if (existing) {
       // Paired by hand earlier: Tailscale now vouches that it is the owner's own computer.
       if (!existing.own) await addPeer(root, { name: existing.name, url, own: true });
-      continue;
+      onOnline(existing.name);continue;
     }
     // Our side first (pending), so the token we hand over is the one the peer must present.
     const pending = await addPeer(root, { name: device.name, url, own: true });
@@ -77,7 +78,7 @@ export async function discoverAndPair(root, { run = runTailscale, fetcher = fetc
       if (!reply.ok) throw new Error('HTTP ' + reply.status);
       const answer = await reply.json();
       await setPeer(root, device.name, { outbound: answer.token });
-      paired.push(device.name); log(`Paired with ${device.name} automatically.`);
+      paired.push(device.name);onOnline(device.name); log(`Paired with ${device.name} automatically.`);
     } catch (error) {
       // Not running Nexus (or unreachable): forget the half-made entry so the list stays clean.
       if (!known.some(p => p.name === device.name)) await removePeer(root, device.name);
@@ -88,7 +89,8 @@ export async function discoverAndPair(root, { run = runTailscale, fetcher = fetc
 
 /** Background loop for the monitor host. */
 export function startPeerDiscovery(root, { intervalMs = 30_000, log = () => {} } = {}) {
-  const tick = () => discoverAndPair(root, { log }).catch(e => log('Peer discovery: ' + e.message));
+  let online=new Set(),busy=false;
+  const tick = async()=>{if(busy)return;busy=true;try{const next=new Set();await discoverAndPair(root,{log,onOnline:name=>{next.add(name);if(!online.has(name))wakeOutbound(root,name);}});online=next;}catch(e){log('Peer discovery: '+e.message);}finally{busy=false;}};
   const first = setTimeout(tick, 4000);
   const timer = setInterval(tick, intervalMs);
   return () => { clearTimeout(first); clearInterval(timer); };

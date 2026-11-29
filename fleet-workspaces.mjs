@@ -15,10 +15,10 @@ export function workspaceOverlap(a,b){
   a=canonical(resolve(a));b=canonical(resolve(b));
   return a===b||a.startsWith(b.endsWith(sep)?b:b+sep)||b.startsWith(a.endsWith(sep)?a:a+sep);
 }
-async function git(cwd,args){
+async function git(cwd,args,timeout=30000){
   const env={...process.env,GIT_TERMINAL_PROMPT:'0'};
   for(const key of Object.keys(env))if(/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|CONFIG_COUNT|CONFIG_KEY_|CONFIG_VALUE_)/i.test(key))delete env[key];
-  const r=await exec('git',['-C',cwd,...args],{env,windowsHide:true,timeout:30000,maxBuffer:2*1024*1024,encoding:'utf8'});
+  const r=await exec('git',['-C',cwd,...args],{env,windowsHide:true,timeout,maxBuffer:2*1024*1024,encoding:'utf8'});
   return r.stdout.trim();
 }
 async function read(root){
@@ -78,6 +78,16 @@ export async function acquireWorkspace(root,{workspace,workspaceMode='exclusive'
     }
   }
   return row;
+}
+export async function workspaceEvidence(lease){
+  if(!lease||typeof lease.id!=='string')return null;
+  try{
+    const head=await git(lease.workspace,['rev-parse','--verify','HEAD'],3000);
+    if(!/^[a-f0-9]{40}$/.test(head))return {recordId:lease.id,head:null,dirty:true,branch:null};
+    const branch=(await git(lease.workspace,['branch','--show-current'],3000)).slice(0,200)||null;
+    const dirty=Boolean(await git(lease.workspace,['status','--porcelain','--untracked-files=normal'],3000));
+    return {recordId:lease.id,head,dirty,branch};
+  }catch{return {recordId:lease.id,head:null,dirty:true,branch:null};}
 }
 export async function finishWorkspace(root,id,{uncertain=false,note='Execution ended'}={}){
   const key=liveKey(root,id);

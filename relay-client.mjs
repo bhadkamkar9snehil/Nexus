@@ -80,7 +80,7 @@ export async function handleEnvelope(key, sealed, { port, seen = new Map(), fetc
 }
 
 /** Keeps this computer's mailbox connected. Re-reads relay.json on every connect, so setup needs no restart. */
-export function startRelay(root, { port, log = () => {} }) {
+export function startRelay(root, { port, log = () => {}, onConnected = () => {} }) {
   const seen = new Map();
   let socket, ping, retry, delay = 2000, stopped = false;
   const again = () => { clearInterval(ping); if (!stopped) { retry = setTimeout(connect, delay); delay = Math.min(delay * 2, 60_000); } };
@@ -90,7 +90,7 @@ export function startRelay(root, { port, log = () => {} }) {
     socket = new WebSocket(boxOf(config).replace(/^http/, 'ws') + '/connect', ['nexus', config.secret]);
     let answered = Date.now();
     socket.onopen = () => {
-      delay = 2000; log('Internet relay connected.');
+      delay = 2000; log('Internet relay connected.');Promise.resolve().then(onConnected).catch(()=>{});
       ping = setInterval(() => { if (Date.now() - answered > 70_000) socket.close(); else socket.send('ping'); }, 30_000);
     };
     socket.onmessage = async ({ data }) => {

@@ -1,5 +1,6 @@
 import { networkInterfaces } from 'node:os';
 import { listPeers, addPeer, setPeer, removePeer, sendMessage, readMailbox, markRead } from '../../peers.mjs';
+import {outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from '../../peer-message-store.mjs';
 import { loadWebhookConfig, configureWebhooks } from '../../webhook-config.mjs';
 import { listEvents, pollEvents } from '../events-extension.js';
 import type { ToolRegistry } from '../tool-registry.js';
@@ -41,7 +42,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
   registry.bind('nexus_mail', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId }) => {
     let output: string;
     const action = (args.action as string | undefined) ?? 'inbox';
-          if (action === 'send') output = JSON.stringify({ status: 'done', ...await sendMessage(root, { to: required('to'), kind: args.kind as string | undefined, subject: args.subject as string | undefined, body: required('body', 64 * 1024),trace:traceId,parentSpanId:spanId }) });
+          if (action === 'send') output = JSON.stringify({ status: 'done', ...await sendMessage(root, { to: required('to'), kind: args.kind as string | undefined, subject: args.subject as string | undefined, body: required('body', 64 * 1024),requestKey:args.request_key as string|undefined,queueOnly:true,trace:traceId,parentSpanId:spanId }) });
           else if (action === 'wait') {
             // Realtime without protocol support: hold the call until a peer message is unread, then return it.
             const end = Date.now() + Math.min(Math.max((args.timeout_ms as number | undefined) ?? 30000, 1000), 55000);
@@ -49,7 +50,10 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
             while (!messages.length && Date.now() < end) { await new Promise(r => setTimeout(r, 250)); messages = await readMailbox(root, { box: 'in', unread: true }); }
             output = JSON.stringify({ status: 'done', result: messages.length ? 'message' : 'timeout', messages });
           }
-          else if (action === 'inbox' || action === 'outbox') output = JSON.stringify({ status: 'done', messages: await readMailbox(root, { box: action === 'inbox' ? 'in' : 'out', unread: args.unread_only === true, limit: args.limit as number | undefined }) });
+          else if(action==='status')output=JSON.stringify({status:'done',delivery:outboundStatus(root,required('message_id'))});
+          else if(action==='retry')output=JSON.stringify({status:'done',delivery:retryOutbound(root,required('message_id'))});
+          else if(action==='cancel')output=JSON.stringify({status:'done',delivery:cancelOutbound(root,required('message_id'))});
+          else if (action === 'inbox' || action === 'outbox') output = JSON.stringify({ status: 'done', messages: await readMailbox(root, { box: action === 'inbox' ? 'in' : 'out', unread: args.unread_only === true, limit: args.limit as number | undefined }),...(action==='outbox'?{outbox:outboxStatus(root,{peer:args.to as string|undefined,limit:args.limit as number|undefined,beforeSeq:args.before_seq as number|undefined})}:{}) });
           else if (action === 'mark_read') { if (!Array.isArray(args.ids) || !args.ids.every(i => typeof i === 'string')) throw new Error('ids required'); await markRead(root, args.ids as string[]); output = JSON.stringify({ status: 'done' }); }
           else throw new Error('Invalid action');
     return output;

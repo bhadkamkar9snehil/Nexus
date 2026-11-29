@@ -1,8 +1,7 @@
 // Webhook delivery for the MCP Events extension (SEP-3415): subscription store, signed POSTs (Standard Webhooks profile),
 // TTL, retries and watermark cursors. Deliberately no callback restrictions: any http or https URL is accepted, private and
 // LAN addresses included, because Nexus is meant to connect the owner's own computers (see USAGE.md).
-// The MCP server process handles events/subscribe and events/unsubscribe (it writes subscriptions.json); the monitor host
-// runs the delivery loop (it writes delivery-state.json). Each file has one writer.
+// MCP processes manage subscription credentials in the existing secrets file. The monitor persists delivery cursors in SQLite.
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -10,6 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { join } from 'node:path';
 import { cursorOf, parseCursor, readEvents } from './events.mjs';
+import {readEventCursors,saveEventCursors} from './peer-message-store.mjs';
 
 export const CODES = { InvalidParams: -32602, NotFound: -32023, Forbidden: -32024, ResourceExhausted: -32025, Unsupported: -32026, CallbackEndpointError: -32027 };
 export class EventError extends Error {
@@ -18,7 +18,6 @@ export class EventError extends Error {
 const MAX_SUBSCRIPTIONS = 50, DEFAULT_TTL_MS = 3600_000, MIN_TTL_MS = 60_000, MAX_BODY = 256 * 1024;
 const dir = (root) => process.env.NEXUS_EVENTS_DIR || join(root, 'secrets');
 const subsFile = (root) => join(dir(root), 'event-subscriptions.json');
-const stateFile = (root) => join(dir(root), 'event-delivery-state.json');
 
 async function readJson(path, fallback) {
   for (let attempt = 0; attempt <= 5; attempt++) {
@@ -54,6 +53,7 @@ async function writeJson(path, value) {
   }
 }
 const loadSubs = async (root) => await readJson(subsFile(root), { subs: {} });
+const cursorState=root=>readEventCursors(root);
 
 const category = (error) => /CERT|SELF_SIGNED|TLS|SSL|UNABLE_TO_VERIFY|ERR_TLS/i.test(error.code ?? '') ? 'tls_error'
   : ['ECONNREFUSED', 'ENOTFOUND', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH'].includes(error.code) ? 'connection_refused' : 'timeout';
@@ -119,7 +119,7 @@ export async function subscribe(root, { principal, name, args, url, secret, ttlM
   if (!existing && Object.keys(store.subs).length >= MAX_SUBSCRIPTIONS) throw new EventError('ResourceExhausted', { limit: 'subscriptions', max: MAX_SUBSCRIPTIONS });
 
   // Where delivery starts. A live subscription whose position is already past the client's cursor ignores it.
-  const state = (await readJson(stateFile(root), {}))[id];
+  const state = (await cursorState(root))[id];
   let startSeq = head, truncated = false;
   if (cursor) {
     let seq;
@@ -160,13 +160,13 @@ export function startEventDelivery(root, { intervalMs = 1000, log = () => {} } =
     busyTick = true;
     try {
       const { subs } = await loadSubs(root);
-      const persisted = await readJson(stateFile(root), {});
+      const persisted = await cursorState(root);
       const out = {};
       for (const id of [...runtime.keys()]) if (!subs[id] || !alive(subs[id])) runtime.delete(id);
       for (const sub of Object.values(subs)) {
         if (!alive(sub)) continue;
         let run = runtime.get(sub.id);
-        if (!run) runtime.set(sub.id, run = { position: persisted[sub.id]?.position ?? sub.startSeq, pending: [], window: [], suspendedAt: persisted[sub.id]?.suspendedAt });
+        if (!run) runtime.set(sub.id, run = { position: persisted[sub.id]?.watermark ?? sub.startSeq, pending: [], window: [], suspendedAt: persisted[sub.id]?.suspendedAt });
         // A refresh after suspension reactivates delivery.
         if (run.suspendedAt && sub.refreshedAt > run.suspendedAt) run.suspendedAt = undefined;
         const { head, first, rows } = await readEvents(root, { name: sub.name, afterSeq: run.position, match: matcher(sub) });
@@ -176,7 +176,7 @@ export function startEventDelivery(root, { intervalMs = 1000, log = () => {} } =
         }
         const floor = sub.maxAgeMs ? Date.now() - sub.maxAgeMs : 0;
         for (const row of rows) if (Date.parse(row.timestamp) >= floor && !run.pending.some(p => p.row.seq === row.seq)) {
-          run.pending.push({ row, messageId: 'msg_' + randomBytes(12).toString('hex'), attempts: 0, firstAt: Date.now(), nextAt: 0 });
+          run.pending.push({ row, messageId: 'msg_' + createHash('sha256').update(JSON.stringify([sub.id,row.seq,row.eventId])).digest('hex').slice(0,24), attempts: 0, firstAt: Date.now(), nextAt: 0 });
         }
         run.position = Math.max(run.position, head);
         if (!run.suspendedAt) await Promise.all(run.pending.filter(p => p.nextAt <= Date.now() && !p.busy).slice(0, 4).map(p => attempt(sub, run, p)));
@@ -186,7 +186,7 @@ export function startEventDelivery(root, { intervalMs = 1000, log = () => {} } =
         out[sub.id] = { position: run.position, watermark, active: !run.suspendedAt, lastDeliveryAt: run.lastDeliveryAt ?? persisted[sub.id]?.lastDeliveryAt ?? null,
           lastError: run.lastError ?? null, ...(run.failedSince ? { failedSince: run.failedSince } : {}), ...(run.suspendedAt ? { suspendedAt: run.suspendedAt } : {}) };
       }
-      await writeJson(stateFile(root), out);
+      saveEventCursors(root,out);
     } catch (error) { log('Event delivery: ' + error.message); } finally { busyTick = false; }
   }
   const matcher = (sub) => (data) => Object.entries(sub.arguments ?? {}).every(([k, v]) => v === undefined || data[k] === v);

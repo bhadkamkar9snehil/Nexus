@@ -16,7 +16,7 @@ The desktop Tasks page lists durable local terminal tasks, their results, client
 
 Open Agent fleet in the Nexus desktop app. Configure one or more local profiles with runtime, model, effort, workspace, capabilities, priority, prompt and execution limits. Discover profiles on your owner-paired computers through the existing LAN, Tailscale or encrypted Cloudflare relay routes. The Devices page can select a local reply profile for each owner peer. Existing device-only chat remains compatible.
 
-Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with an acceptance criterion and stable idempotency key. The local monitor owns the durable job ledger. Results record reported tokens and elapsed execution time; unknown provider quotas stay unknown. Claude and Codex have native CLI adapters. Antigravity and Hermes are inventory-only until their headless execution contracts and accounts are verified. No automatic paid-provider fallback or credential transfer.
+Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with an acceptance criterion and stable idempotency key. The local monitor owns the durable job ledger. Results record reported tokens and elapsed execution time; unknown provider quotas stay unknown. Claude and Codex have native CLI adapters. Antigravity and Hermes have opt-in native headless adapters for explicitly authorized Full profiles. Live account acceptance is still required. No automatic paid-provider fallback or credential transfer.
 
 Full execution requires an explicit workspace, enabled profile grant, and receiving peer Full autonomy for remote requests. New fleet endpoints are owner-only. A completed job records the agent's answer, not independent acceptance. Read the evidence before accepting work. Failed or uncertain dispatches are not replayed automatically. See [USAGE.md](USAGE.md) and GitLab issues #140, #103–#110 for scope and remaining work.
 
@@ -26,6 +26,10 @@ The **Workflows** page and `nexus_workflow` MCP tool submit a durable task depen
 Full execution profiles support exclusive local workspace leases or opt-in Git worktrees. Worktree mode requires a clean repository root and records the exact base commit and a separate retained branch. Workspace records show active, retained and uncertain executions; reconcile only after verifying the previous process stopped. No automatic merge, push, deletion or cleanup. These protections apply to managed Full runs, not arbitrary external editors. Workflow resource reservations are coordinator-local, not distributed filesystem locks.
 
 Shared subscription buckets group profiles by an owner-assigned opaque ID. Nexus records observed token and turn usage, deduplicates peer snapshots, and enforces local account admission and cooldowns. Provider allowances and reset times stay unknown unless observed. Project/task-kind routing rules restrict eligible agents; independent workflow reviews supply advisory outcome comparisons. See [fleet roadmap status](docs/FLEET-ROADMAP-STATUS.md).
+
+The Agent triggers panel configures GitLab issue factories and timezone-aware cron schedules. Active rules submit durable assignments to a named agent without another per-run confirmation, subject to existing profile and peer grants. Shadow rules record prospective runs only. Configured owner-peer chat mentions resolve one local agent ID or alias. Unresolved or ambiguous mentions do not fall back to the default agent.
+
+Nexus owns agent roles, team workflows, routing, project knowledge and context assembly. Hermes is an optional execution provider, never an orchestration dependency. The built-in SQLite project journal and role/capability selection run without Hermes or Jev. Optional Jev ranking uses an explicitly approved public hint and eligible capability metadata only.
 
 ## What to download
 

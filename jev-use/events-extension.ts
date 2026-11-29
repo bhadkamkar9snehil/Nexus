@@ -28,8 +28,22 @@ const eventTypes = {
     description: 'Mail or chat arrived from a connected peer Nexus. The payload names the sender and subject; read the body with nexus_mail.',
     input: z.object({ kind: z.enum(['mail', 'chat']).optional(), from: z.string().max(40).optional() }).strict(),
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['mail', 'chat'] }, from: { type: 'string', description: 'Only this peer name' } }, additionalProperties: false },
-    payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, from: { type: 'string' }, kind: { type: 'string' }, subject: { type: 'string' } }, required: ['messageId', 'from', 'kind'] },
+    payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, recordId:{type:'string'}, requestKey:{type:'string'}, from: { type: 'string' }, kind: { type: 'string' }, subject: { type: 'string' } }, required: ['messageId', 'from', 'kind'] },
     match: (a: { kind?: string; from?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.from || d.from === a.from),
+  },
+  'peer.delivery': {
+    description:'Durable local outbound delivery transition. A delivered receipt is not task completion.',
+    input:z.object({peer:z.string().max(40).optional(),messageId:z.string().max(32).optional()}).strict(),
+    inputSchema:{type:'object',properties:{peer:{type:'string'},messageId:{type:'string'}},additionalProperties:false},
+    payloadSchema:{type:'object',properties:{messageId:{type:'string'},peer:{type:'string'},state:{type:'string'},attempts:{type:'integer'},error:{type:['string','null']}},required:['messageId','peer','state','attempts']},
+    match:(a:{peer?:string;messageId?:string})=>(d:Record<string,unknown>)=>(!a.peer||d.peer===a.peer)&&(!a.messageId||d.messageId===a.messageId),
+  },
+  'schedule.fired': {
+    description:'A local Nexus scheduled agent trigger fired; the run ledger is authoritative.',
+    input:z.object({triggerId:z.string().max(40).optional()}).strict(),
+    inputSchema:{type:'object',properties:{triggerId:{type:'string'}},additionalProperties:false},
+    payloadSchema:{type:'object',properties:{triggerId:{type:'string'},runId:{type:'string'},mode:{type:'string'}},required:['triggerId','runId','mode']},
+    match:(a:{triggerId?:string})=>(d:Record<string,unknown>)=>!a.triggerId||a.triggerId===d.triggerId,
   },
   'visual.watch': {
     description: 'A durable visual watch observed changed evidence. Payload is a non-content summary, not execution authorization.',

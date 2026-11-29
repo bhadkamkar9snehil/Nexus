@@ -1,14 +1,16 @@
 // Peer-to-peer connections between Nexus installations: no hub. Each side keeps the other's token and a per-peer
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
-import { appendFile, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { isRelayAddress, maskAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 import { candidates, cleanAddresses, routeOf, timeoutFor } from './peer-routes.mjs';
 import { loadFleet, publicFleet, validAgentId } from './fleet.mjs';
 import { validateFleetMeta, cleanRemoteProfiles } from './fleet-wire.mjs';
+import {resolveMention} from './fleet-mentions.mjs';
+import {envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats} from './peer-message-store.mjs';
 
 const kinds = ['mail', 'chat'];
 const maxBody = 64 * 1024;
@@ -74,6 +76,7 @@ export async function setPeer(root, name, { enabled, allow, outbound, responder 
     if (['safe', 'full'].includes(responder.autonomy)) peer.responder.autonomy = responder.autonomy;
   }
   await save(root, config);
+  if(peer.enabled)wakeOutbound(root,name);
   return clean(peer);
 }
 
@@ -87,7 +90,7 @@ export async function updateRoutes(root, name, { addresses, url } = {}) {
   if (url) peer.url = url;
   // An advertised list replaces the old one, so stale networks drop out; the address in use is always kept.
   peer.urls = [...new Set([peer.url, ...(advertised.length ? advertised : peer.urls ?? [])])];
-  if (JSON.stringify([peer.url, peer.urls]) !== before) await save(root, config);
+  if (JSON.stringify([peer.url, peer.urls]) !== before) {await save(root, config);wakeOutbound(root,name);}
 }
 
 let addressCache = { at: 0, list: [] };
@@ -106,16 +109,9 @@ export async function removePeer(root, name) {
   await save(root, config);
 }
 
-// The mailbox is append-only JSON lines: message rows and read-marker rows, folded on read.
+// SQLite owns current mailbox state. The legacy JSONL source remains untouched.
 async function mailbox(root) {
-  let text = '';
-  try { text = await readFile(file(root, 'mailbox.jsonl'), 'utf8'); } catch { /* empty mailbox */ }
-  const read = new Set(), messages = [];
-  for (const line of text.split('\n')) {
-    if (!line) continue;
-    try { const row = JSON.parse(line); if (row.read) read.add(row.read); else messages.push(row); } catch { /* skip partial line */ }
-  }
-  return messages.map(m => ({ ...m, read: read.has(m.id) }));
+  return readMessages(root);
 }
 
 export async function loadMailboxSettings(root) {
@@ -145,48 +141,17 @@ export async function saveMailboxSettings(root, { retentionDays, maxMessages } =
 }
 
 export async function mailboxStats(root) {
-  const messages = await mailbox(root);
-  let fileBytes = 0;
-  try { fileBytes = (await stat(file(root, 'mailbox.jsonl'))).size; } catch { /* no file yet */ }
-  let oldestAt = null, newestAt = null;
-  for (const m of messages) {
-    if (typeof m.at === 'number') {
-      if (oldestAt === null || m.at < oldestAt) oldestAt = m.at;
-      if (newestAt === null || m.at > newestAt) newestAt = m.at;
-    }
-  }
-  return { totalMessages: messages.length, fileBytes, oldestAt, newestAt };
+  return messageStats(root);
 }
 
 export async function compactMailbox(root, retentionDays) {
   const settings = retentionDays === undefined ? await loadMailboxSettings(root) : { retentionDays };
   const days = settings.retentionDays;
-  const messages = await mailbox(root);
-  const cutoff = days > 0 ? Date.now() - days * 86_400_000 : 0;
-  const kept = cutoff > 0 ? messages.filter(m => (m.at ?? 0) >= cutoff) : messages;
-  const pruned = messages.length - kept.length;
-  if (pruned <= 0 && messages.length > 0) {
-    // Also compact if read-marker lines have grown large without any pruned messages, only when explicitly requested or pruned > 0.
-    return { pruned: 0, remaining: kept.length };
-  }
-  if (messages.length === 0) return { pruned: 0, remaining: 0 };
-  const lines = [];
-  for (const m of kept) {
-    const { read, ...rest } = m;
-    lines.push(JSON.stringify(rest));
-    if (read) lines.push(JSON.stringify({ read: m.id }));
-  }
-  await mkdir(folder(root), { recursive: true });
-  const tmp = file(root, `mailbox.${randomBytes(4).toString('hex')}.tmp`);
-  await writeFile(tmp, lines.length ? lines.join('\n') + '\n' : '');
-  await rename(tmp, file(root, 'mailbox.jsonl'));
-  return { pruned, remaining: kept.length };
+  return pruneMessages(root,days>0?Date.now()-days*86_400_000:0);
 }
 
-export async function readMailbox(root, { box = 'in', peer, unread = false, limit = 50, sinceAt = 0 } = {}) {
-  return (await mailbox(root))
-    .filter(m => m.box === box && (!peer || m.peer === peer) && !(unread && m.read) && (!sinceAt || (m.at ?? 0) >= sinceAt))
-    .reverse().slice(0, Math.min(Math.max(limit, 1), 2000));
+export async function readMailbox(root, { box = 'in', peer, unread = false, limit = 50, sinceAt = 0,beforeSeq } = {}) {
+  return readMessages(root,{box,peer,unread,sinceAt,beforeSeq,limit:Math.min(Math.max(Math.trunc(Number(limit))||50,1),2001)});
 }
 
 export async function mailboxSummary(root) {
@@ -203,20 +168,11 @@ export async function mailboxSummary(root) {
 }
 
 export async function markRead(root, ids) {
-  await mkdir(folder(root), { recursive: true });
-  await appendFile(file(root, 'mailbox.jsonl'), ids.map(read => JSON.stringify({ read }) + '\n').join(''));
+  readFlags(root,ids);
 }
 
-let lastCompactAt = 0;
-async function store(root, message) {
-  await mkdir(folder(root), { recursive: true });
-  await appendFile(file(root, 'mailbox.jsonl'), JSON.stringify(message) + '\n');
-  if (Date.now() - lastCompactAt > 3_600_000) {
-    lastCompactAt = Date.now();
-    const { retentionDays } = await loadMailboxSettings(root);
-    if (retentionDays > 0) await compactMailbox(root, retentionDays).catch(() => {});
-  }
-}
+const lastCompactAt=new Map();
+async function maybeCompact(root){const key=folder(root);if(Date.now()-(lastCompactAt.get(key)??0)>3600000){lastCompactAt.set(key,Date.now());await compactMailbox(root).catch(()=>{});}}
 
 function validate({ kind, subject, body, hop }) {
   if (hop !== undefined && (!Number.isInteger(hop) || hop < 0 || hop > 20)) throw new Error('hop must be an integer 0-20');
@@ -225,53 +181,106 @@ function validate({ kind, subject, body, hop }) {
   if (subject !== undefined && (typeof subject !== 'string' || subject.length > 200)) throw new Error('subject at most 200 characters');
 }
 
-export async function sendMessage(root, { to, kind = 'mail', subject, body, hop, trace, parentSpanId, fromAgent, task, result }, fetcher = fetch) {
-  validate({ kind, subject, body, hop });
-  const address=String(to).split('/');
-  if(address.length>2||!address[0]||(address.length===2&&!validAgentId(address[1])))throw new Error('Invalid agent address');
-  to=address[0];
-  const fleet=address.length===2||fromAgent!==undefined||task!==undefined||result!==undefined;
-  const meta=fleet?validateFleetMeta({kind,targetAgent:address[1],fromAgent,task,result}):{};
-  const messageId=randomBytes(16).toString('hex');
-  const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace,parent:parentSpanId,messageId,hop,bytes:Buffer.byteLength(body)});
-  let stage='refused',httpStatus;
-  try {
-  const peer = (await load(root)).peers.find(p => p.name === to);
-  if (!peer) throw new Error('Unknown peer');
-  if (!peer.enabled) throw new Error('Peer is switched off');
-  if (fleet && !peer.own) throw new Error('Fleet execution is restricted to owner-paired peers');
-  if (!peer.allow[kind]) throw new Error(`Peer is not permitted to exchange ${kind}`);
-  if (!peer.outbound) throw new Error('Pairing is incomplete: set the token the peer gave you (nexus_peers set outbound_token)');
-  const self = (await load(root)).self ?? 'nexus';
-  stage='transport_error';
-  const request = {
-    method: 'POST',
-    ...(fleet?{redirect:'error'}:{}),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound },
-    body: JSON.stringify({ kind, subject, body, trace:span.traceId,parentSpanId:span.spanId,messageId, addresses: await ownAddresses(root), ...meta, ...(hop === undefined ? {} : { hop }) }),
-  };
-  // The same messageId goes to every address, so a retry after a lost answer is stored once by the receiver.
-  const routes = candidates(peer);
-  let response, failure, worked;
-  for (const url of routes) {
-    try {
-      response = await peerFetch(url + (fleet?'/peer/agent-message':'/peer/message'), { ...request, signal: AbortSignal.timeout(timeoutFor(url, routes.length > 1)) }, fetcher);
-      if (response.ok) { worked = url; break; }
-    } catch (error) { failure = error; }
-  }
-  if (!response) throw failure;
-  httpStatus=response.status;
-  if (!response.ok) {stage='refused';throw new Error(`Peer refused the message (${response.status})`);}
-  if (worked !== peer.url) await updateRoutes(root, to, { url: worked });
-  stage='storage_error';
-  const message = { id: randomBytes(6).toString('hex'), trace:span.traceId,parentSpanId:span.spanId,messageId, box: 'out', at: Date.now(), peer: to, kind, subject, body, ...meta, ...(hop === undefined ? {} : { hop }) };
-  await store(root, message);
-  span.finish('passed','delivered',{httpStatus});
-  return { id: message.id, delivered: true, from: self };
-  } catch(error){span.finish(stage==='refused'?'blocked':'error',stage,{httpStatus});throw error;}
+export async function sendMessage(root,{to,kind='mail',subject,body,hop,trace,parentSpanId,fromAgent,task,result,requestKey,queueOnly=false},fetcher=fetch){
+ validate({kind,subject,body,hop});
+ const address=String(to).split('/');
+ if(address.length>2||!address[0]||(address.length===2&&!validAgentId(address[1])))throw Error('Invalid agent address');
+ to=address[0];
+ const fleet=address.length===2||fromAgent!==undefined||task!==undefined||result!==undefined;
+ const meta=fleet?validateFleetMeta({kind,targetAgent:address[1],fromAgent,task,result}):{};
+ const peer=(await load(root)).peers.find(p=>p.name===to);
+ checkGrant(peer,kind,fleet);
+ const logicalKey=task?'task-'+task.id:result?'result-'+result.id:null;
+ const stableKey=logicalKey?'fleet-'+createHash('sha256').update(JSON.stringify([to,logicalKey])).digest('hex'):undefined;
+ const reserved=reserveOutbound(root,{to,recipientKey:pairingKey(peer),deliveryKey:deliveryKey(peer),fleet,payload:envelope({kind,subject,body,hop,...meta},fleet),requestKey:requestKey??stableKey,trace:validTrace(trace)?trace:traceId(),parentSpanId});
+ if(reserved.receipt)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
+ if(queueOnly)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
+ const claim=claimOutbound(root,{id:reserved.message_id})[0];
+ if(claim)return deliverClaim(root,claim,{fetcher});
+ return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
 }
-
-const delivered = new Set(); // catches a second copy that arrives while the first is still being stored
+const deliveryKey=peer=>createHash('sha256').update(JSON.stringify([pairingKey(peer),peer.outbound])).digest('hex');
+function checkGrant(peer,kind,fleet){
+ if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind]||fleet&&!peer.own)throw Error('Peer missing, disabled, unpaired or not permitted');
+}
+export async function deliveryCapability(root,authorization,payload,fleet){
+ const peer=await authenticatedPeer(root,authorization);
+ if(!peer)return {status:401};
+ if(!peer.enabled||!peer.allow?.[payload.kind]||fleet&&!peer.own)return {status:403};
+ return {status:200,json:{protocol:1,durableMessages:true}};
+}
+function retryDelay(response,now){
+ const value=response.headers?.get?.('retry-after');if(!value)return 0;
+ const seconds=Number(value);return Number.isFinite(seconds)?Math.max(0,seconds*1000):Math.max(0,Date.parse(value)-now)||0;
+}
+const transientStatus=s=>s===408||s===429||s>=500;
+export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,random=Math.random}={}){
+ const {wire,peer:to,message_id:messageId}=claim,kind=wire.kind,fleet=Boolean(claim.fleet);
+ const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace:wire.trace,parent:wire.parentSpanId,messageId,hop:wire.hop,bytes:Buffer.byteLength(wire.body)});
+ let httpStatus;
+ const priorAmbiguous=claim.mode==='modern';
+ const settle=(state,error,extra={})=>{
+  if(state==='failed'&&priorAmbiguous)state='uncertain';
+  const receipt=settleOutbound(root,claim,{state,error,now:clock(),random,...extra});
+  span.finish(state==='delivered'?'passed':state==='failed'?'blocked':'error',state==='delivered'?'delivered':state==='failed'?'refused':'transport_error',{httpStatus});
+  return receipt;
+ };
+ let peer;
+ try{peer=(await load(root)).peers.find(p=>p.name===to);checkGrant(peer,kind,fleet);if(deliveryKey(peer)!==claim.recipient_key)throw Error('Pairing changed');}
+ catch{return settle('failed','Peer grant or pairing changed');}
+ const deadline=AbortSignal.timeout(45000),routeList=candidates(peer);
+ const base={method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound}};
+ const path=fleet?'/peer/agent-message':'/peer/message';
+ const signal=url=>AbortSignal.any([deadline,AbortSignal.timeout(timeoutFor(url,routeList.length>1))]);
+ const addresses=await ownAddresses(root).catch(()=>[]);
+ let lastError='Peer unreachable',retryAfter=0;
+ for(const url of routeList){
+  if(deadline.aborted)break;
+  if(clock()>=claim.expires_at)return settle(claim.mode==='none'?'expired':'uncertain','Message deadline elapsed');
+  let probe;
+  try{probe=await peerFetch(url+path,{...base,body:JSON.stringify({deliveryProbe:1,kind}),signal:signal(url)},fetcher);}catch{continue}
+  httpStatus=probe.status;
+  if([401,403,409].includes(httpStatus))return settle('failed','Peer refused delivery (HTTP '+httpStatus+')');
+  const modern=probe.status===200&&(await probe.json().catch(()=>null))?.durableMessages===true;
+  const legacy=[400,404].includes(probe.status);
+  if(!modern&&!legacy){retryAfter=Math.max(retryAfter,retryDelay(probe,clock()));continue;}
+  if(claim.mode==='modern'&&!modern)return settle('uncertain','Peer no longer confirms durable delivery protocol');
+  if(!setDeliveryMode(root,claim,modern?'modern':'legacy',{now:clock()}))return settle('uncertain','Delivery claim expired or protocol changed');
+  claim.mode=modern?'modern':'legacy';
+  // Revalidate the exact grant immediately before transmission.
+  try{const latest=(await load(root)).peers.find(p=>p.name===to);checkGrant(latest,kind,fleet);if(deliveryKey(latest)!==claim.recipient_key)throw Error('Pairing changed');}
+  catch{return settle('failed','Peer grant or pairing changed');}
+  let response;
+  try{response=await peerFetch(url+path,{...base,body:JSON.stringify({...wire,parentSpanId:span.spanId,addresses}),signal:signal(url)},fetcher);}
+  catch{if(legacy)return settle('uncertain','Legacy delivery response lost');lastError='Network response lost';continue;}
+  httpStatus=response.status;
+  if(httpStatus!==200){
+   if(!transientStatus(httpStatus))return settle('failed','Peer refused delivery (HTTP '+httpStatus+')');
+   if(legacy)return settle('uncertain','Legacy delivery unconfirmed');
+   retryAfter=Math.max(retryAfter,retryDelay(response,clock()));lastError='Transient HTTP '+httpStatus;continue;
+  }
+  let confirmation='legacy-http',remoteRecordId=null;
+  try{
+   const content=await response.text();
+   if(content){const r=JSON.parse(content);if(r.messageId!==messageId||r.requestKey!==claim.request_key||r.state!=='stored'||typeof r.recordId!=='string'||!r.recordId||r.recordId.length>128)throw Error('Receipt mismatch');confirmation='stored';remoteRecordId=r.recordId;}
+   else if(modern)throw Error('Missing durable receipt');
+  }catch{return settle('uncertain','Invalid or missing peer receipt');}
+  const receipt=settle('delivered',null,{receipt:{confirmation,remoteRecordId,from:await selfName(root)}});
+  if(url!==peer.url)await updateRoutes(root,to,{url}).catch(()=>{});
+  await maybeCompact(root);
+  return receipt;
+ }
+ return settle('retry',lastError,{retryAfter});
+}
+export async function tickOutbox(root,{fetcher=fetch,clock=Date.now,random=Math.random}={}){
+ const claims=claimOutbound(root,{now:clock()});
+ return Promise.all(claims.map(c=>deliverClaim(root,c,{fetcher,clock,random})));
+}
+export async function wakePairedOutbox(root){for(const p of (await load(root)).peers.filter(p=>p.enabled&&p.outbound))wakeOutbound(root,p.name);}
+export function startOutbox(root,{log=()=>{}}={}){
+ const tick=()=>{void tickOutbox(root).catch(e=>log('Peer outbox: '+(e?.code??e?.name??'error')));};
+ const timer=setInterval(tick,2000);timer.unref();tick();return()=>clearInterval(timer);
+}
 
 async function authenticatedPeer(root,authorization){
   const token=Buffer.from(String(authorization??'').replace(/^Bearer /,''));
@@ -307,7 +316,7 @@ export async function fetchPeerFleet(root,fetcher=fetch){
 }
 
 /** Handles legacy and versioned peer delivery; never interpret fleet metadata on the legacy endpoint. */
-export async function receive(root, authorization, payload, onMessage, {fleet=false}={}) {
+export async function receive(root, authorization, payload, onMessage, {fleet=false,onReceipt,recordEvent=false}={}) {
   const peer=await authenticatedPeer(root,authorization);
   if (!peer) return 401; // not logged: anyone who can reach the port could push real entries out of the run history
   if (!peer.enabled) {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:403});return 403;}
@@ -317,25 +326,25 @@ export async function receive(root, authorization, payload, onMessage, {fleet=fa
   if(fleet){
     if(!peer.own)return 403;
     try{meta=validateFleetMeta(payload);}catch{return 400;}
-    if(meta.targetAgent){
-      const config=await loadFleet(root);
-      if(!config.profiles.some(p=>p.enabled&&p.id===meta.targetAgent))return 404;
-    }
   }
-  const messageId=validMessage(payload.messageId)?payload.messageId:randomBytes(16).toString('hex');
+  if(payload.messageId!==undefined&&!validMessage(payload.messageId)||payload.requestKey!==undefined&&!validRequestKey(payload.requestKey)||payload.messageVersion!==undefined&&payload.messageVersion!==1||payload.messageVersion===1&&(!payload.senderDeviceId||!payload.messageId||!payload.requestKey))return 400;
+  const messageId=payload.messageId??randomBytes(16).toString('hex'),requestKey=payload.requestKey??messageId;
+  const identity={peerKey:pairingKey(peer),messageId,requestKey,remoteId:payload.senderDeviceId,payload:envelope({...payload,...meta},fleet)};
+  try{const prior=lookupInbound(root,identity);if(prior){wakeOutbound(root,peer.name);onReceipt?.(prior);return 200;}}catch(e){if(e.code==='MESSAGE_CONFLICT')return 409;throw e;}
+  if(meta.task?.deadline&&Date.parse(meta.task.deadline)<=Date.now())return 400;
+  if(meta.targetAgent){const config=await loadFleet(root);const profile=config.profiles.find(p=>p.enabled&&p.id===meta.targetAgent);if(!profile)return 404;if(meta.task?.context&&!profile.projects.includes(meta.task.project))return 403;}
+  if(peer.own&&payload.kind==='chat'&&!meta.targetAgent&&!meta.task){const config=await loadFleet(root);const mention=resolveMention(payload.body,config.profiles);if(mention.status!=='none'){meta.mentionStatus=mention.status;if(mention.agent){meta.targetAgent=mention.agent;meta.mentionedAgent=mention.agent;}}}
   const advertised = cleanAddresses(payload.addresses);
   await updateRoutes(root, peer.name, { addresses: advertised });
   // Only a paired, token-checked peer gets here. Without a mailbox of our own it could not reach us over the internet.
   const offered = advertised.find(u => isRelayAddress(u) && u.startsWith('https://'));
   if (offered && !await relayAddress(root)) { await setupRelay(root, new URL(offered).origin); addressCache.at = 0; }
-  const delivery = `${root}|${peer.name}|${messageId}`;
-  if (delivered.has(delivery) || (await mailbox(root)).some(m => m.box === 'in' && m.peer === peer.name && m.messageId === messageId)) return 200;
-  delivered.add(delivery);
-  if (delivered.size > 500) delivered.delete(delivered.values().next().value);
   const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
-  const message = { id: randomBytes(6).toString('hex'), trace:span.traceId,parentSpanId:span.spanId,messageId, box: 'in', at: Date.now(), peer: peer.name, kind: payload.kind, subject: payload.subject, body: payload.body, ...meta, ...(payload.hop === undefined ? {} : { hop: payload.hop }) };
-  try{await store(root, message);}catch(error){delivered.delete(delivery);span.finish('error','storage_error');throw error;}
+  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...meta,...(payload.hop===undefined?{}:{hop:payload.hop})};
+  let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});
-  onMessage?.(message);
+  onReceipt?.(accepted.receipt);
+  wakeOutbound(root,peer.name);
+  if(accepted.created){await maybeCompact(root);await onMessage?.(accepted.message);}
   return 200;
 }

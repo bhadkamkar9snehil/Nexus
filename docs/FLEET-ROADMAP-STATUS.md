@@ -8,7 +8,15 @@ GitLab inventory at audit: 141 issues, 119 open, 22 closed. The #103 release iss
 
 - v1.28.0 / !93 / pipeline 850: multi-profile identity, discovery, owner-only addressed transport, deterministic routing, single-task ledger, per-profile budgets, native Claude/Codex adapters, temporal tool, Fleet Desktop page. Two-device Cloudflare fixture passed. Live native calls hit provider limits; not live-model acceptance.
 - v1.29.0 / !94 / pipeline 852: durable dependency graphs, parallel readiness, review gates, pending cancellation, local exclusive leases and opt-in Git worktrees. 277 passed, five skipped, zero failures locally; branch and preview CI passed; two-device Cloudflare dependency workflow fixtures passed in both directions. Main release verification remains separate from candidate validation.
-- Account/policy extension (candidate): shared opaque account labels and local admission checks, observed peer contributions, local cooldowns, revision-bound task-kind/project routing rules, independent outcome evidence report. No provider allowance inference, distributed account lease, or automatic policy promotion.
+- Account/policy extension (!95 merged): shared opaque account labels and local admission checks, observed peer contributions, local cooldowns, revision-bound task-kind/project routing rules, independent outcome evidence report. No provider allowance inference, distributed account lease, or automatic policy promotion.
+
+- Five-issue autonomy batch (#56, #110, #28, #29, #50): native opt-in headless adapters, durable GitLab issue factories and timezone-aware cron schedules, owner-peer mention/alias resolution. Active triggers reuse fleet dispatch and standing configured grants. Live providers and actual GitLab engineering actions remain distinct acceptance work.
+
+- Intelligence and context batch (#75, #104, #126, #71, #72): independent role/skill/project profiles, three team templates, deterministic eligibility plus optional Jev ranking, catalog-backed tool recommendations, SQLite project journal, exact bounded context preview and task-time transfer. Hermes remains optional. GBrain export is explicit; no distributed blackboard synchronization or interactive resume.
+
+- Dynamic coordination batch (#54, #55, #57, #74, #79): typed handoffs and bounded child graph insertion, lineage, safe managed session continuation, durable targeted chat batching, boundary steering and cooperative cancellation, exact GitLab CI evidence and one scoped repair. Full native session resume, live mid-turn interruption, general remote cancellation, and GitLab API log retrieval/poll reconciliation remain distinct functional extensions. Hermes remains optional. Development, release and live verification are separate.
+
+- Capacity and policy batch (#78, #61, #108, #109): host CPU/RAM/GPU observations, serialized per-device admission and rolling host budget, reviewed outcome replay with revision-bound promotion/rollback, fleet job/workflow clock and milestone deadlines. #76 LM Studio deferred by owner; unreleased adapter removed. No Hermes dependency. Remaining functional gaps: existing desktop/browser lock integration, distributed and per-project ingress budgets, richer outcome cost evidence and safe capacity-race rescheduling. Release/live verification tracked separately.
 
 ## Core acceptance ledger
 
@@ -17,12 +25,12 @@ States: **partial** = some code or tests exist; **remaining** = no verified comp
 | Ticket | State | Remaining acceptance / feature |
 |---|---|---|
 | #48 | baseline | Active session identity, resume and connector lifecycle |
-| #50 | partial | Safe mention syntax and live session wake routing |
+| #50 | partial | Owner-peer stable mention/alias routing implemented; shared channels and active-session wake remain |
 | #51 | partial | Project/workspace authorization beyond owner peers |
 | #53 | baseline | Freshness and auth/model/effort discovery; live runtime proof |
-| #56 | partial | Common adapter capabilities, streaming/resume/cancel, Hermes |
+| #56 | partial | Native Hermes/Antigravity headless adapters added; live verification, OpenClaw, session resume/cancel remain |
 | #83 | partial | Restricted process rights; Full worktree is not a sandbox |
-| #110 | remaining | Antigravity native adapter and three-peer real acceptance |
+| #110 | partial | Native Antigravity stream contract implemented; installed runtime and three-peer live acceptance remain |
 | #54 | baseline | Attempts, artifact references and scoped handoff |
 | #55 | baseline | Running cancellation, safe reassignment and desktop locks |
 | #60 | partial | Authenticated human participants and action-specific approval |
@@ -34,9 +42,9 @@ States: **partial** = some code or tests exist; **remaining** = no verified comp
 | #43 | partial | Full policy enforcement and approval evidence for remote actions |
 | #70 | partial | Distributed lease fencing, renewal and shared-resource adapters |
 | #69 | baseline | Reviewed integration and actual GitLab CI evidence |
-| #72 | remaining | Verified, compact, provenance-scoped context and checkpoints |
+| #72 | partial | Bounded project evidence pack and exact snapshot at dispatch developed; history compaction, file/evidence retrieval and interactive session resume remain |
 | #79 | remaining | GitLab issue/MR/CI evidence integration |
-| #104 | partial | Policy proposals, safe fallback, Jev advisory scoring and data locality |
+| #104 | partial | Eligibility includes role/skills/effort and explicit context locality; optional Jev ranking implemented. Policy proposals and broader fallback orchestration remain |
 | #105 | baseline | Connector test/pause, policy diff/rollback and live topology |
 | #106 | baseline | Native Antigravity intake, scope/effect contract and policy proposals |
 | #61 | partial | Fleet-wide reservation enforcement and provider cost units |

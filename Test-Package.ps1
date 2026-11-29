@@ -1,3 +1,4 @@
+param([switch]$Regression)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot 'jev-use')
 try {
@@ -7,10 +8,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Monitor TypeScript validation failed.' }
     & node --check (Join-Path $PSScriptRoot 'monitor.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Monitor syntax check failed.' }
-    foreach ($module in 'fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','fleet-workflows.mjs','fleet-workspaces.mjs','fleet-accounts.mjs','fleet-policy.mjs','agent-responder.mjs','peers.mjs','webhook.mjs','relay-client.mjs') {
+    foreach ($module in 'fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','fleet-workflows.mjs','fleet-workspaces.mjs','fleet-accounts.mjs','fleet-policy.mjs','fleet-triggers.mjs','fleet-mentions.mjs','fleet-roles.mjs','fleet-knowledge.mjs','fleet-intelligence.mjs','fleet-handoff.mjs','fleet-sessions.mjs','fleet-chat.mjs','fleet-resources.mjs','fleet-policy-replay.mjs','fleet-timing.mjs','agent-responder.mjs','peer-message-store.mjs','events.mjs','peers.mjs','webhook.mjs','relay-client.mjs') {
         & node --check (Join-Path $PSScriptRoot $module)
         if ($LASTEXITCODE -ne 0) { throw "Fleet/transport syntax check failed: $module" }
     }
+    & node --check (Join-Path $PSScriptRoot 'jev-use\fleet-jev-worker.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'Fleet semantic worker syntax check failed.' }
     & node --check (Join-Path $PSScriptRoot 'jev-use\terminal-worker.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Terminal worker syntax check failed.' }
     & node --check (Join-Path $PSScriptRoot 'jev-use\chatgpt-bridge.mjs')
@@ -26,6 +29,7 @@ try {
         $null=[Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot $script),[ref]$tokens,[ref]$parseErrors)
         if ($parseErrors.Count) { throw "PowerShell parser failed for $script" }
     }
+    if ($Regression) {
     $takeoverTests = Join-Path $PSScriptRoot 'installer\InstallerTakeover.Tests.ps1'
     if (Test-Path -LiteralPath $takeoverTests) {
         & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $takeoverTests
@@ -45,6 +49,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Desktop asset resolution check failed.' }
     & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tests\ReleaseMirror.Tests.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'Release mirror safety checks failed.' }
+    }
     # Redirect from a file: piping from PowerShell is not reliable for a stdio server.
     $request = Join-Path ([IO.Path]::GetTempPath()) ('mcp-request-' + [guid]::NewGuid() + '.json')
     [IO.File]::WriteAllText($request, '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' + "`n")

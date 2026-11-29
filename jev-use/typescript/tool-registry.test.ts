@@ -19,7 +19,16 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   assert.equal(tools.length, 62);
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
   const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow'].includes(tool.name));
-  assert.equal(createHash('sha256').update(JSON.stringify(originalCatalog)).digest('hex'), '78d6f6840b49ed90400c7f9e1494b8c19df512bddb74fe1e9315535dbe507214');
+  // #38 adds one optional request key; every pre-existing field and tool order remains unchanged.
+  const mail = originalCatalog.find(tool => tool.name === 'nexus_mail')!;
+  assert.deepEqual(mail.inputSchema.properties.request_key,{type:'string',minLength:16,maxLength:128,description:'Stable idempotency key; reuse only for the same logical message'});
+  assert.ok(!mail.inputSchema.required.includes('request_key'));
+  const legacyCatalog=originalCatalog.map(tool=>{
+    if(tool.name!=='nexus_mail')return tool;
+    const {request_key,...properties}=tool.inputSchema.properties;
+    return {...tool,inputSchema:{...tool.inputSchema,properties}};
+  });
+  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '78d6f6840b49ed90400c7f9e1494b8c19df512bddb74fe1e9315535dbe507214');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
