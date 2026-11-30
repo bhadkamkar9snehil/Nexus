@@ -95,6 +95,7 @@ lucide-react/dist/esm/icons/settings-2.js:
 lucide-react/dist/esm/icons/settings.js:
 lucide-react/dist/esm/icons/sun.js:
 lucide-react/dist/esm/icons/trash-2.js:
+lucide-react/dist/esm/icons/user-round.js:
 lucide-react/dist/esm/icons/webhook.js:
 lucide-react/dist/esm/icons/wrench.js:
 lucide-react/dist/esm/icons/x.js:

@@ -138,3 +138,21 @@ test('setPeer, getPeer and selfName behave', async () => {
   assert.equal((await getPeer(root, 'a'))?.paired, true);
   assert.equal(await getPeer(root, 'missing'), null);
 });
+test('quota stdout holds chat replies and unrelated diagnostics stay local', async () => {
+  const root = await install('pc');
+  await addPeer(root, { name: 'teammate', url: 'http://100.0.0.2:8770', outbound: 'q'.repeat(24) });
+  const agent = join(root, 'quota-agent.cjs');
+  await writeFile(join(root, 'secrets', 'agent-responder.json'), JSON.stringify({ command: process.execPath, args: [agent], maxHops: 3 }));
+  const sent: string[] = [];
+  const send = (async (_root: string, message: { body: string }) => { sent.push(message.body); return {delivered:true}; }) as never;
+  const message = { id: 'quota-test', peer: 'teammate', kind: 'chat', subject: 'Status', body: 'What changed?' };
+  await writeFile(agent, "console.error('Code Mode disabled'); console.log(\"You've hit your weekly limit\"); process.exit(1)");
+  assert.equal(await respondTo(root, message, { send }), 'blocked');
+  assert.deepEqual(sent, []);
+  await writeFile(agent, "console.error('Cannot open report 429 for quota documentation'); process.exit(1)");
+  assert.equal(await respondTo(root, {...message,id:'other-error'}, { send }), 'failed');
+  assert.deepEqual(sent, ['Agent execution failed. Check the responder diagnostics on the paired device.']);
+  await writeFile(agent, "console.log('Ready')");
+  assert.equal(await respondTo(root, {...message,id:'after-reset'}, { send }), 'replied');
+  assert.equal(sent.at(-1), 'Ready');
+});

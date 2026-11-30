@@ -48,6 +48,7 @@ $p.WaitForExit()
 if ($p.ExitCode -ne 0) { throw 'GitLab package upload failed.' }
 $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $notes = ($subjects | ForEach-Object { "- $_" }) -join [Environment]::NewLine
+if (-not [string]::IsNullOrWhiteSpace($env:NEXUS_RELEASE_NOTES)) { $notes = $env:NEXUS_RELEASE_NOTES.Trim() }
 $description = "## What's new" + [Environment]::NewLine + $notes + [Environment]::NewLine + [Environment]::NewLine + '## Checksums' + [Environment]::NewLine + "- $($f.Name): SHA256 $hash"
 $body = @{
     tag_name = $tag; ref = $env:CI_COMMIT_SHA; name = "Nexus Harness $version"

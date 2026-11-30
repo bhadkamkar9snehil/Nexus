@@ -1,5 +1,5 @@
 import {ScrollRegion} from './layout';
-import { Fragment, memo, type ReactNode, useMemo, useState } from 'react';
+import { Fragment, memo, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Check, Code2, Copy, Download, Eye, ZoomIn, ZoomOut } from 'lucide-react';
 import { inflateRaw } from 'pako';
 import { cn } from './utils';
@@ -97,6 +97,35 @@ function CodeBlock({lang,code}:{lang:string;code:string}){
  </div>;
 }
 
+function MermaidBlock({code}:{code:string}){
+ const id=useId().replace(/[^a-z0-9_-]/gi,'-');
+ const [svg,setSvg]=useState<string>();
+ const [failed,setFailed]=useState(false);
+ useEffect(()=>{
+  let active=true;
+  setSvg(undefined);
+  setFailed(false);
+  const moduleUrl=new URL('./mermaid.js',import.meta.url).href;
+  const load=import(moduleUrl) as Promise<typeof import('mermaid')>;
+  void load.then(async ({default:mermaid})=>{
+   if(!active)return;
+   mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:12000,maxEdges:150,htmlLabels:false,suppressErrorRendering:true,fontFamily:'Geist, sans-serif'});
+   const result=await mermaid.render('nexus-diagram-'+id,code);
+   if(active)setSvg(result.svg);
+  }).catch(()=>{if(active)setFailed(true);});
+  return ()=>{active=false;};
+ },[code,id]);
+ return <figure className="chat-diagram">
+  {svg&&<img alt="Mermaid diagram" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)}/>}
+  {failed&&<p role="status">This Mermaid diagram could not be rendered.</p>}
+  {!svg&&!failed&&<p role="status">Rendering diagram…</p>}
+  <details open={failed||undefined}>
+   <summary>Diagram source</summary>
+   <CodeBlock lang="mermaid" code={code}/>
+  </details>
+ </figure>;
+}
+
 function sanitizeSvg(raw: string): string | null {
   try {
     const doc = new DOMParser().parseFromString(raw, 'image/svg+xml');
@@ -144,7 +173,7 @@ function SvgBlock({ xml }: { xml: string }) {
       {showSource ? (
         <pre className="scrollbar-thin overflow-x-auto bg-canvas p-3 font-mono text-xs leading-relaxed"><code>{xml}</code></pre>
       ) : (
-        <div className="scrollbar-thin flex max-h-[30rem] items-center justify-center overflow-auto bg-white p-3 dark:bg-neutral-900" dangerouslySetInnerHTML={{ __html: safe }} />
+        <div className="scrollbar-thin flex max-h-[30rem] items-center justify-center overflow-auto bg-white p-3 dark:bg-neutral-900"><img alt="SVG diagram" src={'data:image/svg+xml;charset=utf-8,'+encodeURIComponent(safe)}/></div>
       )}
     </div>
   );
@@ -570,7 +599,7 @@ export const RichMessage=memo(function RichMessage({ text }: { text: string }) {
   return (
     <div className="chat-rich min-w-0 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
       {blocks.map((b, i) => {
-        if (b.type === 'code') return <CodeBlock key={i} lang={b.lang} code={b.code} />;
+        if (b.type === 'code') return b.lang==='mermaid'?<MermaidBlock key={i} code={b.code}/>:<CodeBlock key={i} lang={b.lang} code={b.code} />;
         if (b.type === 'svg') return <SvgBlock key={i} xml={b.xml} />;
         if (b.type === 'drawio') return <DrawioBlock key={i} xml={b.xml} />;
         return <MarkdownBlock key={i} text={b.text} />;

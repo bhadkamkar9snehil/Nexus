@@ -42,7 +42,7 @@ let healthCheck;
 let runtimeCheck;
 let runtimeAt=0;
 let runCache;
-const assets = Object.fromEntries(['app.js','app.css','geist.woff2','geist-mono.woff2'].flatMap(name => ['/assets/', '/monitor-ui/dist/'].map(prefix => [prefix + name, new URL('./monitor-ui/dist/' + name, import.meta.url)])));
+const assets = Object.fromEntries(['app.js','app.css','mermaid.js','geist.woff2','geist-mono.woff2'].flatMap(name => ['/assets/', '/monitor-ui/dist/'].map(prefix => [prefix + name, new URL('./monitor-ui/dist/' + name, import.meta.url)])));
 
 const html = await readFile(new URL('./desktop.html', import.meta.url));
 const managed = process.env.HARNESS_MONITOR_MANAGED === '1';

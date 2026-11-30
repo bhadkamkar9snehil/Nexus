@@ -65,3 +65,4 @@ export function cleanRemoteProfiles(rows,peer){
   }
   return result;
 }
+export const richReplyGuidance = 'Use Markdown when it improves readability. For a diagram, put Mermaid source inside a fenced mermaid block and introduce it with a short caption. Send the source in the message body.';

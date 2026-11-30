@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, Search, Settings2 } from 'lucide-react';
+import { ArrowLeft, Bot, Search, Settings2, UserRound } from 'lucide-react';
 import { Button } from './upstream/button';
 import { cn } from './utils';
 import { Kind, Msg, Peer, Summary, api, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
@@ -163,19 +163,44 @@ function MessageContent({m,d}:{m:Msg;d:Presented}){
 function sameAuthor(a:Msg,b:Msg,da:Presented,db:Presented){
  return !da.important&&!db.important&&!da.event&&!db.event&&!a.subject&&!b.subject&&a.box===b.box&&a.fromAgent===b.fromAgent&&a.targetAgent===b.targetAgent&&a.kind===b.kind&&b.at-a.at<120000&&new Date(a.at).toDateString()===new Date(b.at).toDateString();
 }
+function MessageAuthor({m,name,auto}:{m:Msg;name:string;auto:boolean}){
+ const outgoing=m.box==='out';
+ const automated=auto||Boolean(m.fromAgent);
+ const author=outgoing?(automated?'Local agent':'You'):(m.fromAgent||name);
+ const detail=outgoing?m.fromAgent: name;
+ const Icon=outgoing&&!automated?UserRound:Bot;
+ return <><span className="nw-author"><Icon size={14} aria-hidden="true"/>{author}</span>{detail&&detail!==author&&<span>{detail}</span>}</>;
+}
 function Message({m,d,name,onChange,grouped,onTrace,saved,toggleSaved}:{m:Msg;d:Presented;name:string;onChange:()=>void;grouped:boolean;onTrace:()=>void;saved:boolean;toggleSaved:()=>void}){
  const [deliveryError,setDeliveryError]=useState('');
  const auto=m.kind==='chat'&&(m.hop??0)>0;
+ const outgoing=m.box==='out';
  const actions=<MessageActions m={m} saved={saved} toggle={toggleSaved} trace={onTrace}/>;
  const timestamp=<time title={time(m.at)} dateTime={new Date(m.at).toISOString()}>{new Date(m.at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</time>;
  if(d.event&&m.box==='in')return <article className={cn('chat-event',d.important&&'chat-important',d.tone)} aria-label={d.important?'Important GitLab event':'GitLab event'}><GitEventBody event={d.event} title={d.title??'GitLab event'} tone={d.tone}/><div className="chat-event-actions">{timestamp}{actions}</div></article>;
  return <article aria-label={d.important?'Important message':undefined} title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm',grouped&&'nf-grouped',m.box==='out'?'nw-message-out':'nw-message-in',d.important&&'chat-important',d.tone)}>
-  <header className="nw-message-meta"><span className={cn('nw-author',grouped&&'nf-sr-only')} title={m.box==='out'?'Local sender':name}>{m.fromAgent||(m.box==='out'?'You':name)}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}{m.kind==='mail'&&!m.result&&<span>Mail</span>}{auto&&!grouped&&<span title="Agent replied automatically">Auto</span>}{m.box==='out'&&m.deliveryState&&<span className={d.deliveryIssue?'chat-tone '+d.tone:''}>{deliveryLabel(m)}</span>}{m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {stateLabel(m.consumptionState)}</span>}{timestamp}{actions}</header>
+  <header className="nw-message-meta">
+   <MessageAuthor m={m} name={name} auto={auto}/>
+   {m.targetAgent&&<span>To {m.targetAgent}</span>}{m.kind==='mail'&&!m.result&&<span>Mail</span>}{auto&&<span>Auto-reply</span>}
+   {outgoing&&m.deliveryState&&!d.deliveryIssue&&<span>{deliveryLabel(m)}</span>}
+   {m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {stateLabel(m.consumptionState)}</span>}
+   {timestamp}{actions}
+  </header>
   {d.title&&<h3 className="chat-subject">{d.title}</h3>}
   <TaskMessageDetails m={m}/>
   <div className="nw-message-body"><MessageContent m={m} d={d}/></div>
   {m.box==='out'&&(d.deliveryIssue||deliveryError)&&<div className="chat-delivery"><strong className={'chat-tone '+d.tone}>{deliveryLabel(m)||'Delivery issue'}</strong>{m.attempts!==undefined&&<span>Attempts: {m.attempts}</span>}{m.deliveryState==='queued'&&m.nextAttemptAt&&<span>Next: {time(m.nextAttemptAt)}</span>}{m.lastError&&<p>{m.lastError}</p>}{m.deliveryState==='queued'&&<button type="button" onClick={()=>{void api('/api/mail/cancel',{id:m.id}).then(onChange).catch(e=>setDeliveryError(e.message));}}>Cancel delivery</button>}{deliveryError&&<span role="status">{deliveryError}</span>}</div>}
  </article>;
+}
+
+function DraftPreviewButton({preview,disabled,toggle}:{preview:boolean;disabled:boolean;toggle:()=>void}){
+ return <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-pressed={preview} disabled={disabled} onClick={toggle}>{preview?'Edit message':'Preview Markdown'}</Button>;
+}
+
+function DraftEditor({preview,body,disabled,change,send}:{preview:boolean;body:string;disabled:boolean;change:(value:string)=>void;send:()=>void}){
+ if(preview)return <div className="chat-draft-preview" role="region" aria-label="Message preview" tabIndex={0}><RichMessage text={body}/></div>;
+ return <textarea aria-label="Message" title="Ctrl+Enter to send" className={field} placeholder="Write a message" rows={2} maxLength={65536} disabled={disabled} value={body} onChange={e=>change(e.target.value)}
+   onKeyDown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();send();}}}/>;
 }
 
 function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:string[];selectedAgent:string;onSent: () => void }) {
@@ -184,6 +209,7 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
   const [kind, setKind] = useState<Kind>(peer.allow.chat ? 'chat' : 'mail');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [preview, setPreview] = useState(false);
   const [sending, setSending] = useState(false);
   const intent=useRef<{fingerprint:string;key:string;accepted:Set<string>}|null>(null);
   const [error, setError] = useState('');
@@ -205,6 +231,7 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
       if(failed.length)throw Error(batch.accepted.size+' / '+recipients.length+' saved. Retry unchanged message to resume. '+failed.join('; '));
       intent.current=null;
       setBody('');
+      setPreview(false);
       setSubject('');
       onSent();
     } catch (e) { setError((e as Error).message);onSent(); }
@@ -221,11 +248,11 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
       </select>
       {channel==='chat'&&peer.own&&<><select aria-label="Send to agent" value={multi?'@multiple':targets[0]??''} disabled={sending} onChange={e=>{setMulti(e.target.value==='@multiple');setTargets(e.target.value==='@multiple'?[]:e.target.value?[e.target.value]:[])}}><option value="">Default responder</option>{[...new Set([...agents,...targets])].map(a=><option key={a}>{a}</option>)}{agents.length>1&&<option value="@multiple">Select multiple agents</option>}</select></>}
       {channel === 'mail' && <input aria-label="Subject" className={field} placeholder="Subject" maxLength={200} disabled={!available || sending} value={subject} onChange={e => setSubject(e.target.value)} />}
+      <DraftPreviewButton preview={preview} disabled={!body.trim()} toggle={()=>setPreview(!preview)}/>
     </div>
     {channel==='chat'&&peer.own&&multi&&<div className="nw-recipient-list">{agents.map(a=><label key={a}><input type="checkbox" checked={targets.includes(a)} disabled={sending} onChange={e=>setTargets(old=>e.target.checked?[...old,a].sort():old.filter(x=>x!==a))}/>{a}</label>)}<span className="nw-muted">{targets.length} separate messages</span></div>}
     <div className="nw-compose-input">
-      <textarea aria-label="Message" title="Ctrl+Enter to send" className={field} placeholder="Write a message" rows={2} maxLength={65536} disabled={!available || sending} value={body} onChange={e => setBody(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
+      <DraftEditor preview={preview} body={body} disabled={!available||sending} change={setBody} send={()=>void send()}/>
       <Button type="submit" size="sm" className="nw-send" disabled={!available || sending || !body.trim()||channel==='chat'&&peer.own&&multi&&!targets.length}>{sending ? 'Sending…' : 'Send'}</Button>
     </div>
   </form>;

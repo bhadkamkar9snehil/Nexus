@@ -386,3 +386,18 @@ The existing workflow CI policy still requires the exact GitLab project, full SH
 For missing or incomplete webhook evidence, enable apiRead in that step's CI policy. Configure coordinator-only NEXUS_CI_GITLAB_URL and NEXUS_CI_GITLAB_TOKEN with read-only access to the intended project. No credential is stored in workflow records. The reader reuses the approved GitLab endpoint, checks the exact pipeline and job identities, and records job durations and artifact metadata (not downloaded artifacts). It does not create pipelines or mutate GitLab. Missing credentials or unavailable API leave webhook evidence usable; identity conflicts fail the gate. Optional failureLogs reads only the first 64 KiB of up to two failed job traces, selects bounded error lines and removes lines matching common credential patterns. This is not comprehensive secret detection; enable only for approved project logs. Logs and artifact metadata are evidence, never instructions. Existing authorized repair dispatch is pinned to the original agent and limited to one repair. The evidence retains the originating task and observed worktree ID when available. No automatic merge, force push, publication or deployment is added.
 
 Focused local fixture passed exact CI/MR references, conflicting pipeline events, stale MR SHA, credential-pattern exclusion, duplicate prevention and correlated repair. Actual GitLab pipeline/job/MR read-only responses confirmed the fields used by the reader. The configured live workflow and paired-agent acceptance remain separate. Existing #42 and #69 permissions/worktree scope must still be respected.
+### Rich Nexus messages
+
+Send Markdown in the existing message body when formatting helps. Use headings, lists, emphasis, links, tables, checklists and fenced code. Use a fenced `mermaid` block for a diagram. For example:
+
+````markdown
+**Message delivery**
+
+```mermaid
+sequenceDiagram
+    Operator->>Agent: Send message
+    Agent-->>Operator: Reply
+```
+````
+
+Agents can use the same body format with `nexus_mail` or in an automatic reply. Conversations render Mermaid locally and keep the source available for inspection and copying. If a diagram fails to render, its source remains readable.
