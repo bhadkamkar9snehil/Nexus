@@ -1,3 +1,4 @@
+import {ScrollRegion} from './layout';
 import {useEffect,useState} from 'react';
 import {Activity} from 'lucide-react';
 import {Panel} from './upstream/viz';
@@ -21,7 +22,7 @@ export function TriggerControls({agents}:{agents:{address:string}[]}){
  <p className="text-sm">Repository factories load a pinned definition and instructions. Testing records a route preview without execution. Production dispatches to the named agent and reports the result to GitLab. Retired rules stop new runs. Legacy rules and schedules retain their existing behavior.</p>
  {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
  {view?.eventGap&&<p className="text-xs text-destructive">Event log retention gap detected; older issue events may be missing.</p>}
- <div className="nexus-scroll" role="region" aria-label="Trigger rules" tabIndex={0}>{rules.map((r,i)=><div key={i} className="border p-3 mt-3 space-y-3">
+ <ScrollRegion aria-label="Trigger rules">{rules.map((r,i)=><div key={i} className="border p-3 mt-3 space-y-3">
  <div className="flex justify-between items-center"><p className="font-medium text-sm">{r.type==='schedule'?'Schedule':'Issue factory'}: {r.id}</p><Button size="sm" variant="outline" onClick={()=>change(rules.filter((_,n)=>n!==i))}>Remove</Button></div>
  <div className="grid gap-3 md:grid-cols-3">
  <F label="Trigger ID"><input className={field} value={r.id} onChange={e=>edit(i,{id:e.target.value})}/></F>
@@ -37,9 +38,9 @@ export function TriggerControls({agents}:{agents:{address:string}[]}){
  <F label="Acceptance criteria"><textarea className={field} readOnly={!!r.factorySource} rows={2} value={r.acceptance} onChange={e=>edit(i,{acceptance:e.target.value})}/></F>
  <label className="text-sm"><input type="checkbox" disabled={!!r.factorySource} checked={r.full} onChange={e=>edit(i,{full:e.target.checked})}/> Standing Full execution request (existing profile and peer grants still apply)</label>
  {r.factorySource&&<div className="border-t pt-2 text-xs space-y-1">{r.factory?<><p>Instructions: {r.factory.instructionsFile}</p><p>Doing: {r.factory.doingLabel} · Handback: {r.factory.handbackLabel}</p><p>Disposition: {r.factory.closeOnSuccess?'Close only on agent-reported complete outcome':'Hand back for review'}</p><p className="font-medium">Evaluation criteria</p>{r.factory.evaluations.map((v,n)=><p key={n}>{n+1}. {v}</p>)}</>:<p>Save in Testing mode to load the definition. Coordinator GitLab URL and token must be configured.</p>}</div>}
- </div>)}</div>
+ </div>)}</ScrollRegion>
  <datalist id="nexus-trigger-agents">{agents.map(a=><option key={a.address} value={a.address}/>)}</datalist>
- <div className="nexus-scroll mt-3" role="region" aria-label="Trigger history" tabIndex={0}><table className="w-full text-xs text-left"><thead><tr>{['Trigger','Time','State','Issue','Fleet job','Evaluation / report'].map(h=><th key={h} className="border-b p-2">{h}</th>)}</tr></thead><tbody>{view?.runs.map(r=><tr key={r.key}><td className="border-b p-2">{r.rule}</td><td className="border-b p-2">{new Date(r.createdAt).toLocaleString()}</td><td className="border-b p-2">{r.state}{r.jobState?' / '+r.jobState:''}</td><td className="border-b p-2">{r.event?r.event.project+' #'+r.event.iid:'Schedule'}</td><td className="border-b p-2 break-all">{r.jobId??'Not dispatched'}</td><td className="border-b p-2 break-words">{r.shadow&&<p>{r.shadow.eligible?'Eligible shadow route':'Shadow route unavailable'}{r.shadow.chosen?' / '+r.shadow.chosen:''}{r.shadow.reason?' / '+r.shadow.reason:''}</p>}{r.reportState&&<p>Report: {r.reportState}{r.noteId?' / note '+r.noteId:''}{r.disposition?' / '+r.disposition:''}</p>}{(r.reportError||r.reason)&&<p className="text-destructive">{r.reportError||r.reason}</p>}</td></tr>)}</tbody></table></div>
+ <ScrollRegion className="mt-3" aria-label="Trigger history"><table className="w-full text-xs text-left"><thead><tr>{['Trigger','Time','State','Issue','Fleet job','Evaluation / report'].map(h=><th key={h} className="border-b p-2">{h}</th>)}</tr></thead><tbody>{view?.runs.map(r=><tr key={r.key}><td className="border-b p-2">{r.rule}</td><td className="border-b p-2">{new Date(r.createdAt).toLocaleString()}</td><td className="border-b p-2">{r.state}{r.jobState?' / '+r.jobState:''}</td><td className="border-b p-2">{r.event?r.event.project+' #'+r.event.iid:'Schedule'}</td><td className="border-b p-2 break-all">{r.jobId??'Not dispatched'}</td><td className="border-b p-2 break-words">{r.shadow&&<p>{r.shadow.eligible?'Eligible shadow route':'Shadow route unavailable'}{r.shadow.chosen?' / '+r.shadow.chosen:''}{r.shadow.reason?' / '+r.shadow.reason:''}</p>}{r.reportState&&<p>Report: {r.reportState}{r.noteId?' / note '+r.noteId:''}{r.disposition?' / '+r.disposition:''}</p>}{(r.reportError||r.reason)&&<p className="text-destructive">{r.reportError||r.reason}</p>}</td></tr>)}</tbody></table></ScrollRegion>
  {!view?.runs.length&&<p className="mt-2 text-xs text-muted-foreground">No trigger runs recorded.</p>}
  </Panel>
 }

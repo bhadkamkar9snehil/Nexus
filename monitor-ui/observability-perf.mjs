@@ -9,7 +9,7 @@ try{
   for(const count of [0,500]){
    for(let i=0;i<3;i++){
     const page=await browser.newPage({viewport:{width:1600,height:1000},userAgent:'Nexus QA NexusDesktop/1.0'});
-    if(mode==='candidate')for(const name of ['app.js','app.css'])await page.route('**/assets/'+name,r=>r.fulfill({path:fileURLToPath(new URL('./dist/'+name,import.meta.url))}));
+    if(mode==='candidate')for(const name of ['app.js','app.css'])await page.route('**/monitor-ui/dist/'+name,r=>r.fulfill({path:fileURLToPath(new URL('./dist/'+name,import.meta.url))}));
     const now=Date.now(),fixture=Array.from({length:count},(_,j)=>({id:'perf-'+j,tool:j%2?'jev_browse':'find_files',status:j%10===0?'error':'passed',started:now-500000+j*1000,ms:100+j,client:'test-client',requestFields:[{name:'path',type:'string',bytes:150}],responseFields:[{name:'status',type:'string',bytes:4}]}));
     await page.route('**/runs',r=>r.fulfill({json:fixture}));
     const start=performance.now();await page.goto(origin+'/?theme=light#/observability',{waitUntil:'domcontentloaded'});

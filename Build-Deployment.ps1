@@ -1,6 +1,37 @@
 param([string]$Version = 'dev', [string]$SourceRef = 'HEAD', [switch]$Installer, [switch]$InstallerOnly)
 $ErrorActionPreference = 'Stop'
 if ($InstallerOnly -and -not $Installer) { throw 'InstallerOnly requires Installer.' }
+function Optimize-ProductionDependencies([string]$stage, [string]$lock) {
+    # The compiled monitor has no dependency on the UI build toolchain.
+    # Preserve tsx and its transitive runtime dependencies for the MCP launcher.
+    Push-Location (Join-Path $stage 'jev-use')
+    try {
+        $before = @(Get-ChildItem node_modules -File -Recurse -Force)
+        & npm.cmd prune --omit=dev --ignore-scripts --offline --no-audit --no-fund
+        if ($LASTEXITCODE -ne 0) { throw 'Production dependency pruning failed.' }
+        $after = @(Get-ChildItem node_modules -File -Recurse -Force)
+        Write-Host ('Production dependencies: {0} -> {1} files; {2:N1} -> {3:N1} MiB' -f $before.Count,$after.Count,(($before | Measure-Object Length -Sum).Sum/1MB),(($after | Measure-Object Length -Sum).Sum/1MB))
+        if ((Get-FileHash package-lock.json -Algorithm SHA256).Hash -ne $lock) { throw 'Production pruning changed the locked dependency manifest.' }
+    } finally { Pop-Location }
+    & (Join-Path $stage 'Test-Runtime.ps1')
+}
+
+function Build-Installer([string]$stage, [string]$outputDir, [string]$Version) {
+    $phase = [Diagnostics.Stopwatch]::StartNew()
+    $iscc = Join-Path $PSScriptRoot 'dist\inno-compiler\ISCC.exe'
+    if (-not (Test-Path -LiteralPath $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
+    $phase.Restart()
+    & (Join-Path $stage 'Publish-Desktop.ps1') -PayloadDir $stage
+    Write-Host ('Desktop publish: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
+    $phase.Restart()
+    & node (Join-Path $stage 'tools\install-content.mjs') $stage
+    if ($LASTEXITCODE -ne 0) { throw 'Installer content manifest failed.' }
+    & $iscc /Q "/DPayloadDir=$stage" "/DOutputDir=$outputDir" "/DVersion=$Version" (Join-Path $stage 'installer\Nexus.iss')
+    if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
+    Get-FileHash -LiteralPath (Join-Path $outputDir "Nexus-Harness-Setup-$Version-windows-x64.exe") -Algorithm SHA256
+    Write-Host ('Installer compile: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
+}
+
 $phase = [Diagnostics.Stopwatch]::StartNew()
 if ($Version -notmatch '^[A-Za-z0-9.-]+$') { throw 'Invalid version label.' }
 Add-Type -AssemblyName System.IO.Compression
@@ -67,6 +98,7 @@ $manifest = Get-ChildItem -LiteralPath $runtime -File | ForEach-Object {
 $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runtime 'SHA256.json') -Encoding UTF8
 $env:PATH = $runtime + ';' + $env:PATH
 & (Join-Path $stage 'Test-Package.ps1')
+Optimize-ProductionDependencies $stage $lock
 Write-Host ('Runtime staging and validation: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
 $phase.Restart()
 $setupPublish = Join-Path $stageRoot 'setup-publish'
@@ -114,15 +146,4 @@ if (-not $InstallerOnly) {
     Get-FileHash -LiteralPath $output -Algorithm SHA256
     Write-Host ('Deployment ZIP: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
 }
-if ($Installer) {
-    $iscc = Join-Path $PSScriptRoot 'dist\inno-compiler\ISCC.exe'
-    if (-not (Test-Path -LiteralPath $iscc)) { $iscc = (Get-Command ISCC.exe -ErrorAction Stop).Source }
-    $phase.Restart()
-    & (Join-Path $stage 'Publish-Desktop.ps1') -PayloadDir $stage
-    Write-Host ('Desktop publish: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
-    $phase.Restart()
-    & $iscc /Q "/DPayloadDir=$stage" "/DOutputDir=$outputDir" "/DVersion=$Version" (Join-Path $stage 'installer\Nexus.iss')
-    if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
-    Get-FileHash -LiteralPath (Join-Path $outputDir "Nexus-Harness-Setup-$Version-windows-x64.exe") -Algorithm SHA256
-    Write-Host ('Installer compile: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
-}
+if ($Installer) { Build-Installer $stage $outputDir $Version }

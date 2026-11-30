@@ -33,8 +33,9 @@ Name: "optionalbrowser"; Description: "Install Google Chrome if no supported bro
 Name: "optionalsearch"; Description: "Install UFFS search service (may request administrator approval)"; GroupDescription: "Optional setup:"; Flags: unchecked
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*"; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*,.install-content.sha256"; Check: NeedsContentInstall; BeforeInstall: ReleaseFileLock
 Source: "{#PayloadDir}\Nexus.Setup.exe"; Flags: dontcopy
+Source: "{#PayloadDir}\.install-content.sha256"; Flags: dontcopy
 
 [InstallDelete]
 Type: files; Name: "{app}\monitor.html"
@@ -57,6 +58,14 @@ Filename: "{app}\Nexus.Desktop.exe"; Description: "Open Nexus Harness"; Flags: n
 
 [Code]
 var Provisioned: Boolean;
+#include "ReuseContent.iss"
+
+function RegisteredDestination: Boolean;
+var PreviousRoot: String;
+begin
+  Result := RegQueryStringValue(HKLM64, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E41F1F1C-57B8-49BB-B11D-79DC2A9A0622}_is1', 'InstallLocation', PreviousRoot);
+  Result := Result and (CompareText(AddBackslash(PreviousRoot), AddBackslash(ExpandConstant('{app}'))) = 0);
+end;
 
 function SetupCompleted: Boolean;
 begin
@@ -137,9 +146,11 @@ var ResultCode: Integer; Params: String;
 begin
   if CurStep = ssInstall then begin
     Params := 'preflight "' + ExpandConstant('{app}') + '" "' + ExpandConstant('{tmp}\nexus-preflight-install.txt') + '"';
-    Exec(ExpandConstant('{tmp}\Nexus.Setup.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    if Exec(ExpandConstant('{tmp}\Nexus.Setup.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+      InitializeReuse(RegisteredDestination);
   end;
   if CurStep = ssPostInstall then begin
+    Log('Verified content reuse decisions: ' + IntToStr(ReuseCount));
     // Leftovers of the former two-kinds-of-install updater. Setup is elevated here, so it can remove them.
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E41F1F1C-57B8-49BB-B11D-79DC2A9A0622}_is1');
     RemoveOldUpdateTask('Nexus-AutoUpdate-Install');

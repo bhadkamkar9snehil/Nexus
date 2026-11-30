@@ -1,3 +1,4 @@
+import {ScrollRegion} from './layout';
 import { useEffect,useState } from 'react';
 import { Check, Copy, KeyRound, MessagesSquare, Monitor, Network, RefreshCw, Trash2 } from 'lucide-react';
 import { Panel } from './upstream/viz';
@@ -76,7 +77,7 @@ export function DevicesView() {
         </form>
         <label className="flex items-center gap-2 text-xs sm:col-span-2"><input type="checkbox" checked={pairAutoReply} onChange={e => setPairAutoReply(e.target.checked)} />Turn on agent auto-reply for the computer being paired</label>
       </div>}
-      {info.peers.length ? <div className="nexus-scroll relative" role="region" aria-label="Paired devices" tabIndex={0}>
+      {info.peers.length ? <ScrollRegion className="relative" aria-label="Paired devices">
         <table className="w-full min-w-[46rem] text-left text-xs">
           <thead className="text-muted-foreground"><tr>
             {['Computer', 'Status', 'Enabled', 'Mail', 'Chat', 'Auto-reply', 'Autonomy', 'Reply agent', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
@@ -108,7 +109,7 @@ export function DevicesView() {
             </tr>)}
           </tbody>
         </table>
-      </div> : <p className="p-4 text-sm text-muted-foreground">No computers paired yet. Use Pair a computer to add one.</p>}
+      </ScrollRegion> : <p className="p-4 text-sm text-muted-foreground">No computers paired yet. Use Pair a computer to add one.</p>}
     </Panel>
   </>;
 }

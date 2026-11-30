@@ -33,14 +33,14 @@ internal static class Program
             Directory.CreateDirectory(Logs);
             using var setupLock = new FileStream(Path.Combine(Logs, "setup.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
             var monitor = new MonitorInstallation(root, Logs);
-            if (operation == "preflight") await monitor.TakeOverAsync(stopClients: true);
+            if (operation == "preflight") await TimedAsync("Preflight takeover", () => monitor.TakeOverAsync(stopClients: true));
             else
             {
-                ValidatePackage(root);
+                await TimedAsync("Package verification", () => { ValidatePackage(root); return Task.CompletedTask; });
                 if (operation == "repair") await monitor.TakeOverAsync(stopClients: false);
-                await monitor.ProvisionAsync();
-                await ConfigureOptionalAsync(root, args);
-                CleanupUpdateArtifacts(root);
+                await TimedAsync("Monitor provisioning", monitor.ProvisionAsync);
+                await TimedAsync("Optional configuration", () => ConfigureOptionalAsync(root, args));
+                await TimedAsync("Artifact cleanup", () => { CleanupUpdateArtifacts(root); return Task.CompletedTask; });
                 Log("Nexus setup completed. Managed monitor verified.");
             }
             return 0;
@@ -184,7 +184,6 @@ internal static class Program
             {
                 if (agent == "claude") await Optional("Claude Code hooks", async () =>
                     { await Require(Path.Combine(runtime, "node.exe"), [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
-                await Require(tool, ["mcp", "list"]);
                 foreach (var (name, command) in new (string Name, string[] Command)[] {
                     ("shared_jev", [Path.Combine(runtime, "node.exe"), Path.Combine(root, "jev-use", "start.mjs")]),
                     ("shared_cua", [Path.Combine(runtime, "cua-driver.exe"), "mcp", "--socket", @"\\.\pipe\cua-driver"])
@@ -306,6 +305,13 @@ internal static class Program
         }
         await stderr;
         return (child.ExitCode, await stdout);
+    }
+
+    private static async Task TimedAsync(string label, Func<Task> action)
+    {
+        var watch = Stopwatch.StartNew();
+        try { await action(); }
+        finally { Log($"{label}: {watch.Elapsed.TotalSeconds:F2}s"); }
     }
 
     private static void Log(string message)

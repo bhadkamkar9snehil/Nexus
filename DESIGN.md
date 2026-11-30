@@ -3,8 +3,8 @@ name: Nexus
 description: Compact desktop workspace for multi-agent coordination and harness operations.
 colors:
   brand: "#4ceea8"
-  background: "oklch(0.975 0 0)"
-  foreground: "oklch(0.2 0 0)"
+  background: "oklch(1 0 0)"
+  foreground: "oklch(0.12 0 0)"
   canvas: "oklch(0.945 0 0)"
   surface: "oklch(1 0 0)"
   surface-2: "oklch(0.965 0 0)"
@@ -116,3 +116,15 @@ References: https://github.com/emilkowalski/skills and https://knowns-ui.com/doc
 ## Operational height and density
 
 All operational KPI strips are one non-wrapping row; narrow windows scroll horizontally. Metric values use 19 px and labels 12 px. Supporting text remains visible. Primary record tables cap at 640 px and shrink with viewport height; secondary record lists and tables cap at 480 px and shrink with viewport height. Use the shared nexus-kpis and nexus-scroll classes. Keep table headers sticky, preserve keyboard scrolling and avoid stretching short lists. Full-height Workboard and Conversations retain their existing bounded workspace scroll regions.
+
+## Shared desktop layout contract
+
+All 13 routes use PageFrame from monitor-ui/layout.tsx. The compact 48px navigation is the default; the explicit expanded preference persists across routes. Keep workspace-specific split panes only where interaction requires them. Use the shared Panel, Button, MetricStrip and ScrollRegion components rather than page-local copies. Use one KPI strip without wrapping, 8px panel spacing, 12px metadata, 13px table text, 16px page titles and square corners. ScrollRegion owns the data height cap, sticky table header and focus behavior; primary regions use a larger viewport cap and fill regions use the bounded workspace height. Preserve light/dark themes and all existing actions. Do not use decorative page-header tiles.
+
+## Command centre
+
+One operational route with Activity & traces, Usage & cost, and Runtime health tabs. The time window and call snapshot are shared. Health observations remain live even when calls are paused. One bounded trace table replaces the two old call tables; retain the full inspector and advanced filters. Usage groups reported records by tool and links individual calls to the inspector. Health uses a compact check table and a detail inspector. Secondary diagnostics collapse. Use the existing shell, palette, component primitives and telemetry, not another library or run store.
+
+## Conversation content hierarchy
+
+Conversations distinguish ordinary chat, mail, forwarded GitLab events, assignments, agent results and delivery or processing problems. Use readable authored headings and bold text. Show recorded state in text, not a decorative badge or colored rail. Give failures and warnings stronger ink; keep routine events compact. Show task metadata only when reported, and never infer success from message delivery. Preserve the original message text for copy. Important includes task assignments and results, releases, recorded failures or uncertain states, and explicitly authored important/warning callouts. Saved is a local-device bookmark, not shared state. Search and filters apply only to the loaded conversation. Long code defaults to a six-line preview; expand or copy the original block. Tables and code scroll inside bounded regions. Keep the composer fixed and preserve scroll position when reading older messages. Hide the optional work inspector when the window becomes narrow.

@@ -21,40 +21,45 @@ try{
  await page.goto(origin+'/?theme=light');
  await page.getByText('Monitor online',{exact:true}).waitFor();
  await page.getByRole('heading',{name:'Recorded calls',exact:true}).waitFor();
- assert.equal(await page.locator('nav').evaluate(e=>e.getBoundingClientRect().width),176);
+ assert.equal(await page.getByRole('navigation',{name:'Harness'}).evaluate(e=>e.getBoundingClientRect().width),48);
+ await page.getByRole('button',{name:'Expand navigation'}).click();
+ assert.equal(await page.getByRole('navigation',{name:'Harness'}).evaluate(e=>e.getBoundingClientRect().width),176);
+ await page.getByRole('button',{name:'Collapse navigation'}).click();
  assert.match(await page.locator('body').evaluate(e=>getComputedStyle(e).fontFamily),/Geist/);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
- const scroll=page.getByTestId('runs-scroll');
+ const scroll=page.getByTestId('waterfall-scroll');
  assert.equal(await scroll.evaluate(e=>getComputedStyle(e).overflowY),'auto');
  assert.equal(await page.locator('thead').first().evaluate(e=>getComputedStyle(e).position),'sticky');
+ await page.getByText('Advanced filters',{exact:true}).click();
  const actual=await (await page.request.get(origin+'/runs')).json();
- assert.ok(await page.locator('tbody tr').count()<=20);
- if(actual.filter(r=>r.source!=='peer').length>20){const before=await page.locator('tbody tr').first().innerText();await page.getByRole('button',{name:'Next page',exact:true}).click();assert.notEqual(await page.locator('tbody tr').first().innerText(),before);await page.getByRole('button',{name:'Previous page',exact:true}).click();}
- await page.getByRole('combobox',{name:'Status filter'}).selectOption('blocked');
+ assert.ok(await page.locator('tbody tr').count()<=25);
+ if(actual.length>25){const before=await page.locator('tbody tr').first().innerText();await page.getByRole('button',{name:'Next calls',exact:true}).click();assert.notEqual(await page.locator('tbody tr').first().innerText(),before);await page.getByRole('button',{name:'Previous calls',exact:true}).click();}
+ await page.getByRole('combobox',{name:'Status',exact:true}).selectOption('blocked');
  for(const row of await page.locator('tbody tr').all())assert.match(await row.innerText(),/blocked/);
  await page.getByRole('button',{name:'Clear filters',exact:true}).click();
  if(actual.length){
   const matchTool=actual[0].tool;
   await page.getByRole('combobox',{name:'Tool filter'}).selectOption(matchTool);
-  for(const button of await page.getByRole('button',{name:/^Inspect run /}).all()){
-   const id=(await button.getAttribute('aria-label')).slice(12);assert.equal(actual.find(r=>r.id===id).tool,matchTool);
+  for(const button of await page.getByRole('button',{name:/^Inspect call /}).all()){
+   const id=(await button.getAttribute('aria-label')).slice(13);assert.equal(actual.find(r=>r.id===id).tool,matchTool);
   }
   await page.getByRole('button',{name:'Clear filters',exact:true}).click();
  }
  await page.getByRole('button',{name:'Sort by Duration',exact:true}).click();
  const longest=[...actual].filter(r=>r.ms!=null).sort((a,b)=>b.ms-a.ms)[0];
- if(longest)assert.equal(await page.getByRole('button',{name:/^Inspect run /}).first().getAttribute('aria-label'),'Inspect run '+longest.id);
+ if(longest)assert.equal(await page.getByRole('button',{name:/^Inspect call /}).first().getAttribute('aria-label'),'Inspect call '+longest.id);
  await page.getByRole('button',{name:'Sort by Started',exact:true}).click();
- await page.getByRole('combobox',{name:'Rows per page'}).selectOption('20');
+ await page.getByRole('combobox',{name:'Calls per page'}).selectOption('20');
  assert.ok(await page.locator('tbody tr').count()<=20);
- await page.getByRole('combobox',{name:'Rows per page'}).selectOption('10');
+ await page.getByRole('combobox',{name:'Calls per page'}).selectOption('10');
  await page.getByRole('spinbutton',{name:'Minimum duration'}).fill('1000000');
- await page.getByText('No matching runs.',{exact:false}).waitFor();
+ await page.getByText('No matching calls.',{exact:false}).waitFor();
  await page.getByRole('button',{name:'Clear filters',exact:true}).click();
- await page.getByRole('textbox',{name:'Filter runs'}).fill('fixture-that-does-not-exist');
- await page.getByText('No matching runs.',{exact:false}).waitFor();
+ await page.getByRole('textbox',{name:'Filter calls'}).fill('fixture-that-does-not-exist');
+ await page.getByText('No matching calls.',{exact:false}).waitFor();
  await page.getByRole('button',{name:'Clear filters',exact:true}).click();
- if(actual.length){await page.getByRole('button',{name:/^Inspect run /}).first().click();await page.getByText('Recorded call details',{exact:true}).waitFor();assert.equal(await page.locator('pre').count(),0);await page.getByRole('button',{name:'Close details',exact:false}).click();}
+ if(actual.length){await page.getByRole('button',{name:/^Inspect call /}).first().click();await page.getByRole('complementary',{name:'Call inspector'}).waitFor();assert.equal(await page.locator('pre').count(),0);await page.getByRole('button',{name:'Close inspector',exact:false}).click();}
+ await page.getByText('Advanced filters',{exact:true}).click();
  await screenshot('overview-light.png');
  await go('Agents & tools');
  await page.getByRole('heading',{name:'Capability catalog',exact:true}).waitFor();
@@ -78,14 +83,14 @@ try{
  assert.equal(await page.locator('pre').count(),0);
  await page.getByRole('textbox',{name:'Search capabilities'}).fill('');
  await page.getByRole('group',{name:'Tool categories'}).getByRole('button',{name:/^All/}).click();
- await go('Runtime health');
- await page.getByRole('heading',{name:'Availability',exact:true}).waitFor();
- await page.getByRole('heading',{name:'Jev decisions',exact:true}).waitFor();
- await page.getByRole('button',{name:'Check runtime',exact:true}).click();
+ await go('Command centre');
+ await page.getByRole('navigation',{name:'Command centre sections'}).getByRole('link',{name:/Runtime health/}).click();
+ await page.getByRole('region',{name:'Runtime checks'}).waitFor();
+ await page.getByRole('button',{name:'Check now',exact:true}).click();
  assert.equal(await page.locator('pre').count(),0);
  await screenshot('health-light.png');
- await go('Usage & cost');
- await page.getByRole('columnheader',{name:'Coverage',exact:true}).waitFor();
+ await page.getByRole('navigation',{name:'Command centre sections'}).getByRole('link',{name:'Usage & cost'}).click();
+ await page.getByRole('region',{name:'Usage ledger'}).getByRole('columnheader',{name:'Coverage',exact:true}).waitFor();
  assert.equal(await page.locator('pre').count(),0);
  // Use demo conversations so screenshots never contain private peer data.
  const responder={enabled:true,autonomy:'safe'};
@@ -215,12 +220,12 @@ try{
  assert.equal(await page.getByRole('button',{name:'Use #a78bfa',exact:true}).getAttribute('aria-pressed'),'true');
  await page.getByRole('button',{name:'Use dark theme',exact:true}).click();
  await go('Command centre');await screenshot('overview-dark.png');
- await page.getByRole('button',{name:'Collapse navigation',exact:true}).click();assert.equal(await page.locator('nav').evaluate(e=>e.getBoundingClientRect().width),64);
- await page.getByRole('button',{name:'Expand navigation',exact:true}).click();
+ await page.getByRole('button',{name:'Expand navigation',exact:true}).click();assert.equal(await page.getByRole('navigation',{name:'Harness'}).evaluate(e=>e.getBoundingClientRect().width),176);
+ await page.getByRole('button',{name:'Collapse navigation',exact:true}).click();
  await page.setViewportSize({width:390,height:844});assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  await screenshot('mobile-dark.png');
- await page.getByRole('combobox',{name:'Page',exact:true}).selectOption('health');
- await page.getByRole('heading',{name:'Runtime health',exact:true}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
+ await page.getByRole('navigation',{name:'Command centre sections'}).getByRole('link',{name:/Runtime health/}).click();
+ await page.getByRole('region',{name:'Runtime checks'}).waitFor();assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
  assert.equal((await page.request.post(origin+'/')).status(),403);
  assert.equal((await page.request.get(origin+'/assets/missing.js')).status(),404);
  assert.deepEqual(errors,[]);

@@ -297,7 +297,7 @@ internal static partial class AutoUpdater
             dynamic task = service.GetFolder(@"\").GetTask(InstallTaskName);
             return (int)task.State is 2 or 4; // queued or running
         }
-        catch (COMException ex) when (ex.HResult == unchecked((int)0x80070002)) { return false; }
+        catch (Exception ex) when ((ex is COMException or FileNotFoundException) && ex.HResult == unchecked((int)0x80070002)) { return false; }
     }
 
     private static bool FailedRecently(string logsFolder, string tag)
@@ -361,7 +361,7 @@ internal static partial class AutoUpdater
             // One kind of install: Setup requires administrator rights and raises the UAC request itself.
             var start = new ProcessStartInfo(file)
             {
-                UseShellExecute = true,
+                UseShellExecute = true, Verb = "runas",
                 WorkingDirectory = root,
             };
             foreach (var arg in new[] { "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", $"/DIR={root.TrimEnd('\\')}", $"/LOG={installerLog}" })

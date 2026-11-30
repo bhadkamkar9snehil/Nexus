@@ -1,5 +1,16 @@
 Bundled license information:
 
+react/cjs/react-jsx-runtime.production.js:
+  /**
+   * @license React
+   * react-jsx-runtime.production.js
+   *
+   * Copyright (c) Meta Platforms, Inc. and affiliates.
+   *
+   * This source code is licensed under the MIT license found in the
+   * LICENSE file in the root directory of this source tree.
+   */
+
 react/cjs/react.production.js:
   /**
    * @license React
@@ -44,17 +55,6 @@ react-dom/cjs/react-dom-client.production.js:
    * LICENSE file in the root directory of this source tree.
    */
 
-react/cjs/react-jsx-runtime.production.js:
-  /**
-   * @license React
-   * react-jsx-runtime.production.js
-   *
-   * Copyright (c) Meta Platforms, Inc. and affiliates.
-   *
-   * This source code is licensed under the MIT license found in the
-   * LICENSE file in the root directory of this source tree.
-   */
-
 lucide-react/dist/esm/shared/src/utils/mergeClasses.js:
 lucide-react/dist/esm/shared/src/utils/toKebabCase.js:
 lucide-react/dist/esm/shared/src/utils/toCamelCase.js:
@@ -65,10 +65,7 @@ lucide-react/dist/esm/Icon.js:
 lucide-react/dist/esm/createLucideIcon.js:
 lucide-react/dist/esm/icons/activity.js:
 lucide-react/dist/esm/icons/arrow-down-to-line.js:
-lucide-react/dist/esm/icons/arrow-down.js:
 lucide-react/dist/esm/icons/arrow-left.js:
-lucide-react/dist/esm/icons/arrow-up.js:
-lucide-react/dist/esm/icons/bell.js:
 lucide-react/dist/esm/icons/book-open.js:
 lucide-react/dist/esm/icons/bot.js:
 lucide-react/dist/esm/icons/check.js:
@@ -82,7 +79,6 @@ lucide-react/dist/esm/icons/external-link.js:
 lucide-react/dist/esm/icons/eye.js:
 lucide-react/dist/esm/icons/folder-git-2.js:
 lucide-react/dist/esm/icons/gauge.js:
-lucide-react/dist/esm/icons/heart-pulse.js:
 lucide-react/dist/esm/icons/history.js:
 lucide-react/dist/esm/icons/key-round.js:
 lucide-react/dist/esm/icons/messages-square.js:

@@ -1,31 +1,27 @@
+import {MetricStrip,ScrollRegion} from './layout';
 import {Activity,Clock3} from 'lucide-react';
 import {memo,type ReactNode} from 'react';
 import {Panel,SegmentBar} from './upstream/viz';
 import {Run,Runtime,names,number,money,seconds,quantile,tones} from './data';
 import {cn} from './utils';
-export function State({value,label}:{value:string;label?:string}) {return <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2 py-0.5 text-2xs font-medium',tones[value]??tones.unknown)}><span className="size-1.5 rounded-full bg-current" aria-hidden/>{label??value.replaceAll('_',' ')}</span>;}
-export function Facts({items}:{items:{label:string;value:ReactNode}[]}) {return <dl className="grid gap-x-6 sm:grid-cols-2">{items.map(m=><div className="flex min-w-0 items-baseline justify-between gap-3 border-b py-2.5 text-xs" key={m.label}><dt className="text-muted-foreground">{m.label}</dt><dd className="min-w-0 break-words text-right font-medium tabular-nums">{m.value??'Not reported'}</dd></div>)}</dl>;}
-export const Metrics=memo(function Metrics({runs,loading=false}:{runs:Run[];loading?:boolean}) {
+export function State({value,label}:{value:string;label?:string}) {return <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium',tones[value]??tones.unknown)}><span className="size-1.5 rounded-full bg-current" aria-hidden/>{label??value.replaceAll('_',' ')}</span>;}
+export function Facts({items}:{items:{label:string;value:ReactNode}[]}) {return <dl className="grid gap-x-4 sm:grid-cols-2">{items.map(m=><div className="flex min-w-0 items-baseline justify-between gap-3 border-b py-1 text-xs" key={m.label}><dt className="text-muted-foreground">{m.label}</dt><dd className="min-w-0 break-words text-right font-medium tabular-nums">{m.value??'Not reported'}</dd></div>)}</dl>;}
+export const Metrics=memo(function Metrics({runs,loading=false,peerCount=0}:{runs:Run[];loading?:boolean;peerCount?:number}) {
  const finished=runs.filter(r=>!['running','unconfirmed'].includes(r.status)),passed=finished.filter(r=>r.status==='passed').length;
  const durations=runs.flatMap(r=>r.ms==null?[]:[r.ms]),p50=quantile(durations,.5),p95=quantile(durations,.95);
  const decisions=runs.reduce((n,r)=>n+(r.decisions??0),0),decisionSamples=runs.filter(r=>r.decisions!=null).length;
  const input=runs.reduce((n,r)=>n+(r.inputTokens??0),0),output=runs.reduce((n,r)=>n+(r.outputTokens??0),0);
  const usage=runs.filter(r=>r.inputTokens!=null||r.outputTokens!=null),measured=runs.filter(r=>r.estimatedJevUsd!=null),cost=measured.reduce((n,r)=>n+(r.estimatedJevUsd??0),0);
  const cards=[
-  ['Recorded calls',number(runs.length),number(runs.filter(r=>r.status==='running').length)+' running'],
+  ['Recorded calls',number(runs.length),number(runs.filter(r=>r.status==='running').length)+' running · '+number(peerCount)+' peer ops'],
   ['Successful calls',finished.length?Math.round(passed/finished.length*100)+'%':'—',passed+' of '+finished.length+' finished'],
   ['Median duration',p50==null?'—':seconds(p50),p95==null?'No timing samples':'P95 · '+seconds(p95)],
   ['Jev decisions',decisionSamples?number(decisions):'—',decisionSamples+' of '+runs.length+' calls report decisions'],
   ['Reported tokens',usage.length?number(input+output):'—',usage.length?number(input)+' in · '+number(output)+' out':'No usage reported'],
   ['Estimated Jev cost',measured.length?money(cost):'—',measured.length+' of '+runs.length+' calls report cost'],
  ];
- return <div aria-label="Recorded activity metrics" className="nexus-kpis" role="group" tabIndex={0}>{cards.map(([label,value,note])=><section key={label} className="nexus-kpi"><h2 className="text-xs text-muted-foreground">{label}</h2><div className="nexus-kpi-value">{loading?'—':value}</div><p className="nexus-kpi-note">{loading?'Loading records':note}</p></section>)}</div>;
+ return <MetricStrip aria-label="Recorded activity metrics">{cards.map(([label,value,note])=><section key={label} className="nexus-kpi"><h2 className="text-xs text-muted-foreground">{label}</h2><div className="nexus-kpi-value">{loading?'—':value}</div><p className="nexus-kpi-note">{loading?'Loading records':note}</p></section>)}</MetricStrip>;
 });
-export function RuntimeSummary({runtime,error,checking,refresh}:{runtime:Runtime|null;error:string;checking:boolean;refresh:()=>void}){
- const checks=runtime?.checks??[],attention=checks.filter(c=>c.state==='attention').length;
- const message=error?'Runtime check unavailable':!runtime?'Waiting for runtime checks':checks.length?attention+' runtime checks need attention':'No runtime checks recorded';
- return <Panel title="Runtime health" meta={message} actions={<button className="min-h-8 px-2 text-xs font-medium hover:bg-surface-2 disabled:opacity-50" onClick={refresh} disabled={checking}>{checking?'Checking…':'Check now'}</button>} pad="none"><div className="nexus-scroll divide-y" role="region" aria-label="Runtime checks" tabIndex={0}>{checks.map(c=><div key={c.id} className="flex items-start justify-between gap-2 px-3 py-2"><div className="min-w-0"><p className="text-sm font-medium">{c.name}</p><p className="break-words text-xs text-muted-foreground">{c.summary}</p></div><span className={cn('shrink-0 text-xs font-medium',c.state==='attention'?'text-warning':'text-muted-foreground')}>{c.state}</span></div>)}</div><div className="flex flex-wrap justify-between gap-2 border-t px-3 py-2 text-xs"><a className="font-medium text-signal hover:underline" href="#/health">Full health checks</a><a className="font-medium text-signal hover:underline" href="#/observability">Open observability</a></div></Panel>;
-}
 export const Workload=memo(function Workload({runs,stacked=false}:{runs:Run[];stacked?:boolean}) {
  const grouped=new Map<string,Run[]>();
  for(const r of runs){const rows=grouped.get(r.tool);if(rows)rows.push(r);else grouped.set(r.tool,[r]);}

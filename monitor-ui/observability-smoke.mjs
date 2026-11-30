@@ -9,7 +9,7 @@ page.on('pageerror',e=>failures.push(e.message));
 const assetMode=process.env.NEXUS_USE_INSTALLED_ASSETS==='1';
 try {
  if(!assetMode) {
-  for(const name of ['app.js','app.css']) await page.route('**/assets/'+name,r=>r.fulfill({path:fileURLToPath(new URL('./dist/'+name,import.meta.url))}));
+  for(const name of ['app.js','app.css']) await page.route('**/monitor-ui/dist/'+name,r=>r.fulfill({path:fileURLToPath(new URL('./dist/'+name,import.meta.url))}));
  }
  const standalone=await page.request.get(origin+'/',{headers:{'User-Agent':'Ordinary browser'}});
  assert.equal(standalone.status(),404);

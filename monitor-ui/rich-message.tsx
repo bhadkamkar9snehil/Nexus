@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode, useMemo, useState } from 'react';
+import {ScrollRegion} from './layout';
+import { Fragment, memo, type ReactNode, useMemo, useState } from 'react';
 import { Check, Code2, Copy, Download, Eye, ZoomIn, ZoomOut } from 'lucide-react';
 import { inflateRaw } from 'pako';
 import { cn } from './utils';
@@ -55,20 +56,21 @@ function pushInlineMarkupBlocks(text: string, out: Block[]) {
 
 function CopyButton({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   return (
     <button
       type="button"
       onClick={() => {
         void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
+          setFailed(false);setCopied(true);
           setTimeout(() => setCopied(false), 1500);
-        });
+        }).catch(()=>setFailed(true));
       }}
       className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-surface-3 hover:text-foreground"
       aria-label={copied ? 'Copied' : label}
     >
       {copied ? <Check className="size-3 text-success" /> : <Copy className="size-3" />}
-      <span>{copied ? 'Copied' : label}</span>
+      <span>{copied ? 'Copied' : failed ? 'Copy failed' : label}</span>
     </button>
   );
 }
@@ -83,18 +85,16 @@ function downloadText(filename: string, content: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
-  return (
-    <div className="my-2 overflow-hidden rounded-lg border bg-canvas text-xs">
-      <div className="flex items-center justify-between border-b bg-surface-2 px-3 py-1 text-2xs text-muted-foreground">
-        <span className="font-mono">{lang || 'text'}</span>
-        <CopyButton text={code} />
-      </div>
-      <pre className="scrollbar-thin overflow-x-auto p-3 font-mono text-xs leading-relaxed">
-        <code>{code}</code>
-      </pre>
-    </div>
-  );
+function CodeBlock({lang,code}:{lang:string;code:string}){
+ const lines=useMemo(()=>code.split(/\r?\n/),[code]);
+ const [expanded,Expand]=useState(false);
+ const long=lines.length>16;
+ const clipped=long&&!expanded;
+ return <div className="chat-code my-2 overflow-hidden border bg-canvas text-xs">
+  <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-surface-2 px-2 py-1 text-xs text-muted-foreground"><span className="font-mono">{lang||'text'} · {lines.length} lines</span><div className="flex items-center gap-2">{long&&<button type="button" aria-expanded={expanded} onClick={()=>Expand(!expanded)} className="font-medium hover:underline">{expanded?'Show preview':'Show all '+lines.length+' lines'}</button>}<CopyButton text={code}/></div></div>
+  <pre tabIndex={0} aria-label="Code block" className="scrollbar-thin overflow-auto p-2 font-mono text-xs leading-relaxed"><code>{clipped?lines.slice(0,6).join('\n'):code}</code></pre>
+  {clipped&&<div className="border-t px-2 py-1 text-xs text-muted-foreground">{lines.length-6} more lines · expand or copy the full block</div>}
+ </div>;
 }
 
 function sanitizeSvg(raw: string): string | null {
@@ -436,8 +436,16 @@ function splitTableRow(line: string): string[] {
 }
 
 function isTableSep(line: string): boolean {
+  if(!line.trim().includes("|")&&!/^\s*:?-{3,}:?\s*$/.test(line))return false;
   const cells = splitTableRow(line);
   return cells.length > 0 && cells.every(c => /^:?-{3,}:?$/.test(c));
+}
+
+function MessageQuote({lines}:{lines:string[]}){
+ const callout=lines[0]?.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i);
+ if(!callout)return <blockquote className="chat-quote">{renderInline(lines.join('\n'))}</blockquote>;
+ const label=callout[1].toLowerCase();
+ return <aside className={'chat-callout '+label}><strong>{label[0].toUpperCase()+label.slice(1)}</strong><div>{renderInline([callout[2],...lines.slice(1)].filter(Boolean).join('\n'))}</div></aside>;
 }
 
 function MarkdownBlock({ text }: { text: string }) {
@@ -451,11 +459,11 @@ function MarkdownBlock({ text }: { text: string }) {
     if (!line.trim()) { i++; continue; }
 
     // Heading
-    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    const h = line.trimStart().match(/^(#{1,6})\s+(.*)$/);
     if (h) {
       const level = h[1].length;
-      const cls = level === 1 ? 'text-base font-semibold mt-2 mb-1' : level === 2 ? 'text-sm font-semibold mt-2 mb-1' : 'text-sm font-medium mt-1.5 mb-0.5';
-      out.push(<p key={k++} className={cls}>{renderInline(h[2])}</p>);
+      const Heading=level<=2?'h3':'h4';
+      out.push(<Heading key={k++} className="chat-heading">{renderInline(h[2])}</Heading>);
       i++; continue;
     }
 
@@ -476,8 +484,8 @@ function MarkdownBlock({ text }: { text: string }) {
         i++;
       }
       out.push(
-        <div key={k++} className="nexus-scroll my-2 border" role="region" aria-label="Message table" tabIndex={0}>
-          <table className="w-full border-collapse text-left text-xs">
+        <ScrollRegion className="my-2 border" key={k++} aria-label="Message table">
+          <table className="chat-md-table w-full border-collapse text-left">
             <thead className="bg-surface-2 text-muted-foreground">
               <tr>{headers.map((cell, ci) => <th key={ci} style={{ textAlign: aligns[ci] as any }} className="border-b px-2.5 py-1.5 font-medium">{renderInline(cell)}</th>)}</tr>
             </thead>
@@ -489,7 +497,7 @@ function MarkdownBlock({ text }: { text: string }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       );
       continue;
     }
@@ -501,7 +509,7 @@ function MarkdownBlock({ text }: { text: string }) {
         quoteLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i++;
       }
-      out.push(<blockquote key={k++} className="my-1.5 border-l-2 border-border-strong pl-3 text-muted-foreground">{renderInline(quoteLines.join('\n'))}</blockquote>);
+      out.push(<MessageQuote key={k++} lines={quoteLines}/>);
       continue;
     }
 
@@ -518,7 +526,7 @@ function MarkdownBlock({ text }: { text: string }) {
         <ul key={k++} className="my-1 list-disc space-y-0.5 pl-5">
           {items.map((it, idx) => (
             <li key={idx} className={cn(it.checked !== null && 'list-none -ml-4 flex items-start gap-1.5')}>
-              {it.checked !== null && <input type="checkbox" checked={it.checked} readOnly aria-label="Task status" className="mt-1 size-3.5 accent-signal" />}
+              {it.checked !== null && <input type="checkbox" checked={it.checked} disabled aria-label={it.checked?"Completed task":"Incomplete task"} className="mt-1 size-3.5 accent-signal" />}
               <span>{renderInline(it.text)}</span>
             </li>
           ))}
@@ -549,6 +557,7 @@ function MarkdownBlock({ text }: { text: string }) {
       para.push(lines[i]);
       i++;
     }
+    if(!para.length)para.push(lines[i++]);
     out.push(<p key={k++} className="my-1 whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed">{renderInline(para.join('\n'))}</p>);
   }
 
@@ -556,10 +565,10 @@ function MarkdownBlock({ text }: { text: string }) {
 }
 
 /** Renders chat/mail body inline with Markdown, code blocks, sanitized SVGs, and Draw.io diagrams. */
-export function RichMessage({ text }: { text: string }) {
+export const RichMessage=memo(function RichMessage({ text }: { text: string }) {
   const blocks = useMemo(() => splitBlocks(text), [text]);
   return (
-    <div className="min-w-0 space-y-1 text-sm [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
+    <div className="chat-rich min-w-0 [&>*:first-child]:mt-0 [&>*:last-child]:mb-0">
       {blocks.map((b, i) => {
         if (b.type === 'code') return <CodeBlock key={i} lang={b.lang} code={b.code} />;
         if (b.type === 'svg') return <SvgBlock key={i} xml={b.xml} />;
@@ -568,4 +577,4 @@ export function RichMessage({ text }: { text: string }) {
       })}
     </div>
   );
-}
+});

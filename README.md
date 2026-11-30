@@ -6,9 +6,9 @@ Nexus gives Codex and Claude Code a shared set of Windows tools for finding file
 
 ![Nexus desktop overview, light theme](docs/screenshots/overview-light.png)
 
-The desktop Observability page shows a time-aligned tool-call waterfall, filters, client identity, request and response field metadata, reported usage and individual call timings. It refreshes from the local run log; unchanged responses use conditional HTTP. No raw payload values are retained. Peer operations use a separate count: send, receive, responder queue and execution, and reply share a trace ID. The Trace inspector follows local operations on that trace; it does not fetch remote logs.
+The Command centre consolidates Activity & traces, Usage & cost and Runtime health. The tabs share a time window, a pause snapshot and a metric strip. Activity & traces shows a time-aligned tool-call waterfall, filters, client identity, request and response field metadata, reported usage and individual call timings. It refreshes from the local run log; unchanged responses use conditional HTTP. No raw payload values are retained. Peer operations use a separate count: send, receive, responder queue and execution, and reply share a trace ID. The Trace inspector follows local operations on that trace; it does not fetch remote logs.
 
-![Observability, light theme](docs/screenshots/observability-light.png)
+![Usage & cost, light theme](docs/screenshots/usage-light.png)
 
 The desktop Tasks page lists durable local terminal tasks, their results, client identity and related traces. It can request cancellation with confirmation. Existing terminal tools remain available to hosts without the Tasks extension.
 
@@ -252,7 +252,7 @@ Open **Nexus Harness** from the Windows Start menu. The installed interface open
 .\Harness.ps1 monitor
 ```
 
-The desktop app shows recorded runs, timings, token and estimated-cost information, the tool catalog, and runtime health. It reads up to 500 calls from a 256 KiB log tail. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
+The Command centre shows recorded calls, their traces, usage by tool and runtime checks. Agents & tools holds the capability catalog. The Command centre reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
 
 Incoming peer messages, configured GitLab events, and available updates use native Windows notifications under **Nexus**. The **Open Inbox** and **Open Updates** actions bring the desktop app to the relevant view. Windows notification settings control how Nexus alerts are displayed.
 

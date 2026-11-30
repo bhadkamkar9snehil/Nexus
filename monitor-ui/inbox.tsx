@@ -1,18 +1,50 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Bell, Search, Settings2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { ArrowLeft, Search, Settings2 } from 'lucide-react';
 import { Button } from './upstream/button';
 import { cn } from './utils';
-import { Kind, Msg, Peer, Summary, api, describe, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
+import { Kind, Msg, Peer, Summary, api, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
 import { RichMessage } from './rich-message';
+import {presentMessage,matchesMessage,deliveryLabel,stateLabel,MessageActions,GitEventBody,TaskMessageDetails,type MessageScope,type Presented} from './message-presentation';
 import {useWorkspace,WorkspaceInspector} from './agent-workspace';
 import {ExecutionView,relatedRuns} from './execution-flow';
 import type {Run} from './data';
+
+function useMessageControls(){
+ const [messageQuery,setMessageQuery]=useState('');
+ const [saved,setSaved]=useState<Set<string>>(()=>{try{const v=JSON.parse(localStorage.getItem('nexus.saved-messages')??'[]');return new Set(Array.isArray(v)?v.filter(x=>typeof x==='string'):[])}catch{return new Set()}});
+ const toggleSaved=(id:string)=>setSaved(old=>{const next=new Set(old);if(next.has(id))next.delete(id);else next.add(id);try{localStorage.setItem('nexus.saved-messages',JSON.stringify([...next]));}catch{}return next;});
+ return {messageQuery,setMessageQuery,saved,toggleSaved};
+}
+function useMessageFilter(messages:Msg[]|undefined,scope:MessageScope,agent:string,query:string,saved:Set<string>){
+ const presented=useMemo(()=>new Map((messages??[]).map(m=>[m.id,presentMessage(m)])),[messages]);
+ const filter={scope,agent,query:query.trim().toLowerCase(),saved};
+ const shown=messages?.filter(m=>matchesMessage(m,presented.get(m.id)!,filter));
+ const importantCount=messages?.filter(m=>matchesMessage(m,presented.get(m.id)!,{...filter,scope:'important',query:''})).length??0;
+ const savedCount=messages?.filter(m=>saved.has(m.id)).length??0;
+ return {presented,filter,shown,importantCount,savedCount};
+}
+function useThreadScroll(peer:string,newest:string|undefined,visible:boolean,filter:string,mobile:boolean){
+ const history=useRef<HTMLDivElement>(null),last=useRef(''),follow=useRef(true);
+ const [atBottom,setAtBottom]=useState(true);
+ const sync=()=>{const box=history.current;if(!box?.clientHeight)return;follow.current=box.scrollHeight-box.scrollTop-box.clientHeight<80;setAtBottom(follow.current);};
+ const jumpLatest=()=>{const box=history.current;if(box){box.scrollTop=box.scrollHeight;sync();}};
+ const resetScroll=()=>{follow.current=true;setAtBottom(true);};
+ useLayoutEffect(()=>{
+  const box=history.current;if(!visible||!box?.clientHeight)return;
+  const key=peer+':'+(newest??'');
+  if(last.current!==key&&follow.current)box.scrollTop=box.scrollHeight;
+  last.current=key;sync();
+ },[peer,newest,visible,filter,mobile]);
+ return {history,atBottom,jumpLatest,onScroll:sync,resetScroll};
+}
 
 // A messaging page: the list and the thread fill the window, the thread scrolls inside, the composer stays put.
 export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: string) => void;runs?:Run[] }) {
   const { info, error } = usePeerInfo('inbox');
   const work=useWorkspace();
-  const [agent,setAgent]=useState(''),[inspect,setInspect]=useState(()=>window.innerWidth>=1100),[scope,setScope]=useState('all');
+  const [agent,setAgent]=useState(''),[inspect,setInspect]=useState(()=>window.innerWidth>=1100),[scope,setScope]=useState<MessageScope>('all');
+  const {messageQuery,setMessageQuery,saved,toggleSaved}=useMessageControls();
+  useEffect(()=>{const media=window.matchMedia('(min-width: 1100px)');const change=()=>{if(!media.matches)setInspect(false)};media.addEventListener('change',change);return()=>media.removeEventListener('change',change);},[]);
   const [query, setQuery] = useState('');
   const [showOutbox,setShowOutbox]=useState(false);
   const [view,V]=useState<'Chat'|'Flow'|'Timeline'|'Evidence'>('Chat'),[traceMessage,TraceMessage]=useState('');
@@ -22,9 +54,6 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   const [mailError, setMailError] = useState('');
   const [mobileThread, showMobileThread] = useState(Boolean(peer));
   const [revision, refreshMail] = useState(0);
-  const history = useRef<HTMLDivElement>(null);
-  const last = useRef('');
-  const follow=useRef(true);
 
   const peers = info?.peers ?? [];
   const byPeer = new Map(summaries.map(s => [s.peer, s]));
@@ -34,12 +63,12 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   const activeName = active?.paired ? active.name : '';
   const messages = activeName && thread?.peer === activeName ? thread.messages : undefined;
   const newest = messages?.at(-1)?.id;
-  useEffect(()=>{setAgent('');setScope('all');V('Chat');TraceMessage('');follow.current=true},[activeName]);
+  const {history,atBottom,jumpLatest,onScroll,resetScroll}=useThreadScroll(activeName,newest,view==='Chat'&&!showOutbox&&!showProcessing,scope+':'+agent+':'+messageQuery,mobileThread);
+  useEffect(()=>{setAgent('');setScope('all');setMessageQuery('');V('Chat');TraceMessage('');resetScroll()},[activeName]);
   useEffect(()=>{if(peer)showMobileThread(true)},[peer]);
-  const shown=messages?.filter(m=>(!agent||m.fromAgent===agent||m.targetAgent===agent)&&(scope==='all'||scope==='chat'&&m.kind==='chat'||scope==='mail'&&m.kind==='mail'||scope==='pending'&&['queued','sending','failed','uncertain'].includes(m.deliveryState??'')));
-
+  const {presented,filter,shown,importantCount,savedCount}=useMessageFilter(messages,scope,agent,messageQuery,saved);
   const traceMessages=(shown??[]).filter(m=>!traceMessage||m.id===traceMessage);
-  const executionRuns=relatedRuns(runs,{tasks:traceMessages.flatMap(m=>[m.task?.id,m.result?.id].filter((x):x is string=>!!x)),messages:traceMessages.flatMap(m=>m.messageId?[m.messageId]:[]),traceIds:traceMessages.flatMap(m=>m.trace?[m.trace]:[])});
+  const executionRuns=view==='Chat'?[]:relatedRuns(runs,{tasks:traceMessages.flatMap(m=>[m.task?.id,m.result?.id].filter((x):x is string=>!!x)),messages:traceMessages.flatMap(m=>m.messageId?[m.messageId]:[]),traceIds:traceMessages.flatMap(m=>m.trace?[m.trace]:[])});
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -50,7 +79,7 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
           if (stopped) return;
           setThread({ peer: activeName, messages });
           if (!document.hidden && view==='Chat' && !showOutbox && !showProcessing && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
-            const ids = messages.filter(m => m.box === 'in' && !m.read && (!agent||m.fromAgent===agent||m.targetAgent===agent) && (scope==='all'||scope===m.kind)).map(m => m.id);
+            const ids = messages.filter(m => m.box === 'in' && !m.read && matchesMessage(m,presentMessage(m),filter)).map(m => m.id);
             if (ids.length) await api('/api/mail/read', { ids });
           }
         }
@@ -61,15 +90,7 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
     }
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
-  }, [activeName, mobileThread, revision,showOutbox,showProcessing,agent,scope,view]);
-
-  // A refresh must never move the page or interrupt reading older messages: only a new newest message scrolls to the bottom.
-  useLayoutEffect(()=>{
-    const key=activeName+':'+(newest??'');const box=history.current;
-    if(!box?.clientHeight||!newest||key===last.current)return;
-    const changed=last.current.split(':')[0]!==activeName;last.current=key;
-    if(changed||follow.current)box.scrollTop=box.scrollHeight;
-  },[activeName,newest,mobileThread,showOutbox,showProcessing,view]);
+  }, [activeName, mobileThread, revision,showOutbox,showProcessing,agent,scope,view,messageQuery,saved]);
 
   const diagnostics=showOutbox||showProcessing;
   if (!info) return <p role="status" className="text-sm text-muted-foreground">{error || 'Loading…'}</p>;
@@ -117,14 +138,11 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
           <a href="#/peers" aria-label={`Settings for ${active.name}`} title="Device settings" className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground"><Settings2 className="size-4" aria-hidden="true" /></a>
         </header>
         <div className="nf-tools nf-chat-modes"><div className="nw-tabs">{(['Chat','Flow','Timeline','Evidence'] as const).map(v=><button key={v} aria-current={view===v} onClick={()=>{V(v);TraceMessage('')}}>{v}</button>)}</div>{view!=='Chat'&&(traceMessage?<button onClick={()=>TraceMessage('')}>Show conversation operations</button>:<span className="nw-muted">All correlated operations</span>)}</div>
-        <div className="nw-toolbar"><div className="nw-tabs">{['all','chat','mail','pending'].map(s=><button key={s} aria-current={scope===s} onClick={()=>{setScope(s);TraceMessage('')}}>{s==='all'?'All':s==='pending'?'Delivery issues':s==='chat'?'Chat':'Mail'}</button>)}</div><select aria-label="Filter conversation by agent" value={agent} onChange={e=>{setAgent(e.target.value);TraceMessage('')}}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div>
+        <div className="nw-toolbar chat-filterbar"><div className="nw-tabs chat-scopes">{([['all','All'],['important','Important '+importantCount],['saved','Saved '+savedCount],['chat','Chat'],['mail','Mail'],['events','Events'],['pending','Delivery issues']] as const).map(([s,label])=><button key={s} aria-current={scope===s} onClick={()=>{setScope(s);TraceMessage('')}}>{label}</button>)}</div><div className="chat-filter-controls"><input aria-label="Search messages" placeholder="Search messages" type="search" value={messageQuery} onChange={e=>{setMessageQuery(e.target.value);TraceMessage('')}}/><select aria-label="Filter conversation by agent" value={agent} onChange={e=>{setAgent(e.target.value);TraceMessage('')}}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div></div>
         {(mailError||error)&&<p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-destructive">{mailError||error}</p>}
-        {view!=='Chat'&&<div className="nf-chat-execution">{view==='Evidence'&&<details className="nf-message-evidence"><summary>Message evidence ({traceMessages.length} messages)</summary>{traceMessages.map(m=><div className="nw-detail" key={m.id}><div className="nw-between nw-muted"><span>{m.fromAgent??(m.box==='out'?'You':active.name)}</span><time>{time(m.at)}</time></div><RichMessage text={m.body}/></div>)}</details>}<ExecutionView runs={executionRuns} mode={view==='Flow'?'Flow':view==='Evidence'?'Evidence':'Timeline'}/></div>}
-        <div hidden={view!=='Chat'} ref={history} onScroll={e=>{const b=e.currentTarget;follow.current=b.scrollHeight-b.scrollTop-b.clientHeight<160}} role="log" aria-label="Messages" tabIndex={0} className="nw-history scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {!messages?.length && <p className="text-sm text-muted-foreground">{!activeName ? 'Pairing pending' : messages ? 'No messages yet' : mailError ? 'Messages unavailable' : 'Loading messages…'}</p>}
-          {messages?.length&&!shown?.length?<p className="nw-empty">No messages match this filter.</p>:null}
-          {shown?.map((m,i)=><div key={m.id} className="nw-message-wrap">{(i===0||new Date(shown[i-1].at).toDateString()!==new Date(m.at).toDateString())&&<div className="nw-date">{new Date(m.at).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</div>}<Message m={m} name={active.name} grouped={i>0&&sameAuthor(shown[i-1],m)} onTrace={()=>{TraceMessage(m.id);V('Timeline')}} onChange={()=>refreshMail(n=>n+1)}/></div>)}
-        </div>
+        {view!=='Chat'&&<div className="nf-chat-execution">{view==='Evidence'&&<details className="nf-message-evidence"><summary>Message evidence ({traceMessages.length} messages)</summary>{traceMessages.map(m=><div className="nw-detail" key={m.id}><div className="nw-between nw-muted"><span>{m.fromAgent??(m.box==='out'?'You':active.name)}</span><time>{time(m.at)}</time></div><MessageContent m={m} d={presented.get(m.id)!}/></div>)}</details>}<ExecutionView runs={executionRuns} mode={view==='Flow'?'Flow':view==='Evidence'?'Evidence':'Timeline'}/></div>}
+        <ConversationHistory visible={view==='Chat'} history={history} onScroll={onScroll} messages={messages} shown={shown} activeName={activeName} name={active.name} mailError={mailError} presented={presented} saved={saved} toggleSaved={toggleSaved} onTrace={id=>{TraceMessage(id);V('Timeline')}} onChange={()=>refreshMail(n=>n+1)}/>
+        {view==='Chat'&&!atBottom&&<div className="chat-jump"><span>{shown?.length??0} messages in view</span><button onClick={jumpLatest}>Jump to latest</button></div>}
         {activeName && <Compose key={activeName} peer={active} agents={work.agents.filter(a=>a.peer===active.name&&a.enabled).map(a=>a.id)} selectedAgent={agent} onSent={() => refreshMail(n => n + 1)} />}
       </> : <p className="p-4 text-sm text-muted-foreground">Select a computer to read its messages.</p>}
     </section>
@@ -132,27 +150,32 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   </div>{diagnostics&&<div className="min-h-0 flex-1 overflow-auto">{showProcessing?<ProcessingPanel close={()=>setShowProcessing(false)}/>:<OutboxPanel close={()=>setShowOutbox(false)}/>}</div>}</>;
 }
 
-function sameAuthor(a:Msg,b:Msg){return a.box===b.box&&a.fromAgent===b.fromAgent&&a.targetAgent===b.targetAgent&&a.kind===b.kind&&b.at-a.at<120000&&new Date(a.at).toDateString()===new Date(b.at).toDateString()&&!a.subject&&!b.subject&&!describe(a).event&&!describe(b).event;}
-function Message({ m, name,onChange,grouped,onTrace }: { m: Msg; name: string;onChange:()=>void;grouped:boolean;onTrace:()=>void }) {
-  const [deliveryError,setDeliveryError]=useState('');
-  const d = describe(m);
-  if (d.event && m.box==='in') return <p className="nw-event flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-    <Bell className="size-3 shrink-0" aria-hidden="true" /><span className="truncate"><span className="font-medium text-foreground">{d.title}</span> · {d.detail}</span>
-    <time className="shrink-0" dateTime={new Date(m.at).toISOString()}>{time(m.at)}</time>
-  </p>;
-  const auto = m.kind === 'chat' && (m.hop ?? 0) > 0;
-  return <article title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm', grouped&&'nf-grouped',m.box === 'out' ? 'nw-message-out' : 'nw-message-in')}>
-    <header className="nw-message-meta">
-      <span className={cn('nw-author',grouped&&'nf-sr-only')} title={m.box==='out'?'Local sender':name}>{m.fromAgent|| (m.box==='out'?'You':name)}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}
-      {m.kind === 'mail' && <span>Mail</span>}{m.box==='out'&&m.deliveryState&&<span>{m.deliveryState==='stored'||m.deliveryState==='delivered'&&m.confirmation==='stored'?'Stored':m.deliveryState==='legacy-http'||m.deliveryState==='delivered'&&m.confirmation==='legacy-http'?'HTTP accepted':m.deliveryState==='pending'?'Delivery unconfirmed':m.deliveryState}</span>}
-      {m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {m.consumptionState}</span>}
-      {auto&&!grouped&&<span title="Agent replied automatically">Auto</span>}{(m.messageId||m.trace||m.task||m.result)&&<button className="nf-trace-link" onClick={onTrace}>Trace</button>}
-      <time title={time(m.at)} dateTime={new Date(m.at).toISOString()}>{new Date(m.at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</time>
-    </header>
-    {d.title && <p className="mb-1 break-words font-medium">{d.title}</p>}
-    <div className="nw-message-body"><RichMessage text={d.detail}/></div>
-    {m.box==='out'&&m.attempts!==undefined&&(['queued','sending','failed','uncertain','expired'].includes(m.deliveryState??'')||m.lastError||deliveryError)&&<div className="mt-1 text-xs text-muted-foreground">Attempts: {m.attempts}{m.deliveryState==='queued'&&m.nextAttemptAt?` Â· Next: ${time(m.nextAttemptAt)}`:''}{m.lastError?` Â· ${m.lastError}`:''}{m.deliveryState==='queued'&&<button type="button" className="ml-2 underline" onClick={()=>{void api('/api/mail/cancel',{id:m.id}).then(onChange).catch(e=>setDeliveryError(e.message));}}>Cancel</button>}{deliveryError&&<span role="status"> {deliveryError}</span>}</div>}
-  </article>;
+function ConversationHistory({visible,history,onScroll,messages,shown,activeName,name,mailError,presented,saved,toggleSaved,onTrace,onChange}:{visible:boolean;history:RefObject<HTMLDivElement|null>;onScroll:()=>void;messages:Msg[]|undefined;shown:Msg[]|undefined;activeName:string;name:string;mailError:string;presented:Map<string,Presented>;saved:Set<string>;toggleSaved:(id:string)=>void;onTrace:(id:string)=>void;onChange:()=>void}){
+ return <div hidden={!visible} ref={history} onScroll={onScroll} role="log" aria-label="Messages" tabIndex={0} className="nw-history scrollbar-thin flex min-h-0 flex-1 flex-col overflow-y-auto">
+  {!messages?.length&&<p className="nw-empty">{!activeName?'Pairing pending':messages?'No messages yet':mailError?'Messages unavailable':'Loading messages.'}</p>}
+  {messages?.length&&!shown?.length?<p className="nw-empty">No messages match this filter.</p>:null}
+  {shown?.map((m,i)=><div key={m.id} className="nw-message-wrap">{(i===0||new Date(shown[i-1].at).toDateString()!==new Date(m.at).toDateString())&&<div className="nw-date">{new Date(m.at).toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'})}</div>}<Message m={m} name={name} d={presented.get(m.id)!} saved={saved.has(m.id)} toggleSaved={()=>toggleSaved(m.id)} grouped={i>0&&sameAuthor(shown[i-1],m,presented.get(shown[i-1].id)!,presented.get(m.id)!)} onTrace={()=>onTrace(m.id)} onChange={onChange}/></div>)}
+ </div>;
+}
+function MessageContent({m,d}:{m:Msg;d:Presented}){
+ return d.event?<GitEventBody event={d.event} title={d.title??'GitLab event'} tone={d.tone}/>:<RichMessage text={m.body}/>;
+}
+function sameAuthor(a:Msg,b:Msg,da:Presented,db:Presented){
+ return !da.important&&!db.important&&!da.event&&!db.event&&!a.subject&&!b.subject&&a.box===b.box&&a.fromAgent===b.fromAgent&&a.targetAgent===b.targetAgent&&a.kind===b.kind&&b.at-a.at<120000&&new Date(a.at).toDateString()===new Date(b.at).toDateString();
+}
+function Message({m,d,name,onChange,grouped,onTrace,saved,toggleSaved}:{m:Msg;d:Presented;name:string;onChange:()=>void;grouped:boolean;onTrace:()=>void;saved:boolean;toggleSaved:()=>void}){
+ const [deliveryError,setDeliveryError]=useState('');
+ const auto=m.kind==='chat'&&(m.hop??0)>0;
+ const actions=<MessageActions m={m} saved={saved} toggle={toggleSaved} trace={onTrace}/>;
+ const timestamp=<time title={time(m.at)} dateTime={new Date(m.at).toISOString()}>{new Date(m.at).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit'})}</time>;
+ if(d.event&&m.box==='in')return <article className={cn('chat-event',d.important&&'chat-important',d.tone)} aria-label={d.important?'Important GitLab event':'GitLab event'}><GitEventBody event={d.event} title={d.title??'GitLab event'} tone={d.tone}/><div className="chat-event-actions">{timestamp}{actions}</div></article>;
+ return <article aria-label={d.important?'Important message':undefined} title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm',grouped&&'nf-grouped',m.box==='out'?'nw-message-out':'nw-message-in',d.important&&'chat-important',d.tone)}>
+  <header className="nw-message-meta"><span className={cn('nw-author',grouped&&'nf-sr-only')} title={m.box==='out'?'Local sender':name}>{m.fromAgent||(m.box==='out'?'You':name)}</span>{m.targetAgent&&<span>To {m.targetAgent}</span>}{m.kind==='mail'&&!m.result&&<span>Mail</span>}{auto&&!grouped&&<span title="Agent replied automatically">Auto</span>}{m.box==='out'&&m.deliveryState&&<span className={d.deliveryIssue?'chat-tone '+d.tone:''}>{deliveryLabel(m)}</span>}{m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {stateLabel(m.consumptionState)}</span>}{timestamp}{actions}</header>
+  {d.title&&<h3 className="chat-subject">{d.title}</h3>}
+  <TaskMessageDetails m={m}/>
+  <div className="nw-message-body"><MessageContent m={m} d={d}/></div>
+  {m.box==='out'&&(d.deliveryIssue||deliveryError)&&<div className="chat-delivery"><strong className={'chat-tone '+d.tone}>{deliveryLabel(m)||'Delivery issue'}</strong>{m.attempts!==undefined&&<span>Attempts: {m.attempts}</span>}{m.deliveryState==='queued'&&m.nextAttemptAt&&<span>Next: {time(m.nextAttemptAt)}</span>}{m.lastError&&<p>{m.lastError}</p>}{m.deliveryState==='queued'&&<button type="button" onClick={()=>{void api('/api/mail/cancel',{id:m.id}).then(onChange).catch(e=>setDeliveryError(e.message));}}>Cancel delivery</button>}{deliveryError&&<span role="status">{deliveryError}</span>}</div>}
+ </article>;
 }
 
 function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:string[];selectedAgent:string;onSent: () => void }) {

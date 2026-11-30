@@ -205,7 +205,7 @@ public sealed partial class UpdateHost(string root)
         UpdateState.BackupSecrets(_root, Folder, CurrentVersion() ?? "source");
         progress("Opening Nexus Setup", null, null);
         var log = Path.Combine(Folder, "manual-update.log");
-        var start = new ProcessStartInfo(file) { UseShellExecute = true };
+        var start = new ProcessStartInfo(file) { UseShellExecute = true, Verb = "runas" };
         foreach (var argument in new[] { "/SP-", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", $"/LOG={log}" })
             start.ArgumentList.Add(argument);
         using var installer = Process.Start(start) ?? throw new InvalidOperationException("Nexus Setup could not start.");
