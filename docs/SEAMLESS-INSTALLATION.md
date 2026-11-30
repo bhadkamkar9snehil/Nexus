@@ -8,7 +8,7 @@ Decision proposal, 2026-11-30. Source baseline e214ae4 (includes b4e89dc). Scope
 - Stable installation root, stable entry points and one persistent data root. Store immutable release directories on the same local volume. Each release has an exact verified manifest; active and previous release IDs share one small activation record.
 - Prefer whole, deterministic component archives rather than binary patches or a package per file. Share immutable content by digest. Stage and verify before quiescing any process. Use the existing resumable downloader and configured trusted sources; do not add a download service or custom protocol.
 - Prefer one simple rollout policy: prepare automatically, activate when safely idle, retry later when busy. Respect existing auto-update setting and explicit manual requests. No unsolicited windows, no forced termination of unrelated programs.
-- Existing b4e89dc checksum reuse and production pruning remain the bridge until the replacement has functional parity. Do not remove them prematurely.
+- Keep production pruning and published installer SHA-256 verification. The per-file checksum reuse callback was removed after a runtime failure in Inno Setup; the full-install path remains authoritative until the replacement is verified.
 
 ## Current source and retirement map
 
@@ -18,7 +18,7 @@ Decision proposal, 2026-11-30. Source baseline e214ae4 (includes b4e89dc). Scope
 | installer/AutoUpdater.cs, desktop/UpdateHost.cs | selection policy and UI progress, one native lifecycle entry | duplicate launch, install and rollback execution |
 | installer/RecoverySnapshot.cs, UpdateRecovery.cs | legacy migration/fallback until accepted | recurring full payload copy, hash scan and restore loop for immutable releases |
 | installer/MonitorInstallation.cs, MonitorSupervisor.cs, Windows.cs | task ownership, native job objects, process identity, health | repeated WMI scans and takeover per file, duplicate polling where handles/events suffice |
-| installer/Nexus.iss, ReuseContent.iss | clean install and recovery | routine update file overwrite path |
+| installer/Nexus.iss | clean install and recovery | routine update file overwrite path |
 | Build-Deployment.ps1, Release-CI.ps1, Release-Mirror.ps1 | existing GitLab pipeline and manual release authorization | redundant staging, repeated unchanged archive publication |
 | Program.cs | provisioning, validation and existing repair | unconditional registration, repeated CLI checks and cleanup during activation |
 

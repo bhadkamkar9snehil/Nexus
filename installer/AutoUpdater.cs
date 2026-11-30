@@ -241,7 +241,7 @@ internal static partial class AutoUpdater
 
         if (dryRun) return Done(dryRun, "install", "quiet moment", new JsonObject { ["latest"] = latest.Tag, ["installed"] = installed });
 
-        UpdateState.BackupSecrets(root, logsFolder, installed);
+        await UpdateState.BackupSecretsAsync(root, logsFolder, installed);
 
         var arguments = $"auto-update --install --file \"{staged}\" --version {latest.Tag} --sha256 {latest.Sha256} --root \"{root.TrimEnd('\\')}\"";
         try

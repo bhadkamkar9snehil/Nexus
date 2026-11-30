@@ -11,8 +11,61 @@ internal static class AutoUpdaterSelfTest
         TestInstallVerificationAsync().GetAwaiter().GetResult();
         TestReceipt();
         TestDownloadAsync().GetAwaiter().GetResult();
+        TestSecretsBackupAsync().GetAwaiter().GetResult();
         Console.WriteLine("Native update decision and receipt tests passed.");
     }
+
+    private static async Task TestSecretsBackupAsync()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "nexus-backup-test-" + Guid.NewGuid().ToString("N"));
+        var secrets = Path.Combine(root, "secrets");
+        var logs = Path.Combine(root, "logs");
+        Directory.CreateDirectory(secrets);
+        var file = Path.Combine(secrets, "peer-messages.sqlite");
+        const string fixture = """
+            import { DatabaseSync } from 'node:sqlite';
+            const db = new DatabaseSync(process.argv[1]);
+            db.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE messages(value TEXT); INSERT INTO messages VALUES ('committed');");
+            console.log('ready');
+            process.stdin.resume();
+            process.stdin.on('end', () => db.close());
+            """;
+        var start = new System.Diagnostics.ProcessStartInfo("node.exe")
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+        foreach (var arg in new[] { "--input-type=module", "-e", fixture, file }) start.ArgumentList.Add(arg);
+        try
+        {
+            using var writer = System.Diagnostics.Process.Start(start)!;
+            try
+            {
+                Require(await writer.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20)) == "ready", "WAL fixture started");
+                Require(File.Exists(file + "-wal") && File.Exists(file + "-shm"), "live SQLite sidecars present");
+                File.WriteAllText(Path.Combine(secrets, "orphan.sqlite-shm"), "temporary");
+                File.WriteAllText(Path.Combine(secrets, "settings.json"), "{}");
+                var snapshot = (await UpdateState.BackupSecretsAsync(root, logs, "1.0.0", "node.exe"))!;
+                Require(File.Exists(Path.Combine(snapshot, "settings.json")), "settings backed up");
+                Require(Directory.GetFiles(snapshot).Length == 2, "SQLite sidecars excluded");
+                const string verify = """
+                    import { DatabaseSync } from 'node:sqlite';
+                    const db = new DatabaseSync(process.argv[1], {readOnly:true});
+                    try { if (db.prepare('SELECT value FROM messages').get().value !== 'committed') process.exitCode=1; }
+                    finally { db.close(); }
+                    """;
+                var check = new System.Diagnostics.ProcessStartInfo("node.exe") { UseShellExecute = false, CreateNoWindow = true };
+                foreach (var arg in new[] { "--input-type=module", "-e", verify, Path.Combine(snapshot, "peer-messages.sqlite") }) check.ArgumentList.Add(arg);
+                using var reader = System.Diagnostics.Process.Start(check)!;
+                await reader.WaitForExitAsync();
+                Require(reader.ExitCode == 0, "committed WAL data retained");
+                File.WriteAllText(Path.Combine(secrets, "invalid.sqlite"), "not a database");
+                try { await UpdateState.BackupSecretsAsync(root, logs, "1.0.0", "node.exe"); throw new Exception("Invalid SQLite backup accepted"); }
+                catch (IOException) { Require(Directory.GetDirectories(Path.Combine(logs, "backups")).Length == 1, "failed backup is not published"); }
+            }
+            finally { writer.StandardInput.Close(); await writer.WaitForExitAsync(); }
+        }
+        finally { Directory.Delete(root, true); }
+        Console.WriteLine("Live SQLite update backup tests passed.");
+    }
+
 
     private static async Task TestDownloadAsync()
     {

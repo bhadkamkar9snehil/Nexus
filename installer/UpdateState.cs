@@ -337,12 +337,52 @@ internal static class UpdateState
         return Convert.ToHexString(await SHA256.HashDataAsync(stream)).ToLowerInvariant();
     }
 
-    internal static void BackupSecrets(string root, string folder, string version)
+    internal static async Task<string?> BackupSecretsAsync(string root, string folder, string version, string? nodePath = null)
     {
         var secrets = Path.Combine(root, "secrets");
-        if (!Directory.Exists(secrets)) return;
-        var backup = Path.Combine(folder, "backups", $"{DateTime.Now:yyyyMMdd-HHmmss}-{version}");
-        Directory.CreateDirectory(backup);
-        foreach (var file in Directory.GetFiles(secrets)) File.Copy(file, Path.Combine(backup, Path.GetFileName(file)), true);
+        if (!Directory.Exists(secrets)) return null;
+        var backup = Path.Combine(folder, "backups", $"{DateTime.Now:yyyyMMdd-HHmmss}-{version}-{Guid.NewGuid():N}");
+        var partial = backup + ".partial";
+        Directory.CreateDirectory(partial);
+        try
+        {
+            foreach (var file in Directory.GetFiles(secrets))
+            {
+                var name = Path.GetFileName(file);
+                // SQLite owns these temporary files. The online backup includes committed WAL data.
+                if (Regex.IsMatch(name, @"\.(sqlite|sqlite3|db)-(wal|shm|journal)$", RegexOptions.IgnoreCase)) continue;
+                var destination = Path.Combine(partial, name);
+                if (Regex.IsMatch(name, @"\.(sqlite|sqlite3|db)$", RegexOptions.IgnoreCase))
+                    await BackupDatabaseAsync(nodePath ?? Path.Combine(root, "runtime", "node.exe"), file, destination);
+                else File.Copy(file, destination);
+            }
+            Directory.Move(partial, backup);
+            return backup;
+        }
+        finally { if (Directory.Exists(partial)) Directory.Delete(partial, true); }
     }
+
+    private static async Task BackupDatabaseAsync(string node, string source, string destination)
+    {
+        const string script = """
+            import { DatabaseSync, backup } from 'node:sqlite';
+            const [source, destination] = process.argv.slice(1);
+            const db = new DatabaseSync(source, { readOnly: true });
+            try { await backup(db, destination); } finally { db.close(); }
+            const copy = new DatabaseSync(destination);
+            try {
+                if (copy.prepare('PRAGMA journal_mode=DELETE').get().journal_mode !== 'delete' ||
+                    copy.prepare('PRAGMA quick_check').all().some(row => row.quick_check !== 'ok'))
+                    throw new Error('SQLite backup verification failed');
+            } finally { copy.close(); }
+            """;
+        var start = new ProcessStartInfo(node) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "--input-type=module", "-e", script, source, destination }) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start) ?? throw new IOException("Could not start SQLite backup.");
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new IOException($"SQLite backup failed for {Path.GetFileName(source)}: {await error}");
+        await error;
+    }
+
 }

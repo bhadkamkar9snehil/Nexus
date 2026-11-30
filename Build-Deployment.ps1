@@ -24,8 +24,6 @@ function Build-Installer([string]$stage, [string]$outputDir, [string]$Version) {
     & (Join-Path $stage 'Publish-Desktop.ps1') -PayloadDir $stage
     Write-Host ('Desktop publish: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
     $phase.Restart()
-    & node (Join-Path $stage 'tools\install-content.mjs') $stage
-    if ($LASTEXITCODE -ne 0) { throw 'Installer content manifest failed.' }
     & $iscc /Q "/DPayloadDir=$stage" "/DOutputDir=$outputDir" "/DVersion=$Version" (Join-Path $stage 'installer\Nexus.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
     Get-FileHash -LiteralPath (Join-Path $outputDir "Nexus-Harness-Setup-$Version-windows-x64.exe") -Algorithm SHA256

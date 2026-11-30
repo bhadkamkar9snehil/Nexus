@@ -202,7 +202,7 @@ public sealed partial class UpdateHost(string root)
         // Installing an older version by hand is a rollback: stop the updater from putting the newer one straight back.
         if (!Newer(release.Tag, CurrentVersion())) UpdateState.SaveAutoUpdate(Folder, false);
         // Keep the keys and tool assignments so a bad version can be rolled back without re-entering them.
-        UpdateState.BackupSecrets(_root, Folder, CurrentVersion() ?? "source");
+        await UpdateState.BackupSecretsAsync(_root, Folder, CurrentVersion() ?? "source");
         progress("Opening Nexus Setup", null, null);
         var log = Path.Combine(Folder, "manual-update.log");
         var start = new ProcessStartInfo(file) { UseShellExecute = true, Verb = "runas" };
