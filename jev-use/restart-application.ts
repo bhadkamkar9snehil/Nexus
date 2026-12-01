@@ -1,16 +1,26 @@
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { listProcesses } from './terminal-sessions.js';
 
 const base = () => join(process.env.LOCALAPPDATA!, 'Nexus', 'restarts');
 const validId = (id: string) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
-const ps = (script: string) => new Promise<string>((resolve, reject) => {
-  const exe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  execFile(exe, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout: 15000 },
-    (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout));
+const root = join(import.meta.dirname, '..');
+const run = (exe: string, args: string[], timeout = 15000) => new Promise<void>((resolve, reject) => {
+  execFile(exe, args, { windowsHide: true, timeout },
+    (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || stdout.trim() || error.message)) : resolve());
 });
+
+let sourceHelper: Promise<string> | undefined;
+function restartHelper() {
+  const packaged = join(root, 'Nexus.UpdateHelper.exe');
+  if (existsSync(packaged)) return Promise.resolve(packaged);
+  return sourceHelper ??= run('dotnet', ['run', '--project', join(root, 'installer', 'Nexus.Setup.csproj'),
+    '--', 'source-helper', root], 330000)
+    .then(() => packaged).catch(error => { sourceHelper = undefined; throw error; });
+}
 
 export async function restartApplication(args: { pid: number; expected_name: string; expected_start_time: string; confirm: boolean; quit_via_ctrl_q?: boolean }) {
   if (!Number.isSafeInteger(args.pid) || args.pid < 1 || args.confirm !== true ||
@@ -21,15 +31,14 @@ export async function restartApplication(args: { pid: number; expected_name: str
   const found = (await listProcesses({ pid: args.pid, limit: 1 })).processes[0];
   if (!found || found.name.toLowerCase() !== args.expected_name.toLowerCase() || found.start_identity !== args.expected_start_time)
     throw new Error('Process identity mismatch; refresh the process list');
+  const helper = await restartHelper();
   const id = randomUUID();
   await mkdir(base(), { recursive: true });
   await writeFile(join(base(), id + '.json'), JSON.stringify({ ...args, id, state: 'preparing', updated_at: Date.now() }), { flag: 'wx' });
-  const script = join(import.meta.dirname, 'restart-supervisor.ps1').replace(/'/g, "''");
-  const task = 'Nexus-Restart-' + id;
   try {
-    await ps(`$ErrorActionPreference='Stop'; $a=New-ScheduledTaskAction -Execute 'powershell.exe' -Argument '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "${script}" -Id ${id}'; $p=New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Limited; Register-ScheduledTask -TaskName '${task}' -Action $a -Principal $p | Out-Null; Start-ScheduledTask -TaskName '${task}'`);
+    await run(helper, ['restart', 'schedule', root, id]);
   } catch (error) {
-    await ps(`Unregister-ScheduledTask -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue`).catch(() => {});
+    await run(helper, ['restart', 'cancel', root, id]).catch(() => {});
     await writeFile(join(base(), id + '.json'), JSON.stringify({ ...args, id, state: 'failed', error: String(error) }));
     throw error;
   }
@@ -43,7 +52,7 @@ export async function restartApplication(args: { pid: number; expected_name: str
     if (result.state === 'failed') throw new Error(String(result.error));
     await new Promise(resolve => setTimeout(resolve, 200));
   }
-  await ps(`Stop-ScheduledTask -TaskName '${task}' -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName '${task}' -Confirm:$false -ErrorAction SilentlyContinue`);
+  await run(helper, ['restart', 'cancel', root, id]);
   const failed = { ...args, id, state: 'failed', error: 'Restart supervisor did not become ready; the scheduled task was stopped.' };
   await writeFile(join(base(), id + '.json'), JSON.stringify(failed));
   throw new Error(failed.error + ' Restart id: ' + id);

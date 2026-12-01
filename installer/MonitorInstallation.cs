@@ -58,7 +58,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         var processes = new List<OwnedProcess>();
         try
         {
-            foreach (dynamic candidate in Wmi.ExecQuery("SELECT ProcessId,Name,ExecutablePath,CommandLine,CreationDate FROM Win32_Process WHERE Name='node.exe' OR Name='powershell.exe' OR Name='pwsh.exe' OR Name='Nexus.Desktop.exe' OR Name='Nexus.UpdateHelper.exe'"))
+            foreach (dynamic candidate in Wmi.ExecQuery("SELECT ProcessId,Name,ExecutablePath,CommandLine,CreationDate FROM Win32_Process WHERE Name='node.exe' OR Name='powershell.exe' OR Name='pwsh.exe' OR Name='Nexus.Desktop.exe' OR Name='Nexus.UpdateHelper.exe' OR Name='cua-driver.exe' OR Name='cua-driver-uia.exe' OR Name='uffs.exe' OR Name='uffsd.exe' OR Name='uffs-broker.exe' OR Name='rg.exe'"))
             {
                 var name = (string)ReadProperty(candidate, "Name");
                 var arguments = Windows.Arguments(ReadProperty(candidate, "CommandLine") as string ?? "");
@@ -202,6 +202,57 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         else Console.WriteLine($"Monitor ready: http://127.0.0.1:8769 (PID {health.Pid})");
     }
 
+    internal object RuntimeStatus()
+    {
+        dynamic? task = FindTask();
+        string[] taskStates = ["Unknown", "Disabled", "Queued", "Ready", "Running"];
+        var state = task is null ? -1 : (int)task.State;
+        var broker = "Missing";
+        foreach (dynamic service in Wmi.ExecQuery("SELECT State FROM Win32_Service WHERE Name='UffsAccessBroker'"))
+            broker = (string)ReadProperty(service, "State");
+        return new { startup = task is not null, taskState = state == -1 ? "Missing" : taskStates.ElementAtOrDefault(state) ?? "Unknown", broker };
+    }
+
+    internal async Task RestartAsync(string operation, Guid id)
+    {
+        var name = $"Nexus-Restart-{id:D}";
+        if (operation == "schedule")
+        {
+            dynamic service = Activate("Schedule.Service");
+            service.Connect();
+            dynamic task = service.NewTask(0);
+            task.Principal.UserId = identity.Name;
+            task.Principal.LogonType = InteractiveLogon;
+            task.Settings.DisallowStartIfOnBatteries = false;
+            task.Settings.StopIfGoingOnBatteries = false;
+            dynamic action = task.Actions.Create(0);
+            action.Path = Environment.ProcessPath;
+            action.Arguments = $"restart run \"{root}\" {id:D}";
+            dynamic registered = Folder.RegisterTaskDefinition(name, task, 2, identity.Name, null, InteractiveLogon, null);
+            try { registered.Run(null); }
+            catch { Folder.DeleteTask(name, 0); throw; }
+            return;
+        }
+        if (operation == "cancel")
+        {
+            dynamic? task;
+            try { task = Folder.GetTask(name); }
+            catch (COMException error) when (error.HResult == unchecked((int)0x80070002)) { return; }
+            task.Stop(0);
+            Folder.DeleteTask(name, 0);
+            return;
+        }
+        if (operation != "run") throw new ArgumentException("Unknown restart operation.");
+        try { await ApplicationRestart.RunAsync(root, logs: logDirectory, id, ReadCommandLine); }
+        finally { try { Folder.DeleteTask(name, 0); } catch (COMException) { } }
+    }
+
+    private string ReadCommandLine(int pid)
+    {
+        dynamic row = Wmi.Get($"Win32_Process.Handle=\"{pid}\"");
+        return ReadProperty(row, "CommandLine") as string ?? "";
+    }
+
     internal async Task ProvisionAsync()
     {
         var existing = FindTask();
@@ -281,7 +332,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         return MonitorTaskRoot(path, args) ?? throw new InvalidOperationException("The existing scheduled task is not a recognized Nexus monitor.");
     }
 
-    private static bool Matches(string name, string? executable, string[] arguments, string directory, bool stopClients)
+    internal static bool Matches(string name, string? executable, string[] arguments, string directory, bool stopClients)
     {
         if (stopClients && !string.IsNullOrWhiteSpace(executable) && IsUnderDirectory(executable, Path.Combine(directory, "runtime")))
             return true;

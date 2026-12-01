@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Nexus.Installation;
 
 namespace Nexus.Desktop;
 
@@ -26,13 +27,13 @@ public sealed class SettingsHost(string root)
             {
                 case "status": break;
                 case "saveKey":
-                    (ok, message) = await SaveKeyAsync(Text("key"), null, "Key saved for this Windows account. Reconnect Codex and Claude to use it.");
+                    (ok, message) = SaveKey(Text("key"), null, "Key saved for this Windows account. Reconnect Codex and Claude to use it.");
                     break;
                 case "saveNamedKey":
                     var alias = Text("alias");
                     if (!Name.IsMatch(alias) || alias.Equals("computeruse_1", StringComparison.OrdinalIgnoreCase))
                         (ok, message) = (false, "Use letters, numbers, underscores or hyphens for the key name. The default key is saved above.");
-                    else (ok, message) = await SaveKeyAsync(Text("key"), alias, "Named key saved. Assign it to a tool.");
+                    else (ok, message) = SaveKey(Text("key"), alias, "Named key saved. Assign it to a tool.");
                     break;
                 case "assign": (ok, message) = Assign(Text("tool"), Text("alias")); break;
                 case "setup": (ok, message) = await SetupAsync(); break;
@@ -66,11 +67,11 @@ public sealed class SettingsHost(string root)
 
     private JsonObject ReadMapping() => File.Exists(MappingPath) ? JsonNode.Parse(File.ReadAllText(MappingPath)) as JsonObject ?? throw new InvalidDataException("Invalid key mapping.") : new JsonObject();
 
-    private async Task<(bool, string?)> SaveKeyAsync(string key, string? alias, string success)
+    private (bool, string?) SaveKey(string key, string? alias, string success)
     {
         if (string.IsNullOrWhiteSpace(key) || key.Contains('\n') || key.Contains('\r')) return (false, "Enter a valid API key.");
-        var result = await RunScriptAsync("Set-ComputerUseKey.ps1", ["-FromStandardInput", .. alias is null ? Array.Empty<string>() : ["-Alias", alias]], key);
-        return result.ExitCode == 0 ? (true, success) : (false, "The key could not be saved. Check the installation folder and Windows account.");
+        UpdateState.SaveTypeSafeKey(_root, alias ?? "computeruse_1", key);
+        return (true, success);
     }
 
     private (bool, string?) Assign(string tool, string alias)
@@ -97,30 +98,19 @@ public sealed class SettingsHost(string root)
     private async Task<(bool, string?)> SetupAsync()
     {
         var helper = Path.Combine(_root, "Nexus.Setup.exe");
-        var result = File.Exists(helper)
-            ? await RunAsync(helper, ["repair", _root], null)
-            : await RunScriptAsync("Setup.ps1", ["-NoBrowserAtSignIn"], null);
+        if (!File.Exists(helper)) return (false, "Nexus setup files are missing. Run the installer.");
+        var result = await RunAsync(helper, ["repair", _root]);
         return result.ExitCode == 0
             ? (true, "Setup completed. Reconnect Codex and Claude, then verify a tool in each agent.")
             : (false, "Setup did not finish. " + (string.IsNullOrWhiteSpace(result.Error) ? "Check the installation and try again." : result.Error.Trim()));
     }
 
-    private Task<(int ExitCode, string Error)> RunScriptAsync(string script, string[] arguments, string? input)
+    private static async Task<(int ExitCode, string Error)> RunAsync(string executable, string[] arguments)
     {
-        var scriptPath = Path.Combine(_root, script);
-        if (!File.Exists(scriptPath)) throw new FileNotFoundException("Nexus setup files are missing. Run the installer.");
-        var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe");
-        return RunAsync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath, .. arguments], input);
-    }
-
-    private static async Task<(int ExitCode, string Error)> RunAsync(string executable, string[] arguments, string? input)
-    {
-        var info = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System), RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(executable) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.System), RedirectStandardOutput = true, RedirectStandardError = true };
         foreach (var arg in arguments) info.ArgumentList.Add(arg);
         info.Environment["PSModulePath"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "Modules");
         using var process = Process.Start(info) ?? throw new InvalidOperationException("The Nexus command could not start.");
-        if (input is not null) await process.StandardInput.WriteLineAsync(input);
-        process.StandardInput.Close();
         var stdout = process.StandardOutput.ReadToEndAsync();
         var stderr = process.StandardError.ReadToEndAsync();
         await process.WaitForExitAsync();

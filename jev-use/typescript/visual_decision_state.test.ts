@@ -3,20 +3,22 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
-  SUBMIT_IDS,
-  buildCandidates,
   chooseMock,
-  formState,
   hasExecutableCandidate,
-  historyEntry,
   parseVisualRegions,
   validateChoice,
-  visualSubmitRegion,
   type BrowserSnapshot,
-  type HistoryEntry,
   type VisualDelivery,
   type VisualObservation,
 } from './core.js';
+import {
+  SUBMIT_IDS,
+  buildCandidates,
+  formState,
+  historyEntry,
+  visualSubmitRegion,
+  type HistoryEntry,
+} from './tasks.js';
 import { chooseWithTypeSafe, decisionState } from './jev_adapter.js';
 
 const load = (name: string) =>

@@ -20,7 +20,9 @@
  */
 import type {
   BrowserSnapshot,
+  Candidate,
   PageRef,
+  SourceKind,
   VisualDelivery,
   VisualObservation,
   VisualRegion,
@@ -33,23 +35,9 @@ import {
 } from './native.js';
 import type { Platform } from './native_roles.js';
 
-export type SourceKind = 'page' | 'visual' | 'ax';
-export type TextMethod = 'set_value' | 'type_text';
+export type { Candidate } from './core.js';
 
-export type Candidate = Readonly<{
-  id: string;
-  description: string;
-  tool: string | null;
-  arguments: Readonly<Record<string, unknown>>;
-  captureId?: string;
-  screenshotReference?: string;
-  /** RFC #4268: the building source (absent for reserved candidates). */
-  source?: SourceKind;
-  /** The native snapshot an 'ax' candidate's element_token is bound to. */
-  snapshotId?: string;
-  /** Risk categories (see native.ts); absent means none. */
-  risk?: ReadonlySet<string>;
-}>;
+export type TextMethod = 'set_value' | 'type_text';
 
 export function immutableCandidate(candidate: Candidate): Candidate {
   return Object.freeze({ ...candidate, arguments: Object.freeze({ ...candidate.arguments }) });

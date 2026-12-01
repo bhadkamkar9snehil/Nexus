@@ -3,16 +3,18 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import {
+  validateChoice,
+  type BrowserSnapshot,
+  type VisualObservation,
+} from './core.js';
+import {
   buildCandidates,
   formState,
   historyEntry,
   redactToken,
   REDACTED_TOKEN,
-  validateChoice,
-  type BrowserSnapshot,
   type HistoryEntry,
-  type VisualObservation,
-} from './core.js';
+} from './tasks.js';
 import { chooseMockAdapter, chooseWithTypeSafe, decisionState } from './jev_adapter.js';
 
 const FIXTURE = JSON.parse(

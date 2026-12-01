@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace Nexus.Installation;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly string Local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     private static readonly string Logs = Path.Combine(Local, "Nexus");
@@ -68,13 +68,58 @@ internal static class Program
         switch (args)
         {
             case ["self-test"]: SelfTest.Run(); return 0;
+            case ["source-install", var sourceRoot, .. var sourceOptions]:
+                await InstallSourceAsync(SetupPath.Normalize(sourceRoot), sourceOptions);
+                return 0;
             case ["auto-update", .. var options]: return await AutoUpdater.RunAsync(options, Logs);
             case ["monitor-run"]: return await MonitorSupervisor.RunAsync(AppContext.BaseDirectory);
+            case ["source-helper", var helperRoot]:
+                await EnsureSourceHelperAsync(SetupPath.Normalize(helperRoot));
+                return 0;
+            case ["local-text", var textRoot]:
+                await ConfigureLocalTextAsync(SetupPath.Normalize(textRoot));
+                return 0;
+            case ["key-read", var keyRoot, var alias]:
+                Console.WriteLine(JsonSerializer.Serialize(UpdateState.ReadTypeSafeKey(SetupPath.Normalize(keyRoot), alias)));
+                return 0;
+            case ["key-save", var keyRoot, var alias]:
+                UpdateState.TypeSafeKeyPath(keyRoot, alias);
+                UpdateState.SaveTypeSafeKey(SetupPath.Normalize(keyRoot), alias, ReadKey());
+                Console.WriteLine($"Saved {alias} for this Windows account.");
+                return 0;
+            case ["restart", var operation, var restartRoot, var id] when Guid.TryParseExact(id, "D", out var request):
+                await new MonitorInstallation(SetupPath.Normalize(restartRoot), Logs).RestartAsync(operation, request);
+                return 0;
+            case ["runtime-status", var statusRoot]:
+                Console.WriteLine(JsonSerializer.Serialize(new MonitorInstallation(SetupPath.Normalize(statusRoot), Logs).RuntimeStatus()));
+                return 0;
+            case ["skills", var skillRoot, var policy] when policy is "install" or "update":
+                foreach (var agent in new[] { "agents", "codex", "claude" })
+                    InstallSkill(SetupPath.Normalize(skillRoot), agent, update: policy == "update", explicitRequest: true);
+                return 0;
             case ["monitor", var action, var directory]:
-                await new MonitorInstallation(SetupPath.Normalize(directory), Logs).ControlAsync(action);
+                var root = SetupPath.Normalize(directory);
+                if (action is "start" or "installstartup") await EnsureSourceHelperAsync(root);
+                await new MonitorInstallation(root, Logs).ControlAsync(action);
                 return 0;
             default: return null;
         }
+    }
+
+    private static string ReadKey()
+    {
+        if (Console.IsInputRedirected) return Console.ReadLine() ?? "";
+        Console.Error.Write("Paste the TypeSafe key: ");
+        var key = new System.Text.StringBuilder();
+        while (true)
+        {
+            var input = Console.ReadKey(intercept: true);
+            if (input.Key == ConsoleKey.Enter) break;
+            if (input.Key == ConsoleKey.Backspace) { if (key.Length > 0) key.Length--; }
+            else if (!char.IsControl(input.KeyChar)) key.Append(input.KeyChar);
+        }
+        Console.Error.WriteLine();
+        return key.ToString();
     }
 
     internal static void ValidatePackage(string root)
@@ -161,14 +206,7 @@ internal static class Program
                     await Require("winget.exe", ["install", "--id", "Google.Chrome", "--exact", "--source", "winget", "--accept-source-agreements", "--accept-package-agreements", "--silent", "--disable-interactivity"]);
             });
         if (args.Contains("--search"))
-            await Optional("UFFS search service", async () =>
-            {
-                if ((await Run(Path.Combine(Environment.SystemDirectory, "sc.exe"), ["query", "UffsAccessBroker"])).ExitCode == 0) return;
-                using var broker = Process.Start(new ProcessStartInfo(Path.Combine(runtime, "uffs-broker.exe"), "--install") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden })
-                    ?? throw new InvalidOperationException("UFFS installer could not start.");
-                await broker.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(2));
-                if (broker.ExitCode != 0) throw new InvalidOperationException($"UFFS installer returned {broker.ExitCode}.");
-            });
+            await Optional("UFFS search service", () => InstallBrokerAsync(() => Path.Combine(runtime, "uffs-broker.exe")));
         await Optional("Cua Driver sign-in startup", async () =>
         {
             var driver = Path.Combine(runtime, "cua-driver.exe");
@@ -177,55 +215,9 @@ internal static class Program
             if (!status.StartsWith("registered (running)", StringComparison.OrdinalIgnoreCase)) await Require(driver, ["autostart", "kick"]);
         });
 
-        foreach (var agent in new[] { "codex", "claude" })
-        {
-            var tool = FindAgent(agent);
-            if (tool is not null) await Optional($"{agent} MCP registration", async () =>
-            {
-                if (agent == "claude") await Optional("Claude Code hooks", async () =>
-                    { await Require(Path.Combine(runtime, "node.exe"), [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
-                foreach (var (name, command) in new (string Name, string[] Command)[] {
-                    ("shared_jev", [Path.Combine(runtime, "node.exe"), Path.Combine(root, "jev-use", "start.mjs")]),
-                    ("shared_cua", [Path.Combine(runtime, "cua-driver.exe"), "mcp", "--socket", @"\\.\pipe\cua-driver"])
-                })
-                {
-                    if ((await Run(tool, ["mcp", "get", name])).ExitCode == 0) continue;
-                    string[] prefix = agent == "claude" ? ["mcp", "add", "-s", "user", name, "--"] : ["mcp", "add", name, "--"];
-                    await Require(tool, [.. prefix, .. command]);
-                }
-            });
-        }
+        await RegisterAgentsAsync(root, Path.Combine(runtime, "node.exe"), Path.Combine(runtime, "cua-driver.exe"), Optional);
         foreach (var agent in new[] { "agents", "codex", "claude" })
-        {
-            await Optional($"{agent} skill", () =>
-            {
-                var destination = Path.Combine(Profile, "." + agent, "skills", "shared-harness");
-                if (!Directory.Exists(Path.Combine(Profile, "." + agent))) return Task.CompletedTask;
-                var exists = Directory.Exists(destination);
-                var marker = Path.Combine(destination, ".harness-managed");
-                if (exists && (!File.Exists(marker) ||
-                    !string.Equals(File.ReadAllText(marker).Trim(), root, StringComparison.OrdinalIgnoreCase)))
-                    return Task.CompletedTask;
-                var source = Path.Combine(root, "skills", "shared-harness");
-                var staging = destination + "." + Guid.NewGuid().ToString("N");
-                Directory.CreateDirectory(Path.Combine(staging, "references"));
-                try
-                {
-                    File.Copy(Path.Combine(source, "SKILL.md"), Path.Combine(staging, "SKILL.md"));
-                    File.Copy(Path.Combine(source, "references", "tools.md"), Path.Combine(staging, "references", "tools.md"));
-                    File.WriteAllText(Path.Combine(staging, ".harness-managed"), root);
-                    if (exists)
-                    {
-                        Directory.CreateDirectory(Path.Combine(destination, "references"));
-                        File.Move(Path.Combine(staging, "references", "tools.md"), Path.Combine(destination, "references", "tools.md"), overwrite: true);
-                        File.Move(Path.Combine(staging, "SKILL.md"), Path.Combine(destination, "SKILL.md"), overwrite: true);
-                    }
-                    else Directory.Move(staging, destination);
-                }
-                finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
-                return Task.CompletedTask;
-            });
-        }
+            await Optional($"{agent} skill", () => { InstallSkill(root, agent, update: true); return Task.CompletedTask; });
         var warningsFile = Path.Combine(Logs, "setup-warnings.json");
         var temporary = warningsFile + "." + Guid.NewGuid().ToString("N");
         try
@@ -249,6 +241,79 @@ internal static class Program
                 Log(message);
             }
         }
+    }
+
+    private static async Task RegisterAgentsAsync(string root, string node, string driver, Func<string, Func<Task>, Task> optional)
+    {
+        foreach (var agent in new[] { "codex", "claude" })
+        {
+            var tool = FindAgent(agent);
+            if (tool is not null) await optional($"{agent} MCP registration", async () =>
+            {
+                if (agent == "claude") await optional("Claude Code hooks", async () =>
+                    { await Require(node, [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
+                foreach (var (name, command) in new (string Name, string[] Command)[] {
+                    ("shared_jev", [node, Path.Combine(root, "jev-use", "start.mjs")]),
+                    ("shared_cua", [driver, "mcp", "--socket", @"\\.\pipe\cua-driver"])
+                })
+                {
+                    if ((await Run(tool, ["mcp", "get", name])).ExitCode == 0) continue;
+                    string[] prefix = agent == "claude" ? ["mcp", "add", "-s", "user", name, "--"] : ["mcp", "add", name, "--"];
+                    await Require(tool, [.. prefix, .. command]);
+                }
+            });
+        }
+    }
+
+    private static async Task InstallBrokerAsync(Func<string> executable)
+    {
+        if ((await Run(Path.Combine(Environment.SystemDirectory, "sc.exe"), ["query", "UffsAccessBroker"])).ExitCode == 0) return;
+        using var broker = Process.Start(new ProcessStartInfo(executable(), "--install") { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden })
+            ?? throw new InvalidOperationException("UFFS installer could not start.");
+        await broker.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(2));
+        if (broker.ExitCode != 0) throw new InvalidOperationException($"UFFS installer returned {broker.ExitCode}.");
+    }
+
+    internal static void InstallSkill(string root, string agent, bool update, bool explicitRequest = false, string? profile = null)
+    {
+        var agentHome = Path.Combine(profile ?? Profile, "." + agent);
+        var destination = Path.Combine(agentHome, "skills", "shared-harness");
+        if (!Directory.Exists(agentHome))
+        {
+            if (explicitRequest) Console.WriteLine($"{agent} not detected; skill installation skipped.");
+            return;
+        }
+        var exists = Directory.Exists(destination);
+        if (exists && !update)
+        {
+            Console.WriteLine($"{agent} shared-harness skill already exists; preserved. Use -Update for a deliberate refresh.");
+            return;
+        }
+        var marker = Path.Combine(destination, ".harness-managed");
+        if (exists && (!File.Exists(marker) ||
+            !string.Equals(File.ReadAllText(marker).Trim(), root, StringComparison.OrdinalIgnoreCase)))
+        {
+            if (explicitRequest) throw new InvalidOperationException("Existing skill was not managed by this installation; preserved.");
+            return;
+        }
+        var source = Path.Combine(root, "skills", "shared-harness");
+        var staging = destination + "." + Guid.NewGuid().ToString("N");
+        Directory.CreateDirectory(Path.Combine(staging, "references"));
+        try
+        {
+            File.Copy(Path.Combine(source, "SKILL.md"), Path.Combine(staging, "SKILL.md"));
+            File.Copy(Path.Combine(source, "references", "tools.md"), Path.Combine(staging, "references", "tools.md"));
+            File.WriteAllText(Path.Combine(staging, ".harness-managed"), root);
+            if (exists)
+            {
+                Directory.CreateDirectory(Path.Combine(destination, "references"));
+                File.Move(Path.Combine(staging, "references", "tools.md"), Path.Combine(destination, "references", "tools.md"), overwrite: true);
+                File.Move(Path.Combine(staging, "SKILL.md"), Path.Combine(destination, "SKILL.md"), overwrite: true);
+            }
+            else Directory.Move(staging, destination);
+        }
+        finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
+        if (explicitRequest) Console.WriteLine($"Installed shared-harness skill for {agent}.");
     }
 
     private static string? GetInstalledLocation(string destination) => UpdateState.Installed()
@@ -294,10 +359,10 @@ internal static class Program
         return result.Output.Trim();
     }
 
-    private static async Task<(int ExitCode, string Output)> Run(string command, string[] args)
+    private static async Task<(int ExitCode, string Output)> Run(string command, string[] args, string? workingDirectory = null, int timeoutMinutes = 2)
     {
         var workingDir = Directory.Exists(Profile) ? Profile : Path.GetTempPath();
-        var info = new ProcessStartInfo(command) { WorkingDirectory = workingDir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var info = new ProcessStartInfo(command) { WorkingDirectory = workingDirectory ?? workingDir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         if (command.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
         {
             if (args.Append(command).Any(value => value.IndexOfAny(['"', '%', '!', '\r', '\n']) >= 0))
@@ -310,7 +375,7 @@ internal static class Program
         using var child = Process.Start(info) ?? throw new InvalidOperationException($"{Path.GetFileName(command)} could not start.");
         var stdout = child.StandardOutput.ReadToEndAsync();
         var stderr = child.StandardError.ReadToEndAsync();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(timeoutMinutes));
         try { await child.WaitForExitAsync(deadline.Token); }
         catch (OperationCanceledException)
         {

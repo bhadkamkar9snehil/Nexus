@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.Win32;
 
 namespace Nexus.Installation;
@@ -74,31 +75,78 @@ internal static class UpdateState
     [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
     private static extern bool CryptUnprotectData(ref DataBlob dataIn, IntPtr description, IntPtr optionalEntropy, IntPtr reserved, IntPtr promptStruct, int flags, out DataBlob dataOut);
 
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern bool CryptProtectData(ref DataBlob dataIn, string? description, IntPtr optionalEntropy, IntPtr reserved, IntPtr promptStruct, int flags, out DataBlob dataOut);
+
     [DllImport("kernel32.dll")]
     private static extern IntPtr LocalFree(IntPtr hMem);
 
     internal static string? ReadGitLabToken(string folder)
     {
+        try { return DecodeSecret(File.ReadAllBytes(TokenFile(folder)), Encoding.UTF8); }
+        catch { return null; }
+    }
+
+    internal static string TypeSafeKeyPath(string root, string alias)
+    {
+        if (!Regex.IsMatch(alias, "\\A[a-zA-Z0-9_-]{1,40}\\z")) throw new ArgumentException("Invalid key alias.");
+        return Path.Combine(root, "secrets", alias + ".xml");
+    }
+
+    internal static string ReadTypeSafeKey(string root, string alias)
+    {
+        XNamespace cli = "http://schemas.microsoft.com/powershell/2004/04";
+        var xml = XDocument.Load(TypeSafeKeyPath(root, alias));
+        var encrypted = xml.Root?.Element(cli + "SS")?.Value ?? throw new InvalidDataException("Invalid key file.");
+        return DecodeSecret(Convert.FromHexString(encrypted), Encoding.Unicode);
+    }
+
+    internal static void SaveTypeSafeKey(string root, string alias, string key)
+    {
+        if (string.IsNullOrWhiteSpace(key) || key.IndexOfAny(['\r', '\n']) >= 0)
+            throw new ArgumentException("Enter a valid API key.");
+        var path = TypeSafeKeyPath(root, alias);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var plain = Encoding.Unicode.GetBytes(key);
+        var staged = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            var encrypted = File.ReadAllBytes(TokenFile(folder));
-            var handle = GCHandle.Alloc(encrypted, GCHandleType.Pinned);
+            XNamespace cli = "http://schemas.microsoft.com/powershell/2004/04";
+            var encrypted = Convert.ToHexString(TransformSecret(plain, protect: true));
+            new XElement(cli + "Objs", new XAttribute("Version", "1.1.0.1"), new XElement(cli + "SS", encrypted)).Save(staged);
+            File.Move(staged, path, overwrite: true);
+        }
+        finally { CryptographicOperations.ZeroMemory(plain); File.Delete(staged); }
+    }
+
+    private static string DecodeSecret(byte[] encrypted, Encoding encoding)
+    {
+        var plain = TransformSecret(encrypted, protect: false);
+        try { return encoding.GetString(plain); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+
+    private static byte[] TransformSecret(byte[] bytes, bool protect)
+    {
+        var handle = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+        try
+        {
+            var input = new DataBlob { cbData = bytes.Length, pbData = handle.AddrOfPinnedObject() };
+            const int noUi = 1;
+            var succeeded = protect
+                ? CryptProtectData(ref input, null, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, noUi, out var output)
+                : CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, noUi, out output);
+            if (!succeeded) throw new InvalidDataException("Windows could not protect or decrypt the key for this account.");
             try
             {
-                var input = new DataBlob { cbData = encrypted.Length, pbData = handle.AddrOfPinnedObject() };
-                if (!CryptUnprotectData(ref input, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, out var output)) return null;
-                try
-                {
-                    var plain = new byte[output.cbData];
-                    Marshal.Copy(output.pbData, plain, 0, output.cbData);
-                    try { return Encoding.UTF8.GetString(plain); }
-                    finally { CryptographicOperations.ZeroMemory(plain); }
-                }
-                finally { LocalFree(output.pbData); }
+                var result = new byte[output.cbData];
+                Marshal.Copy(output.pbData, result, 0, result.Length);
+                if (!protect) for (var i = 0; i < result.Length; i++) Marshal.WriteByte(output.pbData, i, 0);
+                return result;
             }
-            finally { handle.Free(); }
+            finally { LocalFree(output.pbData); }
         }
-        catch { return null; }
+        finally { handle.Free(); }
     }
 
     internal static async Task<HttpResponseMessage> RequestGitLabAsync(string path, string? token, TimeSpan? perHostTimeout = null, CancellationToken outerToken = default, long offset = 0)

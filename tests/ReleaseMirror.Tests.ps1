@@ -55,7 +55,9 @@ $allocate=$release.IndexOf('$subjects =')
 Assert ($gate -ge 0 -and $gate -lt $repair -and $repair -lt $allocate) 'Missing required preflight or retry-before-bump'
 Assert ($release.Contains('Sync-GithubRelease $repo $tag $env:CI_COMMIT_SHA')) 'New release does not require mirror'
 $ci=[IO.File]::ReadAllText((Join-Path $root '.gitlab-ci.yml'))
-Assert ($ci.Contains("'Release-CI.ps1'") -and $ci.Contains("'Release-Mirror.ps1'")) 'Release changes do not trigger release'
+$release = [regex]::Match($ci, '(?ms)^release:\r?\n.*?(?=^\w[\w-]*:|\z)').Value
+Assert ($release.Contains('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $NEXUS_PUBLISH_RELEASE == "1"') -and
+    $release.Contains('when: manual') -and $release.Contains('-File Release-CI.ps1')) 'Release requires an explicit manual publication request on the default branch'
 Write-Host 'PASS: required token, checksums, mirror state, idempotent verification, fail-closed conflicts and retry ordering.'
 
 # A GitLab release already exists but GitHub publication was interrupted.

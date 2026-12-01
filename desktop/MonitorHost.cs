@@ -19,10 +19,10 @@ internal sealed class MonitorHost(string root)
             if (await IsHealthyAsync()) return true;
             var setup = Path.Combine(_root, "Nexus.Setup.exe");
             var installed = File.Exists(setup);
-            var info = new ProcessStartInfo(installed ? setup : Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+            var info = new ProcessStartInfo(installed ? setup : "dotnet")
             { WorkingDirectory = _root, UseShellExecute = false, CreateNoWindow = true };
             string[] args = installed ? ["monitor", "start", _root] :
-                ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(_root, "Monitor.ps1"), "Start"];
+                ["run", "--project", Path.Combine(_root, "installer", "Nexus.Setup.csproj"), "--", "monitor", "start", _root];
             foreach (var arg in args) info.ArgumentList.Add(arg);
             using var child = Process.Start(info);
             if (child is null) return false;

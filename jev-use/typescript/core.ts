@@ -1,29 +1,20 @@
-/**
- * Runner primitives shared by every jev-use task: visual-region parsing,
- * candidate validation, and the mock chooser. Candidate sources are in
- * sources.ts and task specs in tasks.ts; the names re-exported below keep
- * existing imports from core.ts working.
- */
-import type { Candidate } from './sources.js';
+// Visual-region parsing, candidate validation and mock choice shared by the task runners.
+export type SourceKind = 'page' | 'visual' | 'ax';
 
-export type { Candidate } from './sources.js';
-export {
-  FIELD_NAME,
-  HISTORY_OUTCOMES,
-  REDACTED_TOKEN,
-  SUBMIT_IDS,
-  SUBMIT_NAME,
-  buildCandidates,
-  classify,
-  formState,
-  historyEntry,
-  redactToken,
-  visualSubmitRegion,
-  type FormState,
-  type HistoryEntry,
-  type Outcome,
-  type SubmitButtonState,
-} from './tasks.js';
+export type Candidate = Readonly<{
+  id: string;
+  description: string;
+  tool: string | null;
+  arguments: Readonly<Record<string, unknown>>;
+  captureId?: string;
+  screenshotReference?: string;
+  /** RFC #4268: the building source (absent for reserved candidates). */
+  source?: SourceKind;
+  /** The native snapshot an 'ax' candidate's element_token is bound to. */
+  snapshotId?: string;
+  /** Risk categories (see native.ts); absent means none. */
+  risk?: ReadonlySet<string>;
+}>;
 
 export type VisualDelivery = 'background' | 'foreground';
 

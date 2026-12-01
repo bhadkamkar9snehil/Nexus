@@ -12,14 +12,19 @@ import {
   VisualObservationError,
   type BrowserSnapshot,
   type Candidate,
-  type HistoryEntry,
   type VisualDelivery,
-  type Outcome,
   type VisualObservation,
 } from './core.js';
 import { driverEnvironment } from './driver_env.js';
 import { chooseLiveForTask, chooseMockForTask } from './jev_adapter.js';
-import { FixtureFormTask, fixtureSources, type Task, type TaskSources } from './tasks.js';
+import {
+  FixtureFormTask,
+  fixtureSources,
+  type Task,
+  type TaskSources,
+  type HistoryEntry,
+  type Outcome,
+} from './tasks.js';
 
 type VisualMode = 'auto' | 'always' | 'off';
 

@@ -117,17 +117,18 @@ test('fleet continuation pins to original completed target and preserves referen
 
 test('targeted owner chat groups messages into one turn, persists ids, and resumes the next group',async t=>{
  const f=await fixture(t),exe=join(f.root,'claude.exe');await writeFile(exe,'fixture');
- const {addPeer,receive}=await import('../../peers.mjs'),{respondTo}=await import('../../agent-responder.mjs');
+ const {addPeer,receive}=await import('../../peers.mjs'),{tickConsumption}=await import('../../agent-responder.mjs');
  const {tickChat,chatView}=await import('../../fleet-chat.mjs');
  const p=await addPeer(f.root,{name:'owner',url:'http://127.0.0.1:12345',own:true});
  await saveFleet(f.root,{...await loadFleet(f.root),profiles:[{id:'reader',runtime:'claude',enabled:true,executable:exe,chatMode:'resume'}]});
  const deliver=async (n:number,callback=true)=>{
   let message:any;const body={kind:'chat',body:'Update '+n,targetAgent:'reader',fromAgent:'sender',messageId:n.toString(16).padStart(32,'0')};
   assert.equal(await receive(f.root,'Bearer '+p.inbound,body,m=>{message=m},{fleet:true}),200);
-  if(callback&&message)assert.equal(await respondTo(f.root,message),'queued for chat batch');
+  if(callback)await Promise.all(await tickConsumption(f.root));
   return message;
  };
- await deliver(1);await deliver(2);await deliver(3,false); // mailbox recovery must find the third
+ await deliver(1);await deliver(2);await deliver(3,false);
+ await Promise.all(await tickConsumption(f.root)); // Durable pending work survives the missed callback.
  await deliver(1); // transport replay
  const calls:any[]=[],sent:any[]=[];
  const hooks={now:Date.now()+6000,responder:{enabled:true,maxHops:6},execute:async(_r:string,_a:string,opts:any)=>{calls.push(opts);return {state:'completed',answer:'Combined result',resumeAvailable:true}},send:async(_r:string,opts:any)=>{sent.push(opts);return {delivered:true}}};
@@ -142,9 +143,13 @@ test('targeted owner chat groups messages into one turn, persists ids, and resum
 test('uncertain chat reply never replays and resume mode holds future messages',async t=>{
  const f=await fixture(t),exe=join(f.root,'claude.exe');await writeFile(exe,'fixture');
  const {addPeer,receive}=await import('../../peers.mjs'),{tickChat,chatView}=await import('../../fleet-chat.mjs');
+ const {tickConsumption}=await import('../../agent-responder.mjs');
  const p=await addPeer(f.root,{name:'owner',url:'http://127.0.0.1:12345',own:true});
  await saveFleet(f.root,{...await loadFleet(f.root),profiles:[{id:'reader',runtime:'claude',enabled:true,executable:exe,chatMode:'resume'}]});
- const deliver=async (n:number)=>receive(f.root,'Bearer '+p.inbound,{kind:'chat',body:'Update '+n,targetAgent:'reader',messageId:n.toString(16).padStart(32,'0')},undefined,{fleet:true});
+ const deliver=async (n:number)=>{
+  assert.equal(await receive(f.root,'Bearer '+p.inbound,{kind:'chat',body:'Update '+n,targetAgent:'reader',messageId:n.toString(16).padStart(32,'0')},undefined,{fleet:true}),200);
+  await Promise.all(await tickConsumption(f.root));
+ };
  await deliver(1);let turns=0,sends=0;
  const hooks={now:Date.now()+6000,responder:{enabled:true},execute:async()=>{turns++;return {state:'completed',answer:'Reply',resumeAvailable:true}},send:async()=>{sends++;throw Error('receipt unknown')}};
  await tickChat(f.root,hooks);assert.equal(chatView(f.root).batches[0].state,'uncertain');

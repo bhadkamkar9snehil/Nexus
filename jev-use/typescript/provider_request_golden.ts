@@ -18,18 +18,20 @@ import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
 import {
-  SUBMIT_IDS,
-  buildCandidates,
   hasExecutableCandidate,
-  historyEntry,
   parseVisualRegions,
   validateChoice,
   type BrowserSnapshot,
   type Candidate,
-  type HistoryEntry,
   type VisualDelivery,
   type VisualObservation,
 } from './core.js';
+import {
+  SUBMIT_IDS,
+  buildCandidates,
+  historyEntry,
+  type HistoryEntry,
+} from './tasks.js';
 import { chooseWithTypeSafe } from './jev_adapter.js';
 
 export const GOLDEN = new URL(

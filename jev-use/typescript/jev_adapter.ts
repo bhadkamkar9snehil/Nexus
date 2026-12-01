@@ -3,7 +3,6 @@ import { choice, noul, TypeSafeClient } from '@typesafe-ai/sdk';
 import {
   chooseMock,
   type BrowserSnapshot,
-  type HistoryEntry,
   type Candidate,
   type VisualObservation,
 } from './core.js';
@@ -14,6 +13,7 @@ import {
   requirePage,
   type Task,
   type TaskSources,
+  type HistoryEntry,
 } from './tasks.js';
 
 type TypeSafeClientLike = Pick<TypeSafeClient, 'systemOne'>;

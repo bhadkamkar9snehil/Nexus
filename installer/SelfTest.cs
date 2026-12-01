@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text.Json;
 
 namespace Nexus.Installation;
 
@@ -19,6 +20,8 @@ internal static class SelfTest
         var args = Windows.Arguments("node.exe \"C:\\Program Files\\Nexus\\monitor.mjs\" extra");
         if (args is not ["node.exe", @"C:\Program Files\Nexus\monitor.mjs", "extra"]) throw new Exception("Windows argument parsing failed.");
         TestMonitorLifecycle();
+        TestSkillInstall();
+        TestRestartIdentity();
         RecoverySelfTest.Run();
         AutoUpdaterSelfTest.Run();
         using var process = Process.GetCurrentProcess();
@@ -57,10 +60,62 @@ internal static class SelfTest
         }
     }
 
+    private static void TestRestartIdentity()
+    {
+        var root = Directory.CreateTempSubdirectory("nexus-restart-test-").FullName;
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, "restarts"));
+            var id = Guid.NewGuid();
+            var file = Path.Combine(folder.FullName, $"{id:D}.json");
+            File.WriteAllText(file, JsonSerializer.Serialize(new
+                { pid = Environment.ProcessId, expected_name = "fixture", expected_start_time = "1", confirm = true, state = "preparing" }));
+            ApplicationRestart.RunAsync(root, root, id, _ => throw new Exception("Identity check must precede command-line access.")).GetAwaiter().GetResult();
+            using var state = JsonDocument.Parse(File.ReadAllText(file));
+            if (state.RootElement.GetProperty("state").GetString() != "failed" ||
+                state.RootElement.GetProperty("error").GetString() != "Process identity changed.")
+                throw new Exception("Restart did not refuse a stale process identity.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static void TestSkillInstall()
+    {
+        var root = Directory.CreateTempSubdirectory("nexus-skill-test-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, ".codex"));
+            var source = Path.Combine(root, "skills", "shared-harness");
+            Directory.CreateDirectory(Path.Combine(source, "references"));
+            File.WriteAllText(Path.Combine(source, "SKILL.md"), "initial");
+            File.WriteAllText(Path.Combine(source, "references", "tools.md"), "reference");
+            var destination = Path.Combine(root, ".codex", "skills", "shared-harness");
+            var installed = Path.Combine(destination, "SKILL.md");
+            Program.InstallSkill(root, "codex", update: false, profile: root);
+            File.WriteAllText(Path.Combine(source, "SKILL.md"), "updated");
+            Program.InstallSkill(root, "codex", update: false, profile: root);
+            if (File.ReadAllText(installed) != "initial") throw new Exception("Skill replaced without update.");
+            Program.InstallSkill(root, "codex", update: true, profile: root);
+            if (File.ReadAllText(installed) != "updated") throw new Exception("Managed skill did not refresh.");
+            File.Delete(Path.Combine(destination, ".harness-managed"));
+            File.WriteAllText(installed, "user-owned");
+            Program.InstallSkill(root, "codex", update: true, profile: root);
+            if (File.ReadAllText(installed) != "user-owned") throw new Exception("User-owned skill was replaced.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private static void TestMonitorLifecycle()
     {
         var testRoot = @"C:\Fixture\Nexus";
         var native = Path.Combine(testRoot, "Nexus.UpdateHelper.exe");
+        var daemon = Path.Combine(testRoot, @"runtime\uffsd.exe");
+        if (!MonitorInstallation.Matches("uffsd.exe", daemon, [], testRoot, true) ||
+            MonitorInstallation.Matches("uffsd.exe", daemon, [], testRoot, false) ||
+            MonitorInstallation.Matches("uffsd.exe", @"C:\Tools\uffs\uffsd.exe", [], testRoot, true) ||
+            MonitorInstallation.Matches("uffsd.exe", Path.Combine(testRoot, @"runtime-other\uffsd.exe"), [], testRoot, true) ||
+            MonitorInstallation.Matches("node.exe", @"C:\Tools\node.exe", ["node.exe", "server.js", Path.Combine(testRoot, "monitor.mjs")], testRoot, true))
+            throw new Exception("Takeover process scope regression.");
         if (MonitorInstallation.MonitorTaskRoot(native, ["task", "monitor-run"]) != testRoot ||
             MonitorInstallation.MonitorTaskRoot(native, ["task", "auto-update"]) is not null ||
             MonitorInstallation.MonitorTaskRoot("Nexus.UpdateHelper.exe", ["task", "monitor-run"]) is not null ||

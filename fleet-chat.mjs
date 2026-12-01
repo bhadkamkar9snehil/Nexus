@@ -34,15 +34,19 @@ export function enqueueChat(root,message,profile){
   return true;
  });
 }
+function replyState(receipt){
+ if(receipt?.delivered===true)return 'sent';
+ return ['queued','sending'].includes(receipt?.state)?'delivery_queued':'uncertain';
+}
 function reconcileReplies(root,recovery=false){
  if(!existsSync(file(root)))return;
  const rows=use(root,db=>db.prepare("SELECT * FROM batches WHERE state='delivery_queued'"+(recovery?" OR state='sending'":"")+" ORDER BY created LIMIT 100").all());
- for(const b of rows){const r=outboundStatus(root,'batch-reply-'+b.id);const state=r?.delivered?'sent':r&&['queued','sending'].includes(r.state)?'delivery_queued':'uncertain';if(state!==b.state)finish(root,b,state,{answer:b.answer,resume:b.resume_available===1,reason:state==='uncertain'?'Reply delivery not confirmed':null});}
+ for(const b of rows){const state=replyState(outboundStatus(root,'batch-reply-'+b.id));if(state!==b.state)finish(root,b,state,{answer:b.answer,resume:b.resume_available===1,reason:state==='uncertain'?'Reply delivery not confirmed':null});}
 }
 export function recoverChat(root){
  if(!existsSync(file(root)))return;
  reconcileReplies(root,true);
- use(root,db=>{db.exec("BEGIN IMMEDIATE; UPDATE batches SET state='uncertain',reason='Monitor restarted during execution' WHERE state='running'; UPDATE messages SET state='uncertain' WHERE batch_id IN (SELECT id FROM batches WHERE state='uncertain'); COMMIT;")});
+ use(root,db=>db.exec("UPDATE batches SET state='uncertain',reason='Monitor restarted during execution' WHERE state='running'"));
 }
 export function chatView(root){
  if(!existsSync(file(root)))return {queued:0,blocked:0,batches:[],waiting:[]};
@@ -82,11 +86,9 @@ async function select(root,{now,responder}){
  return null;
 }
 function finish(root,batch,state,{answer=null,reason=null,resume=false}={}){
- return use(root,db=>{db.exec('BEGIN IMMEDIATE');try{
-  db.prepare('UPDATE batches SET state=?,answer=?,reason=?,resume_available=? WHERE id=?').run(state,answer,reason,resume?1:0,batch.id);
-  db.prepare('UPDATE messages SET state=? WHERE batch_id=?').run(state,batch.id);
-  db.exec('COMMIT');
- }catch(e){db.exec('ROLLBACK');throw e}});
+ // Once attached, messages inherit execution state from their batch.
+ return use(root,db=>db.prepare('UPDATE batches SET state=?,answer=?,reason=?,resume_available=? WHERE id=?')
+  .run(state,answer,reason,resume?1:0,batch.id));
 }
 export async function tickChat(root,{now=Date.now(),responder,execute,send=sendMessage}={}){
  if(!responder||!execute)throw Error('Managed chat executor required');
@@ -99,11 +101,14 @@ export async function tickChat(root,{now=Date.now(),responder,execute,send=sendM
  if(result?.state!=='completed'||!answer.trim()){finish(root,b,'failed',{answer,reason:'Agent did not complete; message retained'});return b.id}
  try{
   finish(root,b,'sending',{answer,resume:result.resumeAvailable===true});
+  let state='sent';
   if(answer.trim()!=='NO_REPLY'){
    const peer=await getPeer(root,b.peer);if(!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false)throw Error('Peer grant changed');
-   const receipt=await send(root,{to:b.fromAgent?b.peer+'/'+b.fromAgent:b.peer,kind:'chat',subject:'Combined reply ('+b.group.length+' messages)',body:answer,fromAgent:b.agent,requestKey:'batch-reply-'+b.id,hop:Math.max(...b.group.map(m=>m.hop))+1});if(receipt?.delivered!==true&&!['queued','sending'].includes(receipt?.state))throw Error('Reply delivery not confirmed');if(receipt?.delivered!==true){finish(root,b,'delivery_queued',{answer,resume:result.resumeAvailable===true,reason:'Reply persisted for delivery'});await markRead(root,b.group.map(m=>m.mail_id)).catch(()=>{});return b.id;}
+   const receipt=await send(root,{to:b.fromAgent?b.peer+'/'+b.fromAgent:b.peer,kind:'chat',subject:'Combined reply ('+b.group.length+' messages)',body:answer,fromAgent:b.agent,requestKey:'batch-reply-'+b.id,hop:Math.max(...b.group.map(m=>m.hop))+1});
+   state=replyState(receipt);
+   if(state==='uncertain')throw Error('Reply delivery not confirmed');
   }
-  finish(root,b,'sent',{answer,resume:result.resumeAvailable===true});
+  finish(root,b,state,{answer,resume:result.resumeAvailable===true,reason:state==='delivery_queued'?'Reply persisted for delivery':null});
   await markRead(root,b.group.map(m=>m.mail_id)).catch(()=>{});
  }catch{finish(root,b,'uncertain',{answer,reason:'Reply not confirmed; no automatic replay'});}
  return b.id;

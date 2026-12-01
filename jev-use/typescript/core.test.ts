@@ -4,14 +4,16 @@ import test from 'node:test';
 import { TypeSafeClient } from '@typesafe-ai/sdk';
 
 import {
-  buildCandidates,
   chooseMock,
-  classify,
   hasExecutableCandidate,
   parseVisualRegions,
   validateChoice,
   type Candidate,
 } from './core.js';
+import {
+  buildCandidates,
+  classify,
+} from './tasks.js';
 import {
   backgroundRefusalCode,
   candidatesForStep,

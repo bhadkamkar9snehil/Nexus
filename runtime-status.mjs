@@ -7,12 +7,21 @@ const execute = promisify(execFile);
 const root = import.meta.dirname;
 const exists = async p => { try { await access(p); return true; } catch { return false; } };
 let previous = { at: performance.now(), cpu: process.cpuUsage() };
+async function windowsStatus() {
+  const setup = join(root, 'Nexus.Setup.exe');
+  const command = ['runtime-status', root];
+  const options = { windowsHide: true, timeout: 8000, maxBuffer: 65536 };
+  if (existsSync(setup)) return JSON.parse((await execute(setup, command, options)).stdout);
+  const project = join(root, 'installer/Nexus.Setup.csproj');
+  const { stdout } = await execute('dotnet', ['run', '--project', project, '--verbosity', 'quiet', '--', ...command], { ...options, timeout: 60000 });
+  return JSON.parse(stdout.trim().split(/\r?\n/).at(-1));
+}
+
 export async function runtimeStatus(inspect) {
   const checks = [];
   let system = {};
   try {
-    const { stdout } = await execute('powershell.exe', ['-NoProfile','-NonInteractive','-File',join(root,'Runtime-Status.ps1')], { windowsHide:true,timeout:8000,maxBuffer:65536 });
-    system = JSON.parse(stdout);
+    system = await windowsStatus();
   } catch { system.error = true; }
   const current = { at: performance.now(), cpu: process.cpuUsage() };
   const cpu = (current.cpu.user + current.cpu.system - previous.cpu.user - previous.cpu.system) / ((current.at - previous.at) * 1000) * 100;

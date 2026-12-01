@@ -38,7 +38,7 @@ Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-compu
 | Download | What it does |
 |---|---|
 | **Nexus-Harness-Setup-X.Y.Z-windows-x64.exe** | The one installer. A setup wizard installs the harness, runtimes, skills and the Nexus app, adds Start menu and optional desktop shortcuts with the Nexus icon, starts Nexus at sign-in, and registers Codex and Claude where found. |
-| **Deployment ZIP** | Advanced: run `Nexus.Setup.exe repair <installation-directory>` after extraction, or use `Setup.ps1 -EnrollKey` to set up and enroll a key. |
+| **Deployment ZIP** | Advanced: run `Nexus.Setup.exe repair <installation-directory>` after extraction, then enroll your key in Nexus Settings. |
 | **SHA256 files** | Checksums for the downloads. |
 
 ## Requirements
@@ -50,7 +50,7 @@ Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-compu
 
 Everything else (Node, Cua Driver, UFFS, ripgrep, npm dependencies) is bundled.
 
-Browser tasks that generate text or return written answers also need a text model. For a local model, install and start [Ollama for Windows](https://ollama.com/download/windows), then run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup-LocalText.ps1` from the Nexus installation folder. The first run downloads approximately 1 GB. Keep Ollama running when using those browser tasks. A ChatGPT Plus subscription does not provide this model. Jev decisions and answer checks still use the TypeSafe service.
+Browser tasks that generate text or return written answers also need a text model. For a local model, install and start [Ollama for Windows](https://ollama.com/download/windows), then run `.\Nexus.Setup.exe local-text "$PWD"` from the Nexus installation folder. The first run downloads approximately 1 GB. Keep Ollama running when using those browser tasks. A ChatGPT Plus subscription does not provide this model. Jev decisions and answer checks still use the TypeSafe service.
 
 ## Install with the wizard
 
@@ -70,7 +70,7 @@ When a same-user Nexus installation owns the monitor, the installer automaticall
 
 The Nexus window has a **Settings** screen. It shows the installation folder, saves or replaces the default TypeSafe key, and reruns harness and agent setup. Under **Keys for individual tools**, save a named key, choose a tool and assign the key; choose **Use default key** to remove an assignment. Saving an existing name replaces that key. Keys are encrypted for your Windows account and are never placed in command lines or logs. Reconnect agents after changing keys or assignments.
 
-The optional local text model is configured separately by `Setup-LocalText.ps1`. It creates `jev-browse\.env` without overwriting an existing file. If that file already exists, review its text-model settings before changing them. Environment variables take precedence. The local model may be slower and less reliable on complex pages; review returned information and verify browser actions.
+The optional local text model is configured separately with the native `local-text` command. It creates `jev-browse\.env` without overwriting an existing file. If that file already exists, review its text-model settings before changing them. Environment variables take precedence. The local model may be slower and less reliable on complex pages; review returned information and verify browser actions.
 
 ## Connect Codex and Claude Code
 
@@ -111,11 +111,11 @@ claude mcp add -s user shared_jev -- "$nexus\runtime\node.exe" "$nexus\jev-use\s
 claude mcp add -s user shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --socket '\\.\pipe\cua-driver'
 ```
 
-Inspect both entries again with `mcp get`, then restart or reconnect each agent so it discovers the current server. If setup stopped before completing monitor and skill setup, rerun `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -EnrollKey` from the harness folder and verify its output. This prompts for the key; omit `-EnrollKey` if it was already enrolled for this installation. Setup installs or refreshes its managed skill in existing .agents, .codex, and .claude profiles. To install a missing skill or refresh one managed by this installation:
+Inspect both entries again with `mcp get`, then reconnect each agent so it discovers the current server. If setup stopped before completing monitor and skill setup, run `.\Nexus.Setup.exe repair "$PWD"` from the harness folder. To enroll a missing key, run `.\Nexus.Setup.exe key-save "$PWD" computeruse_1` and enter it at the masked prompt. Setup installs or refreshes its managed skill in existing .agents, .codex, and .claude profiles. To manage that skill separately:
 
 ```powershell
-.\Install-Skills.ps1
-.\Install-Skills.ps1 -Update
+.\Nexus.Setup.exe skills "$PWD" install
+.\Nexus.Setup.exe skills "$PWD" update
 ```
 
 The update switch refuses to replace an unrelated or differently managed skill. Point agents to [AGENTS.md](AGENTS.md), [USAGE.md](USAGE.md), and the installed `shared-harness` skill; ask them to use `shared_jev` and `shared_cua` for supported tasks. Registration or a listed tool alone is not proof that the agent can perform an authenticated task.
@@ -125,26 +125,26 @@ The update switch refuses to replace an unrelated or differently managed skill. 
 From the installed `shared-computer-use` folder:
 
 ```powershell
-.\Harness.ps1 tools
-.\Harness.ps1 status
-.\Harness.ps1 call -Tool find_files -Arguments '{"pattern":"Harness.ps1","kind":"file","limit":10}'
-.\Monitor.ps1 Status
-.\Diagnose.ps1
+.\runtime\node.exe .\jev-use\cli.mjs tools
+.\runtime\node.exe .\jev-use\cli.mjs search_status
+.\runtime\node.exe .\jev-use\cli.mjs find_files '@find-files.json'
+.\Nexus.Setup.exe monitor status "$PWD"
+.\runtime\node.exe .\jev-use\cli.mjs doctor
 ```
 
-`tools` lists the live MCP catalog. `status` reports search readiness, not a completed search. The bounded `find_files` query should return an appropriate match on an indexed drive; inspect its status, coverage, truncation and errors. First use can take longer while UFFS starts. Search may legitimately be idle when not in use. An empty result does not prove a file is absent from an uncovered or stale index.
+`tools` lists the live MCP catalog. `search_status` reports search readiness, not a completed search. The bounded `find_files` query should return an appropriate match on an indexed drive; inspect its status, coverage, truncation and errors. First use can take longer while UFFS starts. Search may legitimately be idle when not in use. An empty result does not prove a file is absent from an uncovered or stale index.
 
-`Diagnose.ps1` checks the catalog, search status, Cua Driver and monitor, and reports whether the default key file exists without decrypting it. It does not authenticate to Jev or perform a UI action. After reconnecting, ask each agent to use a harmless `find_files` query and, where authorized, a bounded browser or Calculator task with an explicit expected result. Confirm the actual returned evidence. Authenticated Jev calls can consume API credit; a successful setup, green monitor, existing key or visible tool name is not an end-to-end test.
+`doctor` checks the catalog, search status, Cua Driver and monitor, and reports whether the default key file exists. It does not authenticate to Jev or perform a UI action. After reconnecting, ask each agent to use a harmless `find_files` query and, where authorized, a bounded browser or Calculator task with an explicit expected result. Confirm the actual returned evidence. Authenticated Jev calls can consume API credit; a successful setup, green monitor, existing key or visible tool name is not an end-to-end test.
 
 For other invocations, use the same implementation through the CLI:
 
 ```powershell
-.\Harness.ps1 call -Tool jev_browse -Arguments '@browser-task.json'
+.\runtime\node.exe .\jev-use\cli.mjs jev_browse '@browser-task.json'
 ```
 
-`call` takes the tool name and either inline JSON or `@file.json`; `Harness.ps1` handles Windows PowerShell 5.1 quote stripping itself, so no manual escaping is needed (quote `@file` so PowerShell does not treat it as splatting). `.\Harness.ps1 doctor` runs `Diagnose.ps1`.
+For the bounded file search above, save `{"pattern":"README.md","kind":"file","limit":10}` in `find-files.json`. Use a quoted `@file.json` for structured arguments from Windows PowerShell 5.1.
 
-If an agent reports `MCP error -32000: Connection closed`, the harness server exited at startup. The CLI now prints the server's own output and the cause; a credential that cannot be decrypted (a `computeruse_1.xml` copied from another Windows user or machine) no longer stops the server, it only disables Jev tools until `Set-ComputerUseKey.ps1` is run. The CLI starts its own server, so it does not prove that an agent's MCP registration or session is connected: reconnect the agent and confirm its `shared_jev` tools are listed and a `search_status` call succeeds. See [USAGE.md](USAGE.md) for the current inputs, examples, limits and expected outcomes.
+If an agent reports `MCP error -32000: Connection closed`, the harness server exited at startup. The CLI now prints the server's own output and the cause; a credential that cannot be decrypted (a `computeruse_1.xml` copied from another Windows user or machine) no longer stops the server, it only disables Jev tools until the key is re-enrolled in Nexus Settings. The CLI starts its own server, so it does not prove that an agent's MCP registration or session is connected: reconnect the agent and confirm its `shared_jev` tools are listed and a `search_status` call succeeds. See [USAGE.md](USAGE.md) for the current inputs, examples, limits and expected outcomes.
 
 ## Tools
 
@@ -241,15 +241,15 @@ flowchart LR
 
 The driver uses `\\.\pipe\cua-driver` in the interactive Windows session. Browser profiles and named sessions are local and separate from personal browser profiles. Named Playwright sessions have cross-process locks; `session_busy` means the session is in use, not permission to delete its lock. When an exact `jev_desktop` target is minimized, Nexus restores it without taking focus and continues; a visible window does not by itself prove the correct browser profile or authentication. Serialize desktop and legacy CDP requests across agents; their arbitration is not complete. Use an existing API for deterministic operations and Nexus tools for the supported computer-use and search tasks.
 
-`shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`): a client that implements it can list, verify and read `shared-harness` straight from the server, with nothing extra to install. `Install-Skills.ps1` copies the same skill into the existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp) for the protocol surface.
+`shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`). Clients that implement it can list, verify and read `shared-harness` straight from the server. The native `skills` command copies the same skill into existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp).
 
 ## Desktop app and background runtime
 
 Open **Nexus Harness** from the Windows Start menu. The installed interface opens only in the desktop app. From the harness folder, these commands check or start the background runtime:
 
 ```powershell
-.\Monitor.ps1 Status
-.\Harness.ps1 monitor
+.\Nexus.Setup.exe monitor status "$PWD"
+.\Nexus.Setup.exe monitor start "$PWD"
 ```
 
 The Command centre shows recorded calls, their traces, usage by tool and runtime checks. Agents & tools holds the capability catalog. The Command centre reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
@@ -287,10 +287,10 @@ Feature-branch pushes use the B19CL3PC runner for `validate-branch`. Newer pushe
 
 The screenshots show a particular local run; counts and health differ on each machine. [UI provenance](monitor-ui/PROVENANCE.md) describes the reused components.
 
-`SharedHarness-Monitor` starts the native windowless monitor supervisor at user sign-in. The supervisor restarts an unexpected server exit after three seconds. Monitor.ps1 is a compatibility entry point for the native controls. It supplies the local API, webhooks, peer mail and updates. Status checks continue to use the loopback API. An intentional stop suppresses recovery for that stop while preserving the next sign-in task:
+`SharedHarness-Monitor` starts the native windowless monitor supervisor at user sign-in. The supervisor restarts an unexpected server exit after three seconds. It supplies the local API, webhooks, peer mail and updates. Status checks continue to use the loopback API. An intentional stop suppresses recovery for that stop while preserving the next sign-in task:
 
 ```powershell
-.\Monitor.ps1 Stop
+.\Nexus.Setup.exe monitor stop "$PWD"
 ```
 
 The wizard copies the payload and calls the self-contained `Nexus.Setup.exe` for preflight and provisioning. The same helper handles Settings repair and packaged ZIP setup. It validates runtime checksums and the dependency lock, transfers only the verified monitor and processes, and checks Task Scheduler and the running monitor before reporting success. The interactive installer requests administrator approval if Windows denies access to a verified monitor task or the task belongs to another Windows user. Only takeover runs elevated. Setup still runs under the account that launched the installer. Silent upgrades report the privilege failure without displaying a prompt. If Windows denies takeover even with administrator approval, the previous owner can stop and remove their Nexus startup task before retrying. A responding monitor is not proof that a browser, search, desktop action or paid Jev request works. Its read-only server binds to loopback; the separate `map_files` review server has different behavior and port.
@@ -304,8 +304,8 @@ The default key is stored in `secrets\computeruse_1.xml`, encrypted with Windows
 Use Nexus Settings to save named keys and assign them to tools. As an alternative, optional per-tool aliases can be configured from PowerShell. Enroll each alias at a masked prompt:
 
 ```powershell
-.\Set-ComputerUseKey.ps1 -Alias browser_team
-.\Set-ComputerUseKey.ps1 -Alias decisions_team
+.\Nexus.Setup.exe key-save "$PWD" browser_team
+.\Nexus.Setup.exe key-save "$PWD" decisions_team
 ```
 
 Create `secrets\tool-keys.json` with aliases, never key values:
@@ -332,9 +332,9 @@ To roll back, choose an older release in **Versions**. A rollback turns off auto
 
 | Symptom | What to check |
 |---|---|
-| Desktop EXE says the monitor could not open | Run `.\Monitor.ps1 Status` from the harness folder, then `Start` if appropriate. Confirm `SharedHarness-Monitor` belongs to this installation and WebView2 Runtime is available. |
+| Desktop EXE says the monitor could not open | Run `.\Nexus.Setup.exe monitor status "$PWD"` from the harness folder, then use `monitor start` if appropriate. Confirm `SharedHarness-Monitor` belongs to this installation and WebView2 Runtime is available. |
 | Monitor is unavailable or startup times out | Inspect the task state, its last result and `monitor-error.log`. Another installation may own the task or port; preserve it until you decide how to migrate. |
-| Monitor runs outside its managed task | For the same installation, stop it with `.\Monitor.ps1 Stop`, then run `.\Monitor.ps1 InstallStartup`; inspect ownership first. |
+| Monitor runs outside its managed task | For the same installation, stop it with `.\Nexus.Setup.exe monitor stop "$PWD"`, then run `.\Nexus.Setup.exe monitor installstartup "$PWD"`; inspect ownership first. |
 | Codex or Claude cannot see a tool | Check `mcp get` for `shared_jev` and `shared_cua`, their launcher paths, the installed skill, and whether the agent has been reconnected. |
 | Setup stops on a missing Codex registration | Inspect the error and entries; the reported PowerShell `NativeCommandError` case and manual registration commands are described above. |
 | Jev key is missing or rejected | Enroll the key using the masked prompt and reconnect the MCP process. Key presence does not establish successful authentication. Never paste it into diagnostics. |
@@ -347,13 +347,13 @@ To roll back, choose an older release in **Versions**. A rollback turns off auto
 
 GitLab [Nexus Harness](http://10.2.6.112:8080/ssm/shared-computer-use) is the development upstream; its repository path remains `ssm/shared-computer-use`. A separate public source snapshot is available at [GitHub: Nexus](https://github.com/bhadkamkar9snehil/Nexus). GitLab runs CI; GitHub has no CI or automatic synchronization. Screenshot links are relative on both hosts.
 
-For source setup, install Git, Node 22 or later, npm, Codex and/or Claude, and the Windows prerequisites. Clone the repository to an ordinary folder outside AppData, then from the checkout:
+For source setup, install Git, the .NET 10 SDK, Node 22 or later, npm, Codex and/or Claude, and the Windows prerequisites. Clone the repository to an ordinary folder outside AppData, then from the checkout:
 
 ```powershell
-.\Install.ps1 -InstallDriver -InstallSearch -RegisterAgents
-.\Set-ComputerUseKey.ps1
-.\Install-Skills.ps1
-.\Monitor.ps1 InstallStartup
+dotnet run --project .\installer\Nexus.Setup.csproj -- source-install "$PWD" --driver --search --register
+dotnet run --project .\installer\Nexus.Setup.csproj -- key-save "$PWD" computeruse_1
+dotnet run --project .\installer\Nexus.Setup.csproj -- skills "$PWD" install
+dotnet run --project .\installer\Nexus.Setup.csproj -- monitor installstartup "$PWD"
 ```
 
 Source setup stages dependency restoration and preserves a conflicting existing `node_modules`. The same registration checks, reconnects and actual workflow verification apply. The source is not the deployment ZIP; it does not bundle all runtimes by itself.

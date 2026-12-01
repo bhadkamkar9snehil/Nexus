@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-import { REDACTED_TOKEN, parseVisualRegions, type VisualObservation } from './core.js';
+import {
+  parseVisualRegions,
+  type VisualObservation,
+} from './core.js';
 import { BrowserSemanticSource, VisualRegionSource, type CandidateSource } from './sources.js';
 import {
   FIXTURE_GOAL,
@@ -11,6 +14,7 @@ import {
   fixtureSources,
   type Task,
   type TaskSources,
+  REDACTED_TOKEN,
 } from './tasks.js';
 
 const load = (name: string) =>
