@@ -1,6 +1,6 @@
 param([switch]$Update)
 $ErrorActionPreference='Stop'
-foreach($agent in 'codex','claude'){
+foreach($agent in 'agents','codex','claude'){
     $parent=Join-Path $env:USERPROFILE ".$agent"
     if(-not(Test-Path -LiteralPath $parent)){Write-Output "$agent not detected; skill installation skipped.";continue}
     $destination=Join-Path $parent 'skills\shared-harness'

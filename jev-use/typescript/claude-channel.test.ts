@@ -7,8 +7,7 @@ import * as z from 'zod';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { emit } from '../../events.mjs';
-import { consumerConfig } from '../../peer-consumption.mjs';
-import { acceptInbound } from '../../peer-message-store.mjs';
+import {consumerConfig,acceptInbound} from '../../peer-message-store.mjs';
 
 const Any = z.object({}).passthrough();
 const dir = await mkdtemp(join(tmpdir(), 'nexus-channel-'));

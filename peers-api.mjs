@@ -1,7 +1,6 @@
 // JSON API behind the Peers page of the monitor UI (loopback only, same-origin requests with an X-Nexus header).
 import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, runTailscale, tailnet } from './peers-auto.mjs';
-import {consumerConfig,consumerList,consumptionView,remoteHistory,resolveConsumption} from './peer-consumption.mjs';
-import {storageHealth,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from './peer-message-store.mjs';
+import {consumerConfig,consumerList,consumptionView,remoteHistory,resolveConsumption,storageHealth,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from './peer-message-store.mjs';
 import { compactMailbox, listPeers, loadMailboxSettings, mailboxStats, mailboxSummary, markRead, readMailbox, removePeer, saveMailboxSettings, selfName, sendMessage, setPeer } from './peers.mjs';
 import { loadResponderConfig, saveResponderConfig, runFleetProfile } from './agent-responder.mjs';
 import { discoverSessions } from './sessions.mjs';

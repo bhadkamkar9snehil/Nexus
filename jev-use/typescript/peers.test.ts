@@ -4,6 +4,8 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addPeer, listPeers, markRead, readMailbox, receive, sendMessage, setPeer } from '../../peers.mjs';
+import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
+import { advanceClaim, claimMessage, consumerConfig, consumptionView } from '../../peer-message-store.mjs';
 
 async function pair() {
   const a = await mkdtemp(join(tmpdir(), 'nexus-a-'));
@@ -13,10 +15,7 @@ async function pair() {
   const aOnB = await addPeer(b, { name: 'snehil', url: 'http://a:8770', outbound: bOnA.inbound });
   await addPeer(a, { name: 'mahesh', url: 'http://b:8770', outbound: aOnB.inbound });
   // The "network": a fetch that hands the request to the other install's receiver.
-  const fetcher = async (_url: string, init: { headers: Record<string, string>; body: string }) => {
-    const status = await receive(b, init.headers.Authorization, JSON.parse(init.body), undefined);
-    return { ok: status === 200, status };
-  };
+  const fetcher = (_url: string, init: { headers: Record<string, string>; body: string }) => peerDelivery(b, init);
   return { a, b, fetcher: fetcher as unknown as typeof fetch };
 }
 
@@ -31,6 +30,16 @@ test('mail travels peer to peer and lands in the other mailbox', async () => {
   assert.equal((await readMailbox(a, { box: 'out' })).length, 1);
   await markRead(b, [inbox[0].id]);
   assert.equal((await readMailbox(b, { box: 'in', unread: true })).length, 0);
+
+  const agent = '@inbox', owner = 'test-owner';
+  const { token } = consumerConfig(b, { agent });
+  const claim = claimMessage(b, { agent, owner, token })?.claim;
+  assert.equal(claim?.recordId, inbox[0].id);
+  const ownership = { agent, owner, token, recordId: inbox[0].id };
+  assert.throws(() => advanceClaim(b, { ...ownership, generation: 0, action: 'processed', evidence: 'test_receipt' }), /stale/);
+  assert.equal(advanceClaim(b, { ...ownership, generation: 1, action: 'processed', evidence: 'test_receipt' }).state, 'processed');
+  assert.deepEqual(consumptionView(b, { recordId: inbox[0].id }).history?.map((receipt: { state: string }) => receipt.state),
+    ['accepted', 'stored', 'agent_claimed', 'processed']);
 });
 
 test('a switched-off peer or denied kind blocks sending and receiving', async () => {
@@ -38,10 +47,12 @@ test('a switched-off peer or denied kind blocks sending and receiving', async ()
   await setPeer(a, 'mahesh', { allow: { chat: false } });
   await assert.rejects(sendMessage(a, { to: 'mahesh', kind: 'chat', body: 'hi' }, fetcher), /not permitted/);
   await setPeer(a, 'mahesh', { enabled: false });
-  await assert.rejects(sendMessage(a, { to: 'mahesh', body: 'hi' }, fetcher), /switched off/);
+  await assert.rejects(sendMessage(a, { to: 'mahesh', body: 'hi' }, fetcher), /disabled/);
   await setPeer(a, 'mahesh', { enabled: true });
   await setPeer(b, 'snehil', { allow: { mail: false } });
-  await assert.rejects(sendMessage(a, { to: 'mahesh', body: 'hi' }, fetcher), /refused the message \(403\)/);
+  const refused = await sendMessage(a, { to: 'mahesh', body: 'hi' }, fetcher);
+  assert.equal(refused.state, 'failed');
+  assert.match(refused.lastError ?? '', /HTTP 403/);
   assert.deepEqual((await listPeers(a)).map(p => p.name), ['mahesh']);
 });
 

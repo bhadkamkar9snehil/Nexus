@@ -15,13 +15,13 @@ A state engine is a component that changes a durable or in-memory lifecycle, rat
 | Desktop host and connection lifecycle | desktop/MainWindow.xaml.cs, TrayIconHost.cs, NexusNotifications.cs, monitor-ui/app.tsx | Reuse status observations and subscriptions; local display state only. |
 | Peer pairing, credentials and transport selection | peers.mjs, peers-auto.mjs, peer-routes.mjs, relay-client.mjs, firewall.mjs | Preserve pairing identity and authorized routes; one normalized route observation, no new transport. |
 | Durable message identity, outbound queue, delivery | peer-message-store.mjs, peers.mjs | SQLite envelope/outbox and receipt records authoritative; keep retry/fencing/idempotency. |
-| Agent receipt, claims and replay | peer-consumption.mjs, peer-message-store.mjs, agent-responder.mjs | Same SQLite transaction boundary; eliminate competing execution claims, not receipt semantics. |
+| Agent receipt, claims and replay | peer-message-store.mjs owns SQLite transitions; agent-responder.mjs drives execution | The message insert, initial receipts, retention gaps and claim updates use the same storage module and transaction implementation. |
 | Event stream, subscriptions and wake | events.mjs, events-webhooks.mjs, webhook.mjs, webhook-config.mjs, nexus-hook.mjs, jev-use/channel.ts, events-extension.ts | Shared event sequence/cursor; provider adapters retain native semantics. |
 | Agent presence and observed session identity | sessions.mjs, nexus-hook.mjs, fleet-sessions.mjs, fleet.mjs | Distinguish actual provider session identity from display name, observation and managed resume grant. |
 | Managed fleet assignment | fleet-jobs.mjs, agent-responder.mjs, fleet-adapters.mjs | Existing fleet-jobs JSON records own assignment; do not add orchestration. |
 | Workflow dependencies/review/CI | fleet-workflows.mjs, fleet-handoff.mjs, fleet-ci-reader.mjs | Existing workflow step state is separate from job state; derive observations where possible. Deferred expansion. |
 | Issue factory and cron schedule | fleet-triggers.mjs, fleet-factory.mjs | Existing trigger ledger and external GitLab evidence; no competing schedule authority. Deferred expansion. |
-| Targeted chat batching and resume | fleet-chat.mjs, fleet-sessions.mjs, peer-consumption.mjs | Batch SQLite lifecycle and one-shot managed resume; reconcile duplicates without replaying uncertain execution. |
+| Targeted chat batching and resume | fleet-chat.mjs, fleet-sessions.mjs, peer-message-store.mjs | Batch SQLite lifecycle and one-shot managed resume; reconcile duplicates without replaying uncertain execution. |
 | Workspace ownership and leases | fleet-workspaces.mjs, fleet-resources.mjs | Preserve physical workspace lock and resource policy; don't merge unrelated authorities. |
 | Host, profile and account budgets | fleet.mjs, fleet-accounts.mjs, fleet-resources.mjs | One reported-token calculation already shared. Provider quota is distinct from local observed usage. |
 | Routing policy revision | fleet-policy.mjs, fleet-policy-replay.mjs, fleet-intelligence.mjs | Persist approved policy revision; reports and Jev rankings are advice, not execution authority. Deferred expansion. |
@@ -38,6 +38,17 @@ A state engine is a component that changes a durable or in-memory lifecycle, rat
 | Release publication (development only) | Release-CI.ps1, Release-Mirror.ps1, .gitlab-ci.yml | Manual owner-authorized publication, exact CI artifact identity; not a runtime engine. |
 
 The significant duplicate lifecycles are update/installer, monitor supervision, managed session/terminal projections, and overlapping message/job/step observations. These are different domains, not one global machine. The listed source surfaces also include derived projections and configuration for clarity; do not count them as independent durable engines. Historical deferred work stays preserved.
+
+## Transition boundaries for further reduction
+
+| Lifecycle | Transition evidence and ownership |
+|---|---|
+| Outbound delivery | SQLite owns queued → sending → delivered, retry or terminal disposition. A validated remote receipt establishes delivery. An ambiguous send retains uncertainty; a new claim must fence stale results. |
+| Inbound processing | The same SQLite owner records accepted → stored → notified or claimed → processed or failed. A lost started claim can become uncertain, and expired bodies can create a gap. Replay requires safe evidence and claims carry a generation. Remote receipt import verifies the history and appends only its unseen suffix. |
+| Fleet assignment | The job record owns dispatch intent and the execution result. Outbox delivery evidence updates the observed delivery state. A workflow step adds its own approval, review and CI evidence to the job outcome. |
+| Chat batch | The batch owns grouping and execution. The outbox owns the reply's delivery status. A restarted monitor can reconcile delivery through the stable reply key and must preserve the uncertainty of interrupted execution. |
+| Terminal task | The detached worker owns process identity, exit and output. The MCP status comes from the worker record and heartbeat. A stale heartbeat establishes loss of observation. |
+| Update and rollback | The native installer owns activation and recovery. Download verification, idle admission and post-install health determine which transitions can proceed; preserve the last verified recovery point. |
 
 ## First native reduction
 

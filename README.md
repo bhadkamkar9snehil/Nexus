@@ -111,7 +111,7 @@ claude mcp add -s user shared_jev -- "$nexus\runtime\node.exe" "$nexus\jev-use\s
 claude mcp add -s user shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --socket '\\.\pipe\cua-driver'
 ```
 
-Inspect both entries again with `mcp get`, then restart or reconnect each agent so it discovers the current server. If setup stopped before completing monitor and skill setup, rerun `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -EnrollKey` from the harness folder and verify its output. This prompts for the key; omit `-EnrollKey` if it was already enrolled for this installation. Setup installs the packaged skill when it detects each agent's profile folder. To install a missing skill or refresh one managed by this installation:
+Inspect both entries again with `mcp get`, then restart or reconnect each agent so it discovers the current server. If setup stopped before completing monitor and skill setup, rerun `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Setup.ps1 -EnrollKey` from the harness folder and verify its output. This prompts for the key; omit `-EnrollKey` if it was already enrolled for this installation. Setup installs or refreshes its managed skill in existing .agents, .codex, and .claude profiles. To install a missing skill or refresh one managed by this installation:
 
 ```powershell
 .\Install-Skills.ps1
@@ -241,7 +241,7 @@ flowchart LR
 
 The driver uses `\\.\pipe\cua-driver` in the interactive Windows session. Browser profiles and named sessions are local and separate from personal browser profiles. Named Playwright sessions have cross-process locks; `session_busy` means the session is in use, not permission to delete its lock. When an exact `jev_desktop` target is minimized, Nexus restores it without taking focus and continues; a visible window does not by itself prove the correct browser profile or authentication. Serialize desktop and legacy CDP requests across agents; their arbitration is not complete. Use an existing API for deterministic operations and Nexus tools for the supported computer-use and search tasks.
 
-`shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`): a client that implements it can list, verify and read `shared-harness` straight from the server, with nothing extra to install. `Install-Skills.ps1` still copies the same skill to Codex and Claude Code for hosts that do not. See [USAGE.md](USAGE.md#skills-over-mcp) for the protocol surface.
+`shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`): a client that implements it can list, verify and read `shared-harness` straight from the server, with nothing extra to install. `Install-Skills.ps1` copies the same skill into the existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp) for the protocol surface.
 
 ## Desktop app and background runtime
 

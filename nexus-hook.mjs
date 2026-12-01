@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readMailbox } from './peers.mjs';
-import {consumerIdentity,noticeRows,markNotified} from './peer-consumption.mjs';
+import {consumerIdentity,noticeRows,markNotified} from './peer-message-store.mjs';
 import { clip, readSession, saveSession } from './sessions.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));

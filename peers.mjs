@@ -1,7 +1,7 @@
 // Peer-to-peer connections between Nexus installations: no hub. Each side keeps the other's token and a per-peer
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {periodic} from './coordination-lock.mjs';
-import {dueReceipts,receiptForPeer,importPeerReceipt} from './peer-consumption.mjs';
+import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats} from './peer-message-store.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -12,7 +12,6 @@ import { candidates, cleanAddresses, routeOf, timeoutFor } from './peer-routes.m
 import { loadFleet, publicFleet, validAgentId } from './fleet.mjs';
 import { validateFleetMeta, cleanRemoteProfiles } from './fleet-wire.mjs';
 import {resolveMention} from './fleet-mentions.mjs';
-import {envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats} from './peer-message-store.mjs';
 
 const kinds = ['mail', 'chat'];
 const maxBody = 64 * 1024;

@@ -5,7 +5,7 @@
 import {periodic} from './coordination-lock.mjs';
 import { execFile, spawn } from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption} from './peer-consumption.mjs';
+import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption} from './peer-message-store.mjs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join,basename } from 'node:path';

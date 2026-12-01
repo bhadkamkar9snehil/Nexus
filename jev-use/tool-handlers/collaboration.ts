@@ -1,9 +1,8 @@
 import { networkInterfaces } from 'node:os';
 import {randomUUID} from 'node:crypto';
-import {consumerIdentity,claimMessage,advanceClaim,consumptionView,remoteHistory} from '../../peer-consumption.mjs';
+import {consumerIdentity,claimMessage,advanceClaim,consumptionView,remoteHistory,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from '../../peer-message-store.mjs';
 const consumerOwner=randomUUID();
 import { listPeers, addPeer, setPeer, removePeer, sendMessage, readMailbox, markRead } from '../../peers.mjs';
-import {outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from '../../peer-message-store.mjs';
 import { loadWebhookConfig, configureWebhooks } from '../../webhook-config.mjs';
 import { listEvents, pollEvents } from '../events-extension.js';
 import type { ToolRegistry } from '../tool-registry.js';

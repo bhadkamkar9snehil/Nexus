@@ -1,7 +1,7 @@
 import type { Server } from '@modelcontextprotocol/server';
 import { readEvents } from '../events.mjs';
 import { periodic } from '../coordination-lock.mjs';
-import {consumerIdentity,noticeRows,markNotified} from '../peer-consumption.mjs';
+import {consumerIdentity,noticeRows,markNotified} from '../peer-message-store.mjs';
 
 // Claude Code channel (research preview): a server that declares experimental['claude/channel'] can push
 // notifications/claude/channel into the session. Events come only from the monitor host, which already gates them

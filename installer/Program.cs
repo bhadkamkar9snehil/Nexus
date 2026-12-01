@@ -194,10 +194,18 @@ internal static class Program
                     await Require(tool, [.. prefix, .. command]);
                 }
             });
+        }
+        foreach (var agent in new[] { "agents", "codex", "claude" })
+        {
             await Optional($"{agent} skill", () =>
             {
                 var destination = Path.Combine(Profile, "." + agent, "skills", "shared-harness");
-                if (!Directory.Exists(Path.Combine(Profile, "." + agent)) || Directory.Exists(destination)) return Task.CompletedTask;
+                if (!Directory.Exists(Path.Combine(Profile, "." + agent))) return Task.CompletedTask;
+                var exists = Directory.Exists(destination);
+                var marker = Path.Combine(destination, ".harness-managed");
+                if (exists && (!File.Exists(marker) ||
+                    !string.Equals(File.ReadAllText(marker).Trim(), root, StringComparison.OrdinalIgnoreCase)))
+                    return Task.CompletedTask;
                 var source = Path.Combine(root, "skills", "shared-harness");
                 var staging = destination + "." + Guid.NewGuid().ToString("N");
                 Directory.CreateDirectory(Path.Combine(staging, "references"));
@@ -206,7 +214,13 @@ internal static class Program
                     File.Copy(Path.Combine(source, "SKILL.md"), Path.Combine(staging, "SKILL.md"));
                     File.Copy(Path.Combine(source, "references", "tools.md"), Path.Combine(staging, "references", "tools.md"));
                     File.WriteAllText(Path.Combine(staging, ".harness-managed"), root);
-                    Directory.Move(staging, destination);
+                    if (exists)
+                    {
+                        Directory.CreateDirectory(Path.Combine(destination, "references"));
+                        File.Move(Path.Combine(staging, "references", "tools.md"), Path.Combine(destination, "references", "tools.md"), overwrite: true);
+                        File.Move(Path.Combine(staging, "SKILL.md"), Path.Combine(destination, "SKILL.md"), overwrite: true);
+                    }
+                    else Directory.Move(staging, destination);
                 }
                 finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
                 return Task.CompletedTask;
