@@ -16,6 +16,7 @@ Follow the user’s scope and applicable project rules. Use a sufficient app API
 | Read, edit, or transfer a known file | Use the bounded file tools and verify the resulting content or digest. See [Files and transfers](references/tools.md#files-and-transfers). |
 | Read a public URL or an existing tab | Use `web_scrape` for public pages and `browser_read_page` for the current state of an existing named session. |
 | Interact with a website or Windows app | Use `jev_browse` or `jev_desktop` with an exact target, bounded goal, and observable end state. See [Browser and desktop](references/tools.md#browser-and-desktop). |
+| Prototype: act on a page with Puppeteer, agent-browser, Stagehand or UI-TARS, alone or in a chain | Use only when the tools above do not cover the task. See [Browser tools](references/browser-tools.md). |
 | Inspect connectivity | Use `network_probe` with explicit targets and minimum necessary scope. See [Network and processes](references/tools.md#network-and-processes). |
 | Run or inspect a durable command | Use the managed task and process tools. See [Network and processes](references/tools.md#network-and-processes). |
 | Rank candidates, interpret evidence, or inspect images | Prefer local evidence. Use bounded Jev judgment only for the unresolved decision with authorized inputs. See [Jev and visual evidence](references/tools.md#jev-and-visual-evidence). |
