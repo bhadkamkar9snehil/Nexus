@@ -148,7 +148,7 @@ try{
  assert.equal(await page.getByText('"project"',{exact:false}).count(),0); // never as raw JSON
  const listHeight=async()=>(await page.locator('aside[aria-label="Conversations"]').boundingBox()).height;
  const before=await listHeight();
- await page.getByRole('combobox',{name:'Message type'}).selectOption('mail');
+ assert.equal(await page.getByRole('combobox',{name:'Message type'}).count(),0);
  await page.getByRole('textbox',{name:'Subject'}).fill('Review complete');
  await page.getByRole('textbox',{name:'Message',exact:true}).fill('The demo board is approved.');
  await page.getByRole('button',{name:'Send',exact:true}).click();

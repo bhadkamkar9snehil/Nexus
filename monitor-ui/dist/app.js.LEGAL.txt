@@ -73,7 +73,9 @@ lucide-react/dist/esm/icons/chevron-left.js:
 lucide-react/dist/esm/icons/chevron-right.js:
 lucide-react/dist/esm/icons/clock-3.js:
 lucide-react/dist/esm/icons/code-xml.js:
+lucide-react/dist/esm/icons/compass.js:
 lucide-react/dist/esm/icons/copy.js:
+lucide-react/dist/esm/icons/diamond.js:
 lucide-react/dist/esm/icons/download.js:
 lucide-react/dist/esm/icons/external-link.js:
 lucide-react/dist/esm/icons/eye.js:
@@ -93,6 +95,7 @@ lucide-react/dist/esm/icons/rotate-ccw.js:
 lucide-react/dist/esm/icons/search.js:
 lucide-react/dist/esm/icons/settings-2.js:
 lucide-react/dist/esm/icons/settings.js:
+lucide-react/dist/esm/icons/sparkles.js:
 lucide-react/dist/esm/icons/sun.js:
 lucide-react/dist/esm/icons/trash-2.js:
 lucide-react/dist/esm/icons/user-round.js:

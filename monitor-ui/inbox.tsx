@@ -1,13 +1,44 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, Bot, Search, Settings2, UserRound } from 'lucide-react';
+import { ArrowLeft, Bot, Code2, Compass, Diamond, Search, Settings2, Sparkles, UserRound } from 'lucide-react';
 import { Button } from './upstream/button';
 import { cn } from './utils';
-import { Kind, Msg, Peer, Summary, api, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
+import { Msg, Peer, Summary, api, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
 import { RichMessage } from './rich-message';
 import {presentMessage,matchesMessage,deliveryLabel,stateLabel,MessageActions,GitEventBody,TaskMessageDetails,type MessageScope,type Presented} from './message-presentation';
 import {useWorkspace,WorkspaceInspector} from './agent-workspace';
 import {ExecutionView,relatedRuns} from './execution-flow';
 import type {Run} from './data';
+
+const agentMarks = [Bot, Diamond, Compass, Code2, Sparkles];
+const agentHues = [205, 315, 155, 260, 70];
+const runtimeMarks: Record<string, number> = {claude:1, hermes:2, codex:3, antigravity:4};
+
+function resolveHeaderProfile(messages: Msg[] | undefined, agents: { id: string; peer?: string; busy?: boolean; runtime?: string }[], activeName: string) {
+  let speakingProfile: string | undefined;
+  if (messages) {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.box === 'in' && (m.fromAgent || m.senderProfile)) {
+        speakingProfile = m.fromAgent ?? m.senderProfile;
+        break;
+      }
+    }
+  }
+  const activeProfiles = agents.filter(a => a.peer === activeName && a.busy);
+  const currentProfile = activeProfiles.find(a => a.id === speakingProfile) ?? (activeProfiles.length === 1 ? activeProfiles[0] : undefined);
+  return { profile: currentProfile?.id ?? speakingProfile, runtime: currentProfile?.runtime };
+}
+
+function AgentIdentity({profile,runtime}:{profile:string;runtime?:string}){
+ const key = (runtime ?? profile).toLowerCase();
+ const mark = Object.hasOwn(runtimeMarks,key) ? runtimeMarks[key] :
+  [...profile].reduce((hash,char)=>(hash*31+char.charCodeAt(0))>>>0,0)%agentMarks.length;
+ const Icon=agentMarks[mark];
+ return <span className="nw-profile" title={profile}>
+  <Icon size={14} aria-hidden="true" style={{color:`light-dark(oklch(.45 .13 ${agentHues[mark]}), oklch(.82 .12 ${agentHues[mark]}))`}}/>
+  <span className="truncate">{profile}</span>
+ </span>;
+}
 
 function useMessageControls(){
  const [messageQuery,setMessageQuery]=useState('');
@@ -39,6 +70,10 @@ function useThreadScroll(peer:string,newest:string|undefined,visible:boolean,fil
 }
 
 // A messaging page: the list and the thread fill the window, the thread scrolls inside, the composer stays put.
+function selectActivePeer(peers: Peer[], peer: string, hasInfo: boolean, ordered: Peer[]) {
+  return peers.find(p => p.name === peer) ?? (hasInfo && window.matchMedia('(min-width: 768px)').matches ? ordered[0] : undefined);
+}
+
 export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: string) => void;runs?:Run[] }) {
   const { info, error } = usePeerInfo('inbox');
   const work=useWorkspace();
@@ -59,9 +94,10 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   const byPeer = new Map(summaries.map(s => [s.peer, s]));
   const recent = (p: Peer) => byPeer.get(p.name)?.latest.at ?? 0;
   const ordered = [...peers].sort((a, b) => recent(b) - recent(a));
-  const active = peers.find(p => p.name === peer) ?? (info && window.matchMedia('(min-width: 768px)').matches ? ordered[0] : undefined);
+  const active = selectActivePeer(peers, peer, Boolean(info), ordered);
   const activeName = active?.paired ? active.name : '';
   const messages = activeName && thread?.peer === activeName ? thread.messages : undefined;
+  const headerIdentity = resolveHeaderProfile(messages, work.agents, activeName);
   const newest = messages?.at(-1)?.id;
   const {history,atBottom,jumpLatest,onScroll,resetScroll}=useThreadScroll(activeName,newest,view==='Chat'&&!showOutbox&&!showProcessing,scope+':'+agent+':'+messageQuery,mobileThread);
   useEffect(()=>{setAgent('');setScope('all');setMessageQuery('');V('Chat');TraceMessage('');resetScroll()},[activeName]);
@@ -133,14 +169,17 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
       {active ? <>
         <header className="nw-head">
           <Button size="icon-sm" variant="ghost" className="md:hidden" aria-label="Back to inbox" onClick={() => showMobileThread(false)}><ArrowLeft /></Button>
-          <h2 className="nw-title min-w-0 flex-1 truncate">{active.name}</h2>
+          <div className="nw-conversation-identity">
+            <h2 className="nw-title min-w-0 truncate">{active.name}</h2>
+            {headerIdentity.profile&&<AgentIdentity profile={headerIdentity.profile} runtime={headerIdentity.runtime}/>}
+          </div>
           <span className="nw-muted">{peerStatus(active)}</span><button className="nw-control" onClick={()=>setInspect(x=>!x)} aria-pressed={inspect}>{inspect?'Hide work':'Show work'}</button>
           <a href="#/peers" aria-label={`Settings for ${active.name}`} title="Device settings" className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground"><Settings2 className="size-4" aria-hidden="true" /></a>
         </header>
-        <div className="nf-tools nf-chat-modes"><div className="nw-tabs">{(['Chat','Flow','Timeline','Evidence'] as const).map(v=><button key={v} aria-current={view===v} onClick={()=>{V(v);TraceMessage('')}}>{v}</button>)}</div>{view!=='Chat'&&(traceMessage?<button onClick={()=>TraceMessage('')}>Show conversation operations</button>:<span className="nw-muted">All correlated operations</span>)}</div>
-        <div className="nw-toolbar chat-filterbar"><div className="nw-tabs chat-scopes">{([['all','All'],['important','Important '+importantCount],['saved','Saved '+savedCount],['chat','Chat'],['mail','Mail'],['events','Events'],['pending','Delivery issues']] as const).map(([s,label])=><button key={s} aria-current={scope===s} onClick={()=>{setScope(s);TraceMessage('')}}>{label}</button>)}</div><div className="chat-filter-controls"><input aria-label="Search messages" placeholder="Search messages" type="search" value={messageQuery} onChange={e=>{setMessageQuery(e.target.value);TraceMessage('')}}/><select aria-label="Filter conversation by agent" value={agent} onChange={e=>{setAgent(e.target.value);TraceMessage('')}}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div></div>
+        <div className="nf-tools nf-chat-modes"><div className="nw-tabs">{(['Chat','Flow','Timeline','Evidence'] as const).map(v=><button key={v} aria-current={view===v} onClick={()=>{V(v);TraceMessage('')}} >{v==='Chat'?'Messages':v}</button>)}</div>{view!=='Chat'&&(traceMessage?<button onClick={()=>TraceMessage('')}>Show conversation operations</button>:<span className="nw-muted">All correlated operations</span>)}</div>
+        <div className="nw-toolbar chat-filterbar"><div className="nw-tabs chat-scopes">{([['all','All'],['important','Important '+importantCount],['saved','Saved '+savedCount],['events','Events'],['pending','Delivery issues']] as const).map(([s,label])=><button key={s} aria-current={scope===s} onClick={()=>{setScope(s);TraceMessage('')}}>{label}</button>)}</div><div className="chat-filter-controls"><input aria-label="Search messages" placeholder="Search messages" type="search" value={messageQuery} onChange={e=>{setMessageQuery(e.target.value);TraceMessage('')}}/><select aria-label="Filter conversation by agent" value={agent} onChange={e=>{setAgent(e.target.value);TraceMessage('')}}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.senderProfile,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div></div>
         {(mailError||error)&&<p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-destructive">{mailError||error}</p>}
-        {view!=='Chat'&&<div className="nf-chat-execution">{view==='Evidence'&&<details className="nf-message-evidence"><summary>Message evidence ({traceMessages.length} messages)</summary>{traceMessages.map(m=><div className="nw-detail" key={m.id}><div className="nw-between nw-muted"><span>{m.fromAgent??(m.box==='out'?'You':active.name)}</span><time>{time(m.at)}</time></div><MessageContent m={m} d={presented.get(m.id)!}/></div>)}</details>}<ExecutionView runs={executionRuns} mode={view==='Flow'?'Flow':view==='Evidence'?'Evidence':'Timeline'}/></div>}
+        {view!=='Chat'&&<div className="nf-chat-execution">{view==='Evidence'&&<details className="nf-message-evidence"><summary>Message evidence ({traceMessages.length} messages)</summary>{traceMessages.map(m=><div className="nw-detail" key={m.id}><div className="nw-between nw-muted"><span>{m.fromAgent??m.senderProfile??(m.box==='out'?'You':active.name)}</span><time>{time(m.at)}</time></div><MessageContent m={m} d={presented.get(m.id)!}/></div>)}</details>}<ExecutionView runs={executionRuns} mode={view==='Flow'?'Flow':view==='Evidence'?'Evidence':'Timeline'}/></div>}
         <ConversationHistory visible={view==='Chat'} history={history} onScroll={onScroll} messages={messages} shown={shown} activeName={activeName} name={active.name} mailError={mailError} presented={presented} saved={saved} toggleSaved={toggleSaved} onTrace={id=>{TraceMessage(id);V('Timeline')}} onChange={()=>refreshMail(n=>n+1)}/>
         {view==='Chat'&&!atBottom&&<div className="chat-jump"><span>{shown?.length??0} messages in view</span><button onClick={jumpLatest}>Jump to latest</button></div>}
         {activeName && <Compose key={activeName} peer={active} agents={work.agents.filter(a=>a.peer===active.name&&a.enabled).map(a=>a.id)} selectedAgent={agent} onSent={() => refreshMail(n => n + 1)} />}
@@ -165,6 +204,8 @@ function sameAuthor(a:Msg,b:Msg,da:Presented,db:Presented){
 }
 function MessageAuthor({m,name,auto}:{m:Msg;name:string;auto:boolean}){
  const outgoing=m.box==='out';
+ const profile=m.fromAgent??m.senderProfile;
+ if(profile)return <><span className="nw-author"><AgentIdentity profile={profile} runtime={m.result?.runtime}/></span>{!outgoing&&<span>{name}</span>}</>;
  const automated=auto||Boolean(m.fromAgent);
  const author=outgoing?(automated?'Local agent':'You'):(m.fromAgent||name);
  const detail=outgoing?m.fromAgent: name;
@@ -181,7 +222,7 @@ function Message({m,d,name,onChange,grouped,onTrace,saved,toggleSaved}:{m:Msg;d:
  return <article aria-label={d.important?'Important message':undefined} title={m.messageId?'Message ID: '+m.messageId:undefined} className={cn('nw-message shrink-0 text-sm',grouped&&'nf-grouped',m.box==='out'?'nw-message-out':'nw-message-in',d.important&&'chat-important',d.tone)}>
   <header className="nw-message-meta">
    <MessageAuthor m={m} name={name} auto={auto}/>
-   {m.targetAgent&&<span>To {m.targetAgent}</span>}{m.kind==='mail'&&!m.result&&<span>Mail</span>}{auto&&<span>Auto-reply</span>}
+   {m.targetAgent&&<span>To {m.targetAgent}</span>}{auto&&<span>Auto-reply</span>}
    {outgoing&&m.deliveryState&&!d.deliveryIssue&&<span>{deliveryLabel(m)}</span>}
    {m.consumptionState&&<span title={m.consumptionEvidence??''}>Agent: {stateLabel(m.consumptionState)}</span>}
    {timestamp}{actions}
@@ -206,23 +247,23 @@ function DraftEditor({preview,body,disabled,change,send}:{preview:boolean;body:s
 function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:string[];selectedAgent:string;onSent: () => void }) {
   const [targets,setTargets]=useState<string[]>([]),[multi,setMulti]=useState(false);
   useEffect(()=>{setTargets(selectedAgent?[selectedAgent]:[]);setMulti(false)},[selectedAgent]);
-  const [kind, setKind] = useState<Kind>(peer.allow.chat ? 'chat' : 'mail');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [preview, setPreview] = useState(false);
   const [sending, setSending] = useState(false);
   const intent=useRef<{fingerprint:string;key:string;accepted:Set<string>}|null>(null);
   const [error, setError] = useState('');
-  const channel = peer.allow[kind] ? kind : peer.allow.chat ? 'chat' : 'mail';
-  const available = peer.enabled && peer.allow[channel];
+  const canTarget=peer.allow.chat&&(peer.own||peer.allow.fleet);
+  const available=peer.enabled&&(peer.allow.chat||peer.allow.mail);
+  const needsTarget=canTarget&&multi&&!targets.length;
 
   async function send() {
-    if (!available || sending || !body.trim()||channel==='chat'&&peer.own&&multi&&!targets.length) return;
+    if (!available||sending||!body.trim()||needsTarget) return;
     setSending(true);
     setError('');
     try {
-      const recipients=channel==='chat'&&peer.own&&targets.length?targets.map(t=>peer.name+'/'+t):[peer.name];
-      const message={kind:channel,subject:channel==='mail'?subject.trim():undefined,body:body.trim()};
+      const recipients=canTarget&&targets.length?targets.map(t=>peer.name+'/'+t):[peer.name];
+      const message={subject:subject.trim()||undefined,body:body.trim()};
       const fingerprint=JSON.stringify([recipients,message]);
       if(intent.current?.fingerprint!==fingerprint)intent.current={fingerprint,key:crypto.randomUUID(),accepted:new Set()};
       const batch=intent.current;
@@ -239,21 +280,17 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
   }
 
   return <form className="nw-composer" onSubmit={e => { e.preventDefault(); void send(); }}>
-    {!available && <p className="text-xs text-muted-foreground">{peer.enabled ? 'Chat and mail are turned off for this computer in Devices.' : 'This computer is turned off in Devices.'}</p>}
+    {!available && <p className="text-xs text-muted-foreground">{peer.enabled ? 'Messaging is turned off for this computer in Devices.' : 'This computer is turned off in Devices.'}</p>}
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     <div className="nw-compose-options">
-      <select aria-label="Message type" className="rounded-lg border bg-surface px-2 text-sm" value={channel} disabled={!available || sending}
-        onChange={e => setKind(e.target.value as Kind)}>
-        <option value="chat" disabled={!peer.allow.chat}>Chat</option><option value="mail" disabled={!peer.allow.mail}>Mail</option>
-      </select>
-      {channel==='chat'&&peer.own&&<><select aria-label="Send to agent" value={multi?'@multiple':targets[0]??''} disabled={sending} onChange={e=>{setMulti(e.target.value==='@multiple');setTargets(e.target.value==='@multiple'?[]:e.target.value?[e.target.value]:[])}}><option value="">Default responder</option>{[...new Set([...agents,...targets])].map(a=><option key={a}>{a}</option>)}{agents.length>1&&<option value="@multiple">Select multiple agents</option>}</select></>}
-      {channel === 'mail' && <input aria-label="Subject" className={field} placeholder="Subject" maxLength={200} disabled={!available || sending} value={subject} onChange={e => setSubject(e.target.value)} />}
+      {canTarget&&<select aria-label="Send to agent" value={multi?'@multiple':targets[0]??''} disabled={sending||!available} onChange={e=>{setMulti(e.target.value==='@multiple');setTargets(e.target.value==='@multiple'?[]:e.target.value?[e.target.value]:[])}}><option value="">Default responder</option>{[...new Set([...agents,...targets])].map(a=><option key={a}>{a}</option>)}{agents.length>1&&<option value="@multiple">Select multiple agents</option>}</select>}
+      <input aria-label="Subject" className={field} placeholder="Subject (optional)" maxLength={200} disabled={!available||sending} value={subject} onChange={e=>setSubject(e.target.value)} />
       <DraftPreviewButton preview={preview} disabled={!body.trim()} toggle={()=>setPreview(!preview)}/>
     </div>
-    {channel==='chat'&&peer.own&&multi&&<div className="nw-recipient-list">{agents.map(a=><label key={a}><input type="checkbox" checked={targets.includes(a)} disabled={sending} onChange={e=>setTargets(old=>e.target.checked?[...old,a].sort():old.filter(x=>x!==a))}/>{a}</label>)}<span className="nw-muted">{targets.length} separate messages</span></div>}
+    {canTarget&&multi&&<div className="nw-recipient-list">{agents.map(a=><label key={a}><input type="checkbox" checked={targets.includes(a)} disabled={sending} onChange={e=>setTargets(old=>e.target.checked?[...old,a].sort():old.filter(x=>x!==a))}/>{a}</label>)}<span className="nw-muted">{targets.length} separate messages</span></div>}
     <div className="nw-compose-input">
       <DraftEditor preview={preview} body={body} disabled={!available||sending} change={setBody} send={()=>void send()}/>
-      <Button type="submit" size="sm" className="nw-send" disabled={!available || sending || !body.trim()||channel==='chat'&&peer.own&&multi&&!targets.length}>{sending ? 'Sending…' : 'Send'}</Button>
+      <Button type="submit" size="sm" className="nw-send" disabled={!available||sending||!body.trim()||needsTarget}>{sending ? 'Sending…' : 'Send'}</Button>
     </div>
   </form>;
 }

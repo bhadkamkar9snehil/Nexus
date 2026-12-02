@@ -20,7 +20,7 @@ function use(root,fn){
 }
 const locked = (root, fn) => serialize(locks, file(root), fn);
 export function batchProfile(message,peer,fleet,responder){
- if(!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false||responder.enabled===false||message.kind!=='chat'||message.task||message.result||!message.targetAgent||message.mentionStatus&&message.mentionStatus!=='resolved'||(message.hop??0)>=(responder.maxHops??6))return null;
+ if(!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false||responder.enabled===false||message.kind!=='chat'||message.task||message.result||!message.targetAgent||message.mentionStatus&&message.mentionStatus!=='resolved')return null;
  return fleet.profiles.find(p=>p.id===message.targetAgent&&p.enabled&&['batch','resume'].includes(p.chatMode)&&p.chatSince>0&&message.at>=p.chatSince&&['claude','codex'].includes(p.runtime))??null;
 }
 export function hasChatHandoff(root,recordId){if(!existsSync(file(root)))return false;return use(root,db=>Boolean(db.prepare('SELECT 1 FROM messages WHERE mail_id=?').get(recordId)));}
@@ -65,8 +65,8 @@ async function select(root,{now,responder}){
  if(rows.active.length>=4)return null;
  for(const first of rows.queued){
   const p=profiles.find(p=>p.id===first.agent),peer=await getPeer(root,first.peer);
-  if(!p||!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false||first.hop>=(responder.maxHops??6)||first.at<p.chatSince||rows.active.some(r=>r.agent===p.id))continue;
-  const same=rows.queued.filter(r=>r.group_key===first.group_key&&r.at>=p.chatSince&&r.hop<(responder.maxHops??6)).slice(0,6);
+  if(!p||!peer?.own||!peer.enabled||!peer.allow?.chat||peer.responder?.enabled===false||first.at<p.chatSince||rows.active.some(r=>r.agent===p.id))continue;
+  const same=rows.queued.filter(r=>r.group_key===first.group_key&&r.at>=p.chatSince).slice(0,6);
   if(same.length<6&&now-first.at<5000)continue;
   const group=[];for(const m of same){if(prefix([...group,m]).length>p.maxPromptChars)break;group.push(m)}
   if(!group.length){use(root,db=>db.prepare("UPDATE messages SET state='blocked' WHERE id=?").run(first.id));continue;}

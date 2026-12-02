@@ -17,12 +17,12 @@ export function presentMessage(m:Msg){
  const deliveryIssue=pendingStates.has(m.deliveryState??'')||!!m.lastError;
  return {...description,important,deliveryIssue,tone:danger?'danger':warning||m.lastError?'warning':m.result?.state==='completed'||description.event?.status==='success'?'success':'neutral'};
 }
-export type MessageScope='all'|'important'|'saved'|'chat'|'mail'|'events'|'pending';
+export type MessageScope='all'|'important'|'saved'|'events'|'pending';
 export function matchesMessage(m:Msg,d:Presented,{scope,agent,query,saved}:{scope:MessageScope;agent:string;query:string;saved:Set<string>}){
- if(agent&&m.fromAgent!==agent&&m.targetAgent!==agent)return false;
- const matches={all:true,important:d.important||saved.has(m.id),saved:saved.has(m.id),chat:m.kind==='chat',mail:m.kind==='mail',events:!!d.event,pending:d.deliveryIssue};
+ if(agent&&m.fromAgent!==agent&&m.senderProfile!==agent&&m.targetAgent!==agent)return false;
+ const matches={all:true,important:d.important||saved.has(m.id),saved:saved.has(m.id),events:!!d.event,pending:d.deliveryIssue};
  if(!matches[scope])return false;
- return !query||[d.title,d.detail,m.body,m.fromAgent,m.targetAgent,m.messageId,m.task?.id,m.result?.id,m.lastError].join(' ').toLowerCase().includes(query);
+ return !query||[d.title,d.detail,m.body,m.fromAgent,m.senderProfile,m.targetAgent,m.messageId,m.task?.id,m.result?.id,m.lastError].join(' ').toLowerCase().includes(query);
 }
 export const stateLabel=(s:string)=>s.replaceAll('_',' ');
 export function deliveryLabel(m:Msg){

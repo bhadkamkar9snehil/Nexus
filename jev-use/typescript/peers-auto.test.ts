@@ -96,7 +96,7 @@ test('a pairing code pairs two computers once and carries the addresses', async 
   assert.deepEqual(await listPeers(await install('y')), []);
 });
 
-test('the agent responder answers chat from own devices, stops at NO_REPLY and the hop limit, and ignores everyone else', async () => {
+test('the agent responder answers enabled peers without a hop limit and stops at NO_REPLY', async () => {
   const root = await install('pc');
   await addPeer(root, { name: 'laptop', url: 'http://100.0.0.1:8770', outbound: 'o'.repeat(24), own: true });
   await addPeer(root, { name: 'stranger', url: 'http://10.0.0.9:8770', outbound: 'p'.repeat(24) });
@@ -119,13 +119,14 @@ test('the agent responder answers chat from own devices, stops at NO_REPLY and t
   assert.ok(!mateAllowed.some(t => /^(Write|Edit|Bash|mcp__.*__(create|update|delete|write))/.test(t)));
   assert.ok(mine[2].includes('mcp__gbrain__search') && mine[2].includes('mcp__gitlab__list_issues'));
   assert.equal(await respondTo(root, msg({ body: 'ok thanks!' }), { send }), 'finished');
-  assert.equal(await respondTo(root, msg({ hop: 3 }), { send }), 'hop limit reached');
+  assert.equal(await respondTo(root, msg({ hop: 40 }), { send }), 'replied');
+  assert.equal(sent.at(-1)?.hop,41);
   assert.equal(await respondTo(root, msg({ peer: 'stranger' }), { send }), 'replied'); // every connected peer is answered, not only own devices
   assert.equal(await respondTo(root, msg({ peer: 'nobody' }), { send }), 'peer is not an enabled chat peer');
   assert.equal(await respondTo(root, msg({ kind: 'mail' }), { send }), 'not a chat message');
   await writeFile(join(root, 'secrets', 'agent-responder.json'), JSON.stringify({ enabled: false }));
   assert.equal(await respondTo(root, msg({}), { send }), 'disabled');
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 3);
 });
 
 test('setPeer, getPeer and selfName behave', async () => {
@@ -150,7 +151,7 @@ test('quota stdout holds chat replies and unrelated diagnostics stay local', asy
   assert.deepEqual(sent, []);
   await writeFile(agent, "console.error('Cannot open report 429 for quota documentation'); process.exit(1)");
   assert.equal(await respondTo(root, {...message,id:'other-error'}, { send }), 'failed');
-  assert.deepEqual(sent, ['Agent execution failed. Check the responder diagnostics on the paired device.']);
+  assert.deepEqual(sent, []);
   await writeFile(agent, "console.log('Ready')");
   assert.equal(await respondTo(root, {...message,id:'after-reset'}, { send }), 'replied');
   assert.equal(sent.at(-1), 'Ready');

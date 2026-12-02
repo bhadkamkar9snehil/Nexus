@@ -178,24 +178,32 @@ const lastCompactAt=new Map();
 async function maybeCompact(root){const key=folder(root);if(Date.now()-(lastCompactAt.get(key)??0)>3600000){lastCompactAt.set(key,Date.now());await compactMailbox(root).catch(()=>{});}}
 
 function validate({ kind, subject, body, hop }) {
-  if (hop !== undefined && (!Number.isInteger(hop) || hop < 0 || hop > 20)) throw new Error('hop must be an integer 0-20');
+  if (hop !== undefined && (!Number.isSafeInteger(hop) || hop < 0)) throw new Error('hop must be a non-negative safe integer');
   if (!kinds.includes(kind)) throw new Error('kind must be mail or chat');
   if (typeof body !== 'string' || !body || body.length > maxBody) throw new Error('body required, at most 64 KB');
   if (subject !== undefined && (typeof subject !== 'string' || subject.length > 200)) throw new Error('subject at most 200 characters');
 }
 
-export async function sendMessage(root,{to,kind='mail',subject,body,hop,trace,parentSpanId,fromAgent,task,result,requestKey,queueOnly=false},fetcher=fetch){
+async function resolveSendTarget(root, to, kind) {
+  const address = String(to).split('/');
+  if (address.length > 2 || !address[0] || (address.length === 2 && !validAgentId(address[1]))) throw Error('Invalid agent address');
+  const peerName = address[0];
+  const peer = (await load(root)).peers.find(p => p.name === peerName);
+  const resolvedKind = kind === 'conversation' ? (address.length === 2 || peer?.allow?.chat ? 'chat' : 'mail') : kind;
+  return { to: peerName, targetAgent: address[1], hasTarget: address.length === 2, peer, kind: resolvedKind };
+}
+
+export async function sendMessage(root,{to,kind='mail',subject,body,hop,trace,parentSpanId,fromAgent,senderProfile,task,result,requestKey,queueOnly=false},fetcher=fetch){
+ const target=await resolveSendTarget(root,to,kind);
+ to=target.to; kind=target.kind;
  validate({kind,subject,body,hop});
- const address=String(to).split('/');
- if(address.length>2||!address[0]||(address.length===2&&!validAgentId(address[1])))throw Error('Invalid agent address');
- to=address[0];
- const fleet=address.length===2||fromAgent!==undefined||task!==undefined||result!==undefined;
- const meta=fleet?validateFleetMeta({kind,targetAgent:address[1],fromAgent,task,result}):{};
- const peer=(await load(root)).peers.find(p=>p.name===to);
- checkGrant(peer,kind,fleet);
+ if(senderProfile!==undefined&&!validAgentId(senderProfile))throw Error('Invalid sender profile');
+ const fleet=target.hasTarget||fromAgent!==undefined||task!==undefined||result!==undefined;
+ const meta=fleet?validateFleetMeta({kind,targetAgent:target.targetAgent,fromAgent,task,result}):{};
+ checkGrant(target.peer,kind,fleet);
  const logicalKey=task?'task-'+task.id:result?'result-'+result.id:null;
  const stableKey=logicalKey?'fleet-'+createHash('sha256').update(JSON.stringify([to,logicalKey])).digest('hex'):undefined;
- const reserved=reserveOutbound(root,{to,recipientKey:pairingKey(peer),deliveryKey:deliveryKey(peer),fleet,payload:envelope({kind,subject,body,hop,...meta},fleet),requestKey:requestKey??stableKey,trace:validTrace(trace)?trace:traceId(),parentSpanId});
+ const reserved=reserveOutbound(root,{to,recipientKey:pairingKey(target.peer),deliveryKey:deliveryKey(target.peer),fleet,payload:envelope({kind,subject,body,hop,senderProfile,...meta},fleet),requestKey:requestKey??stableKey,trace:validTrace(trace)?trace:traceId(),parentSpanId});
  if(reserved.receipt)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
  if(queueOnly)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
  const claim=claimOutbound(root,{id:reserved.message_id})[0];
@@ -335,6 +343,8 @@ export async function fetchPeerFleet(root,fetcher=fetch){
   }));
 }
 
+const senderProfileField = (payload) => (validAgentId(payload.senderProfile) ? { senderProfile: payload.senderProfile } : {});
+
 /** Handles legacy and versioned peer delivery; never interpret fleet metadata on the legacy endpoint. */
 export async function receive(root, authorization, payload, onMessage, {fleet=false,onReceipt,recordEvent=false}={}) {
   const peer=await authenticatedPeer(root,authorization);
@@ -360,7 +370,7 @@ export async function receive(root, authorization, payload, onMessage, {fleet=fa
   const offered = advertised.find(u => isRelayAddress(u) && u.startsWith('https://'));
   if (offered && !await relayAddress(root)) { await setupRelay(root, new URL(offered).origin); addressCache.at = 0; }
   const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,taskId:payload.task?.id??payload.result?.id,agentId:payload.targetAgent,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
-  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...meta,...(payload.hop===undefined?{}:{hop:payload.hop})};
+  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...meta,...senderProfileField(payload),...(payload.hop===undefined?{}:{hop:payload.hop})};
   let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});
   onReceipt?.(accepted.receipt);

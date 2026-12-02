@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-const browser=await chromium.launch({channel:'chrome',headless:true});
+const browser=await chromium.launch({channel:process.env.NEXUS_SMOKE_CHANNEL??'chrome',headless:true});
 const now=Date.now(), peer={name:'Workshop PC',url:'http://192.0.2.2:8770',enabled:true,paired:true,own:true,online:true,allow:{chat:true,mail:true},responder:{}};
 const base={box:'in',kind:'chat',read:true,fromAgent:'codex',at:now-60000};
 const records=[
@@ -11,7 +11,7 @@ const records=[
  {...base,id:'push',kind:'mail',subject:'GitLab push',body:JSON.stringify({kind:'push',project:'ssm/demo',title:'Push to dev'})},
  {...base,id:'pipeline',kind:'mail',subject:'GitLab pipeline',body:JSON.stringify({kind:'pipeline',project:'ssm/demo',title:'Pipeline #42 failed on dev',status:'failed',pipelineId:42,sha:'a'.repeat(40),jobs:[{name:'validate',status:'success'},{name:'package',status:'failed'}]})},
  {...base,id:'assignment',box:'out',fromAgent:undefined,task:{id:'test-job',kind:'code',project:'ssm/demo',acceptance:'Run tests and report outcomes.',effort:'high'},body:'Implement the requested UI changes.'},
- {...base,id:'auto',box:'out',hop:1,body:'Local automated acknowledgment.'},
+ {...base,id:'auto',box:'out',hop:1,fromAgent:undefined,senderProfile:'antigravity',body:'Local automated acknowledgment.'},
  {...base,id:'diagram',body:'## Message delivery\n\n**Nexus** routes the reply to the paired device.\n\n```mermaid\nflowchart LR\n  A[You] --> B[Paired agent]\n  B --> C[Reply]\n```'},
  {...base,id:'invalid-diagram',body:'```mermaid\ninvalid diagram syntax\n```'},
  {...base,id:'failed-delivery',box:'out',deliveryState:'uncertain',attempts:2,lastError:'Peer did not confirm receipt',body:'Check deployment.'},
@@ -42,13 +42,17 @@ try{
  });
  await page.goto('http://127.0.0.1:8769/?theme=light#/inbox/'+encodeURIComponent(peer.name));
  const log=page.getByRole('log',{name:'Messages'});await log.getByText('Final message to locate.').waitFor();
+ const conversation=page.locator('.nw-conversation-identity');
+ await conversation.getByRole('heading',{name:'Workshop PC'}).waitFor();
+ await conversation.getByText('codex',{exact:true}).waitFor();
  const incoming=log.locator('article').filter({hasText:'Routine status update.'});
  const outgoing=log.locator('article').filter({hasText:'Implement the requested UI changes.'});
  const automated=log.locator('article').filter({hasText:'Local automated acknowledgment.'});
  await outgoing.getByText('You',{exact:true}).waitFor();
  await incoming.getByText('codex',{exact:true}).waitFor();
  await incoming.getByText('Workshop PC',{exact:true}).waitFor();
- await automated.getByText('Local agent',{exact:true}).waitFor();
+ await automated.getByText('antigravity',{exact:true}).waitFor();
+ assert.notEqual(await incoming.locator('.nw-profile svg').getAttribute('style'),await automated.locator('.nw-profile svg').getAttribute('style'));
  assert.ok((await outgoing.boundingBox()).x>(await incoming.boundingBox()).x);
  const diagram=log.getByRole('img',{name:'Mermaid diagram'});
  await diagram.waitFor();
@@ -56,6 +60,8 @@ try{
  await log.getByText('This Mermaid diagram could not be rendered.').waitFor();
  await log.getByText('Diagram source',{exact:true}).first().click();
  const draft=page.getByRole('textbox',{name:'Message',exact:true});
+ assert.equal(await page.getByRole('combobox',{name:'Message type'}).count(),0);
+ await page.getByRole('textbox',{name:'Subject',exact:true}).waitFor();
  await draft.fill('**Draft only**');
  await page.getByRole('button',{name:'Preview Markdown'}).click();
  assert.equal(await page.getByRole('region',{name:'Message preview'}).locator('strong').textContent(),'Draft only');

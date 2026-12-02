@@ -80,7 +80,7 @@ export function DevicesView() {
       {info.peers.length ? <ScrollRegion className="relative" aria-label="Paired devices">
         <table className="w-full min-w-[46rem] text-left text-xs">
           <thead className="text-muted-foreground"><tr>
-            {['Computer', 'Status', 'Enabled', 'Mail', 'Chat', 'Auto-reply', 'Autonomy', 'Reply agent', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
+            {['Computer', 'Status', 'Enabled', 'Messaging', 'Auto-reply', 'Autonomy', 'Reply agent', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
           </tr></thead>
           <tbody>
             {info.peers.map(p => <tr key={p.name} className="border-b last:border-0">
@@ -90,9 +90,9 @@ export function DevicesView() {
               </th>
               <td className={cell}><Chip active={p.enabled && p.paired && p.online === true}>{peerStatus(p)}</Chip></td>
               <td className={cell}><input type="checkbox" role="switch" aria-label={`${p.name} enabled`} checked={p.enabled} disabled={busy} onChange={e => set(p, { enabled: e.target.checked })} /></td>
-              {(['mail', 'chat'] as const).map(kind => <td key={kind} className={cell}>
-                <input type="checkbox" aria-label={`${p.name} allow ${kind}`} checked={p.allow[kind]} disabled={busy} onChange={e => set(p, { allow: { [kind]: e.target.checked } })} />
-              </td>)}
+              <td className={cell}>
+                <input type="checkbox" role="switch" aria-label={`${p.name} allow messaging`} checked={p.allow.chat||p.allow.mail} disabled={busy} onChange={e => set(p, { allow: { chat:e.target.checked,mail:e.target.checked } })} />
+              </td>
               <td className={cell}><input type="checkbox" role="switch" aria-label={`${p.name} agent auto-reply`} checked={info.responder.enabled && p.responder?.enabled !== false}
                 disabled={busy || !info.responder.enabled} onChange={e => reply(p, { enabled: e.target.checked })} /></td>
               <td className={cell}>

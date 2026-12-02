@@ -8,6 +8,8 @@ import { listEvents, pollEvents } from '../events-extension.js';
 import type { ToolRegistry } from '../tool-registry.js';
 import type { ToolInvocation } from '../tool-context.js';
 
+const mailKind = (kind: unknown): string => (kind as string | undefined) ?? 'conversation';
+
 export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation>) {
   registry.bind('nexus_peers', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
@@ -53,7 +55,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
             return JSON.stringify({status:'done',receipt:advanceClaim(root,{...context,recordId:required('record_id'),generation:Number(args.generation),action:action==='complete'?'processed':action==='fail'?'failed':'renew',evidence:args.evidence_ref as string|undefined})});
           }
           if(credential&&['inbox','wait','mark_read'].includes(action))throw Error('Use the scoped consumption claim and receipt tools; human unread state is separate');
-          if (action === 'send') output = JSON.stringify({ status: 'done', ...await sendMessage(root, { to: required('to'), kind: args.kind as string | undefined, subject: args.subject as string | undefined, body: required('body', 64 * 1024),requestKey:args.request_key as string|undefined,queueOnly:true,trace:traceId,parentSpanId:spanId }) });
+          if (action === 'send') output = JSON.stringify({ status: 'done', ...await sendMessage(root, { to: required('to'), kind: mailKind(args.kind), subject: args.subject as string | undefined, body: required('body', 64 * 1024),requestKey:args.request_key as string|undefined,queueOnly:true,trace:traceId,parentSpanId:spanId }) });
           else if (action === 'wait') {
             // Realtime without protocol support: hold the call until a peer message is unread, then return it.
             const end = Date.now() + Math.min(Math.max((args.timeout_ms as number | undefined) ?? 30000, 1000), 55000);

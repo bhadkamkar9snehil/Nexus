@@ -67,8 +67,8 @@ function profile(value) {
     executable:value.executable || null, enabled:value.enabled === true, allowFull:value.allowFull === true,
     capabilities:[...new Set(capabilities)], priority:boundedInt(value.priority,50,0,100,'priority'),
     maxPromptChars:boundedInt(value.maxPromptChars,12000,200,60000,'prompt limit'),
-    maxDurationMs:boundedInt(value.maxDurationMs,300000,1000,900000,'duration limit'),
-    maxTurnsPerHour:boundedInt(value.maxTurnsPerHour,12,1,100,'hourly turn limit'),
+    maxDurationMs:null,
+    maxTurnsPerHour:null,
     maxReportedTokensPerHour:value.maxReportedTokensPerHour==null?null:boundedInt(value.maxReportedTokensPerHour,null,1,100000000,'hourly reported token limit') };
 }
 export function validateFleet(raw) {
@@ -165,6 +165,12 @@ export async function publicFleet(root,{config,own=true}={}){
   })));
 }
 // Estimated tokens are advisory, not a provider quota or measured consumption.
+const candidateTimeLimitMs = (maxDurationMs, deadline, now) => (
+  deadline === null ? (maxDurationMs ?? null) : Math.max(0, Math.min(maxDurationMs ?? Infinity, deadline - now))
+);
+
+const turnLimitReached = (c) => c.maxTurnsPerHour != null && c.recentTurns >= c.maxTurnsPerHour;
+
 export function routeFleet(candidates,request={},now=Date.now()){
   const kind=request.kind??'chat';
   if(!kinds.includes(kind))throw new Error('Invalid task kind');
@@ -192,14 +198,14 @@ export function routeFleet(candidates,request={},now=Date.now()){
     if(c.accountInvalid)reasons.push('account observation invalid');
     reasons.push(...accountExclusions(c.account,chars,now));
     if(c.sharedCooldownUntil>now)reasons.push('owner-peer shared account cooldown');
-    if(c.recentTurns>=c.maxTurnsPerHour)reasons.push('hourly Nexus turn limit');
+    if(turnLimitReached(c))reasons.push('hourly Nexus turn limit');
     if(chars>c.maxPromptChars)reasons.push('prompt exceeds configured limit');
     if(c.hostTokensRemaining!=null&&Math.ceil(chars/3)>c.hostTokensRemaining)reasons.push('estimated prompt exceeds host reported token budget');
     if(c.maxReportedTokensPerHour!=null){if(c.unknownUsageTurns>0)reasons.push('hourly token accounting incomplete');if((c.reportedTokens??0)+Math.ceil(chars/3)>c.maxReportedTokensPerHour)reasons.push('hourly reported token budget');}
     if(c.quota?.status==='reported'&&c.quota.remaining===0)reasons.push('provider quota exhausted');
     if(request.requireKnownQuota){if(c.quota?.status!=='reported')reasons.push('provider quota unknown');else if(!Number.isFinite(c.quota.observedAt)||c.quota.observedAt>now+60000||now-c.quota.observedAt>120000)reasons.push('provider quota observation stale');}
     if(deadline!==null&&(deadline<=now||deadline-now<1000))reasons.push('deadline expired');
-    const timeLimitMs=deadline===null?c.maxDurationMs:Math.max(0,Math.min(c.maxDurationMs,deadline-now));
+    const timeLimitMs=candidateTimeLimitMs(c.maxDurationMs,deadline,now);
     return {address:c.address,runtime:c.runtime,model:c.model,eligible:reasons.length===0,reasons,score:c.priority??0,timeLimitMs,medianDurationMs:c.medianDurationMs??null,medianTokens:c.medianTokens??null,quota:c.quota??{status:'unknown'}};
   }).sort((a,b)=>Number(b.eligible)-Number(a.eligible)||(strategy==='fastest'?(a.medianDurationMs??Infinity)-(b.medianDurationMs??Infinity):strategy==='lowest_tokens'?(a.medianTokens??Infinity)-(b.medianTokens??Infinity):0)||b.score-a.score||a.address.localeCompare(b.address));
   const preferred=request.target??request.policy?.preferredTarget??null;
@@ -235,7 +241,6 @@ export async function acquireFleetRun(root,p,{promptChars,timeoutMs}={}){
     }
     const usage=usageSummary(rows,p.id,start-3600000);
     if(usage.cooldownUntil>start)throw new Error('Recent provider block; local cooldown active');
-    if(usage.recentTurns>=p.maxTurnsPerHour)throw new Error('Hourly Nexus turn limit reached');
     if(p.maxReportedTokensPerHour!=null&&(usage.unknownUsageTurns>0||usage.reportedTokens+Math.ceil((promptChars??0)/3)>p.maxReportedTokensPerHour))throw new Error('Hourly token budget unavailable or exceeded');
     await mkdir(rootDir(root),{recursive:true});
     await appendFile(usagePath(root),JSON.stringify({id,agent:p.id,runtime:p.runtime,model:p.model,bucket:p.accountBucket??null,state:'started',at:start,promptChars,timeoutMs})+'\n');

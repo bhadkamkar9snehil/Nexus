@@ -13,7 +13,7 @@ export const validRequestKey=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{16,128}$/
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>[k,canonical(v[k])])):v;
 const hash=v=>createHash('sha256').update(JSON.stringify(canonical(v))).digest('hex');
-export const envelope=(m,fleet)=>({kind:m.kind,subject:m.subject,body:m.body,hop:m.hop,...(fleet?{targetAgent:m.targetAgent,fromAgent:m.fromAgent,task:m.task,result:m.result}:{})});
+export const envelope=(m,fleet)=>({kind:m.kind,subject:m.subject,body:m.body,hop:m.hop,...(m.senderProfile?{senderProfile:m.senderProfile}:{}),...(fleet?{targetAgent:m.targetAgent,fromAgent:m.fromAgent,task:m.task,result:m.result}:{})});
 export class MessageConflict extends Error{constructor(){super('Message identity or request key conflicts with the stored envelope');this.code='MESSAGE_CONFLICT';}}
 function transaction(db,fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}
 // The stable principal is bound to the authenticated pairing, not a display name or a claimed UUID.
