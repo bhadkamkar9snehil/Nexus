@@ -73,10 +73,15 @@ async function buildReadMcpConfig() {
   return { dir, mcpConfig };
 }
 
+const replyThreadMeta = (m) => ({ ...(m.thread ? { thread: m.thread } : {}), ...(m.project ? { project: m.project } : {}) });
+const matchesScope = (m, target) => (!target.thread || m.thread === target.thread) && (!target.project || m.project === target.project || m.task?.project === target.project);
+
 /** The earlier thread with this peer, oldest first: each run is a new agent session, so this is its only memory. */
 async function thread(root, message) {
-  const rows = (await Promise.all(['in', 'out'].map(box => readMailbox(root, { box, peer: message.peer, limit: 12 })))).flat();
-  return rows.filter(m => m.id !== message.id&&!['pending','queued','sending','failed','expired','cancelled','uncertain'].includes(m.deliveryState)).sort((a, b) => a.at - b.at).slice(-12)
+  const rows = (await Promise.all(['in', 'out'].map(box => readMailbox(root, { box, peer: message.peer, limit: message.thread || message.project ? 24 : 12 })))).flat();
+  const valid = rows.filter(m => m.id !== message.id && !['pending','queued','sending','failed','expired','cancelled','uncertain'].includes(m.deliveryState));
+  const scoped = (message.thread || message.project) ? valid.filter(m => matchesScope(m, message)) : valid;
+  return (scoped.length ? scoped : valid).sort((a, b) => a.at - b.at).slice(-12)
     .map(m => `[${new Date(m.at).toISOString()}] ${m.box === 'in' ? message.peer : 'you'}: ${m.body.slice(0, 1000)}`).join('\n');
 }
 
@@ -263,7 +268,7 @@ async function respondFleet(root,message,peer,config,fleet,{send,span,log}){
       receipt=await sendFleetResult(root,message,selected,result,send,{trace:span.traceId,parentSpanId:span.spanId});
     }else if(shouldReply(result)){
       const extended=message.targetAgent||message.fromAgent;
-      receipt=await send(root,{to:message.fromAgent?message.peer+'/'+message.fromAgent:message.peer,kind:'chat',subject:('re: '+(message.subject??'')).slice(0,200),body:result.answer.slice(0,60000),requestKey:'reply-'+message.id,hop:(message.hop??0)+1,...(extended?{fromAgent:selected}:{}),trace:span.traceId,parentSpanId:span.spanId});
+      receipt=await send(root,{to:message.fromAgent?message.peer+'/'+message.fromAgent:message.peer,kind:'chat',subject:('re: '+(message.subject??'')).slice(0,200),...replyThreadMeta(message),body:result.answer.slice(0,60000),requestKey:'reply-'+message.id,hop:(message.hop??0)+1,...(extended?{fromAgent:selected}:{}),trace:span.traceId,parentSpanId:span.spanId});
     }
     const outcome=!receipt?'finished':receipt.delivered?'replied':['queued','sending'].includes(receipt.state)?'reply_queued':'transport_error';
     span.finish(outcome==='transport_error'?'error':result.state==='completed'?'passed':result.state==='blocked'?'blocked':'error',result.state==='completed'?outcome:'agent_error',{executionMs:result.executionMs,responder:result.runtime});
@@ -365,7 +370,7 @@ export async function respondTo(root, message, { log = () => {}, send = sendMess
     executionMs = performance.now() - started;
     const answer = result.out;
     if (result.error || isNoReply(answer))return finishSilentReply(span,result,{queueMs,executionMs,responder},log);
-    const receipt=await send(root, { to: message.peer, kind: 'chat', subject: ('re: ' + (message.subject ?? '')).slice(0, 200), body: answer.slice(0, 60_000), requestKey:'reply-'+message.id,hop: hop + 1,senderProfile,trace:span.traceId,parentSpanId:span.spanId });
+    const receipt=await send(root, { to: message.peer, kind: 'chat', subject: ('re: ' + (message.subject ?? '')).slice(0, 200), ...replyThreadMeta(message), body: answer.slice(0, 60_000), requestKey:'reply-'+message.id,hop: hop + 1,senderProfile,trace:span.traceId,parentSpanId:span.spanId });
     return finishLegacyReply(span, result, receipt, answer, { queueMs, executionMs, responder });
     } finally { if (mcpHolder) await rm(mcpHolder.dir, { recursive: true, force: true }); }
   }).catch((error) => { span.finish('error', 'responder_error', { queueMs, executionMs, responder }); log('Agent responder: ' + error.message); return 'error'; });

@@ -67,7 +67,7 @@ export async function startWebhook(root, options = {}) {
     }
     if (req.method === 'POST' && (req.url === '/peer/message'||req.url==='/peer/agent-message')) {
       let size = 0; const chunks = [];
-      req.on('data', (c) => { size += c.length; if (size > 128 * 1024) req.destroy(); else chunks.push(c); });
+      req.on('data', (c) => { size += c.length; if (size > 180 * 1024) req.destroy(); else chunks.push(c); });
       req.on('end', async () => {
         try {
           const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));

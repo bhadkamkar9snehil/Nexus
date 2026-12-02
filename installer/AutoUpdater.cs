@@ -30,9 +30,27 @@ internal static partial class AutoUpdater
     [GeneratedRegex(@"^v?\d+\.\d+\.\d+$")]
     private static partial Regex SafeVersionRegex();
 
-    internal static async Task<int> RunAsync(string[] args, string logsFolder)
+    private sealed record CliOptions(
+        bool InstallMode,
+        bool QueueMode,
+        bool DryRun,
+        bool NoRecovery,
+        string? File,
+        string? InstallRoot,
+        string? ExpectedSha256,
+        string? Version,
+        string? ReleasesJson,
+        string? RunsJson,
+        string? InstalledVersion,
+        int? IdleSeconds);
+
+    private static string RequireArg(string[] args, ref int index, string option) =>
+        index + 1 < args.Length ? args[++index] : throw new ArgumentException($"Missing value for {option}");
+
+    private static CliOptions ParseArgs(string[] args)
     {
         var installMode = false;
+        var queueMode = false;
         var dryRun = false;
         var noRecovery = false;
         string? file = null;
@@ -49,37 +67,72 @@ internal static partial class AutoUpdater
             switch (args[i])
             {
                 case "--install": installMode = true; break;
+                case "--queue": queueMode = true; break;
                 case "--dry-run": dryRun = true; break;
                 case "--no-recovery": noRecovery = true; break;
                 case "--current-user": break; // accepted from an older scheduled task; there is only one kind of install
-                case "--file" when i + 1 < args.Length: file = args[++i]; break;
-                case "--root" when i + 1 < args.Length: installRoot = args[++i]; break;
-                case "--sha256" when i + 1 < args.Length: expectedSha256 = args[++i]; break;
-                case "--version" when i + 1 < args.Length: version = args[++i]; break;
-                case "--releases-json" when i + 1 < args.Length: releasesJson = args[++i]; break;
-                case "--runs-json" when i + 1 < args.Length: runsJson = args[++i]; break;
-                case "--installed-version" when i + 1 < args.Length: installedVersion = args[++i]; break;
-                case "--idle-seconds" when i + 1 < args.Length && int.TryParse(args[++i], out var parsedIdle): idleSeconds = parsedIdle; break;
+                case "--file": file = RequireArg(args, ref i, "--file"); break;
+                case "--root": installRoot = RequireArg(args, ref i, "--root"); break;
+                case "--sha256": expectedSha256 = RequireArg(args, ref i, "--sha256"); break;
+                case "--version": version = RequireArg(args, ref i, "--version"); break;
+                case "--releases-json": releasesJson = RequireArg(args, ref i, "--releases-json"); break;
+                case "--runs-json": runsJson = RequireArg(args, ref i, "--runs-json"); break;
+                case "--installed-version": installedVersion = RequireArg(args, ref i, "--installed-version"); break;
+                case "--idle-seconds":
+                    if (int.TryParse(RequireArg(args, ref i, "--idle-seconds"), out var parsedIdle)) idleSeconds = parsedIdle;
+                    break;
                 default: throw new ArgumentException($"Unknown auto-update option: {args[i]}");
             }
         }
 
+        return new CliOptions(installMode, queueMode, dryRun, noRecovery, file, installRoot, expectedSha256, version, releasesJson, runsJson, installedVersion, idleSeconds);
+    }
+
+    private static async Task<int> QueueRequestedUpdateAsync(string root, string logsFolder, string logFile, CliOptions options)
+    {
+        if (InstallerRunning()) return 1;
+        var registration = UpdateState.SelectInstallation(root);
+        var validTarget = options.Version is not null &&
+            SafeVersionRegex().IsMatch(options.Version) &&
+            Version.TryParse(options.Version.TrimStart('v'), out var target);
+        if (!validTarget || !registration.Matches(root) || registration.Version is null)
+            throw new InvalidOperationException("The selected installer is not staged for this Nexus installation.");
+
+        var validHash = options.ExpectedSha256 is { Length: 64 } && options.ExpectedSha256.All(Uri.IsHexDigit);
+        var expectedPath = Path.Combine(logsFolder, "staged", $"Nexus-Harness-Setup-{Version.Parse(options.Version!.TrimStart('v'))}-windows-x64.exe");
+        if (!validHash || options.File is null || !Path.GetFullPath(options.File).Equals(expectedPath, StringComparison.OrdinalIgnoreCase) || !File.Exists(options.File))
+            throw new InvalidOperationException("The selected installer is not staged for this Nexus installation.");
+
+        await UpdateState.BackupSecretsAsync(root, logsFolder, registration.Version);
+        if (Version.TryParse(registration.Version, out var current) && Version.Parse(options.Version.TrimStart('v')) < current)
+            UpdateState.SaveAutoUpdate(logsFolder, false);
+        QueueInstall(root, logsFolder, Path.GetFullPath(options.File), options.Version, options.ExpectedSha256!);
+        Log(logFile, $"Starting the requested update from {registration.Version} to {options.Version}");
+        return 0;
+    }
+
+    internal static async Task<int> RunAsync(string[] args, string logsFolder)
+    {
+        var options = ParseArgs(args);
         Directory.CreateDirectory(logsFolder);
         var logFile = Path.Combine(logsFolder, "auto-update.log");
-        var root = SetupPath.Normalize(installRoot ?? AppContext.BaseDirectory);
+        var root = SetupPath.Normalize(options.InstallRoot ?? AppContext.BaseDirectory);
 
-        if (installMode)
-            return await ExecuteInstallAsync(root, logsFolder, logFile, file, version, noRecovery, expectedSha256);
+        if (options.InstallMode)
+            return await ExecuteInstallAsync(root, logsFolder, logFile, options.File, options.Version, options.NoRecovery, options.ExpectedSha256);
 
-        if (dryRun)
-            return await CheckAndScheduleAsync(root, logsFolder, logFile, true, releasesJson, runsJson, installedVersion, idleSeconds);
+        if (options.DryRun)
+            return await CheckAndScheduleAsync(root, logsFolder, logFile, true, options.ReleasesJson, options.RunsJson, options.InstalledVersion, options.IdleSeconds);
+
         FileStream checkLock;
         try { checkLock = new FileStream(Path.Combine(logsFolder, "auto-update-check.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
-        catch (IOException) { return 0; }
+        catch (IOException) { return options.QueueMode ? 1 : 0; }
         using (checkLock)
         {
-            if (InstallTaskActive()) return 0;
-            return await CheckAndScheduleAsync(root, logsFolder, logFile, false, releasesJson, runsJson, installedVersion, idleSeconds);
+            if (InstallTaskActive()) return options.QueueMode ? 1 : 0;
+            if (options.QueueMode)
+                return await QueueRequestedUpdateAsync(root, logsFolder, logFile, options);
+            return await CheckAndScheduleAsync(root, logsFolder, logFile, false, options.ReleasesJson, options.RunsJson, options.InstalledVersion, options.IdleSeconds);
         }
     }
 
@@ -237,24 +290,16 @@ internal static partial class AutoUpdater
         if (FailedRecently(logsFolder, latest.Tag))
             return Done(dryRun, "wait", "this version failed or was declined within the last day; use Update now to retry", new JsonObject { ["latest"] = latest.Tag });
 
-        if (Process.GetProcesses().Any(p => p.ProcessName.StartsWith("Nexus-Harness-Setup", StringComparison.OrdinalIgnoreCase)))
+        if (InstallerRunning())
             return Done(dryRun, "wait", "an installer is already running");
 
         if (dryRun) return Done(dryRun, "install", "quiet moment", new JsonObject { ["latest"] = latest.Tag, ["installed"] = installed });
 
         await UpdateState.BackupSecretsAsync(root, logsFolder, installed);
 
-        var arguments = $"auto-update --install --file \"{staged}\" --version {latest.Tag} --sha256 {latest.Sha256} --root \"{root.TrimEnd('\\')}\"";
         try
         {
-            // Setup shuts down whatever runs a file it replaces, so the helper that waits for it runs from a copy
-            // outside the installation. Without this it died mid-update and left no receipt.
-            var helperDir = Path.Combine(logsFolder, "update-helper");
-            Directory.CreateDirectory(helperDir);
-            var helperExe = Path.Combine(helperDir, "Nexus.UpdateHelper.exe");
-            // The Windows-subsystem apphost does not open a console in the interactive session.
-            File.Copy(Path.Combine(root, "Nexus.UpdateHelper.exe"), helperExe, overwrite: true);
-            ScheduleAndStartInstallTask(helperExe, arguments, helperDir);
+            QueueInstall(root, logsFolder, staged, latest.Tag, latest.Sha256);
         }
         catch (Exception ex)
         {
@@ -263,6 +308,20 @@ internal static partial class AutoUpdater
         }
         Log(logFile, $"Starting the update from {installed} to {latest.Tag}");
         return 0;
+    }
+
+    private static bool InstallerRunning() => Process.GetProcesses().Any(
+        process => process.ProcessName.StartsWith("Nexus-Harness-Setup", StringComparison.OrdinalIgnoreCase));
+
+    private static void QueueInstall(string root, string logsFolder, string file, string version, string sha256)
+    {
+        // Setup can close the desktop and monitor, so the helper must run outside the installation.
+        var helperDir = Path.Combine(logsFolder, "update-helper");
+        Directory.CreateDirectory(helperDir);
+        var helperExe = Path.Combine(helperDir, "Nexus.UpdateHelper.exe");
+        File.Copy(Path.Combine(root, "Nexus.UpdateHelper.exe"), helperExe, overwrite: true);
+        var arguments = $"auto-update --install --file \"{file}\" --version {version} --sha256 {sha256} --root \"{root.TrimEnd('\\')}\"";
+        ScheduleAndStartInstallTask(helperExe, arguments, helperDir);
     }
 
     // Always created and run with normal rights, so the monitor can always replace it. Only Setup itself is elevated.
@@ -352,6 +411,7 @@ internal static partial class AutoUpdater
         var resultCode = 1;
         var installerExitCode = -1;
         var monitorReady = false;
+        var installerStarted = false;
         var recovery = new UpdateRecovery(root, logsFolder, noRecovery, message => Log(logFile, message));
 
         try
@@ -368,7 +428,7 @@ internal static partial class AutoUpdater
                 !string.Equals(await UpdateState.FileSha256Async(file), expectedSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("The staged installer no longer matches the published checksum.");
 
-            await recovery.CaptureAsync();
+            recovery.Capture();
             Log(logFile, $"Installing {version}; installer diagnostic log: {installerLog}");
             // One kind of install: Setup requires administrator rights and raises the UAC request itself.
             var start = new ProcessStartInfo(file)
@@ -380,6 +440,7 @@ internal static partial class AutoUpdater
                 start.ArgumentList.Add(arg);
 
             using var proc = Process.Start(start) ?? throw new InvalidOperationException("Could not start the Nexus installer.");
+            installerStarted = true;
             await proc.WaitForExitAsync();
             installerExitCode = proc.ExitCode;
             resultCode = installerExitCode;
@@ -402,7 +463,7 @@ internal static partial class AutoUpdater
         }
         finally
         {
-            await recovery.CompleteAsync(resultCode == 0);
+            await recovery.CompleteAsync(resultCode == 0, installerStarted);
             if (resultCode == 0)
             {
                 try

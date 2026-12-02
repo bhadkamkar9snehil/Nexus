@@ -121,6 +121,15 @@ internal static class SelfTest
             MonitorInstallation.MonitorTaskRoot("Nexus.UpdateHelper.exe", ["task", "monitor-run"]) is not null ||
             MonitorInstallation.MonitorTaskRoot("powershell.exe", ["task", "-NoProfile", "-File", Path.Combine(testRoot, "Monitor.ps1"), "Run"]) != testRoot)
             throw new Exception("Native and legacy monitor task identity regression.");
+        var bundledNode = Path.Combine(testRoot, @"runtime\node.exe");
+        var monitor = Path.Combine(testRoot, "monitor.mjs");
+        const string taskSid = "S-1-5-21-1";
+        if (!MonitorInstallation.IsStalledMonitor(bundledNode, ["node.exe", monitor], taskSid, testRoot, taskSid) ||
+            MonitorInstallation.IsStalledMonitor(@"C:\Tools\node.exe", ["node.exe", monitor], taskSid, testRoot, taskSid) ||
+            MonitorInstallation.IsStalledMonitor(bundledNode, ["node.exe", "other.mjs"], taskSid, testRoot, taskSid) ||
+            MonitorInstallation.IsStalledMonitor(bundledNode, ["node.exe", monitor], "S-1-5-21-2", testRoot, taskSid) ||
+            MonitorInstallation.IsStalledMonitor(bundledNode, ["node.exe", monitor], taskSid, null, taskSid))
+            throw new Exception("Stalled monitor ownership regression.");
         using (var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "ping.exe"), "-t 127.0.0.1")
             { UseShellExecute = false, CreateNoWindow = true })!)
         {

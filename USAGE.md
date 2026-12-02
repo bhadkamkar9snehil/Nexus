@@ -1,6 +1,6 @@
 # Operator and tool reference
 
-For an extracted deployment ZIP, run `Nexus.Setup.exe repair "<installation directory>"` from Windows. The same compiled helper handles wizard installation and desktop repair. **Updates → Update now** shows the download and checksum check, then opens the Setup wizard. If Task Scheduler denies takeover, the wizard offers **Run as administrator** for that step. Automatic updates use a windowless helper outside the installation directory. The helper verifies the installed version, directory and managed monitor task. A UAC policy that requires consent still requires an administrator. Setup diagnostics are written to `%LOCALAPPDATA%\Nexus\setup.log` and manual update installer output to `%LOCALAPPDATA%\Nexus\manual-update.log`.
+For an extracted deployment ZIP, run `Nexus.Setup.exe repair "<installation directory>"` from Windows. The same compiled helper handles wizard installation and desktop repair. **Updates → Update now** verifies the download and starts the same background installer used for automatic updates. Approve the Windows administrator prompt if shown. The helper verifies the installed version, directory and managed monitor after Setup. See `%LOCALAPPDATA%\Nexus\last-install-receipt.json` for the outcome and installer log, and `%LOCALAPPDATA%\Nexus\setup.log` for setup diagnostics.
 
 
 [README.md](README.md) is the complete team entry point: installation, screenshots, architecture, startup, credentials, troubleshooting, updates and acceptance limits. [AGENTS.md](AGENTS.md) defines agent behavior. This page contains exact invocation contracts; it is not a second installation guide.
@@ -403,6 +403,10 @@ sequenceDiagram
 ````
 
 Agents can use the same body format with `nexus_mail` or in an automatic reply. Conversations render Mermaid locally and keep the source available for inspection and copying. If a diagram fails to render, its source remains readable.
+
+In Conversations, use the paperclip to attach a file, or paste or drop supported media into the composer. Supported images, audio and video render inline. Other files appear as downloads. Each attachment has an 85,000-character encoded limit, and the whole conversation message has a 128 KiB body limit. Image compression can reduce what is sent.
+
+For client-to-Nexus uploads, use the MCP Files tools described above. An agent can send a small file to a paired conversation with `nexus_mail` by including a Markdown link such as `[Media: notes.txt](data:application/octet-stream;base64,aGVsbG8=)` in the body, within its existing 64 KiB limit. The receiving agent gets the link and bytes in the message body.
 # Editable diagrams
 
 `nexus_build_diagram` returns native draw.io XML from a title, explicit nodes and edges. Assign each node a column (0 to 10) for left-to-right workflows. Preserve stable node IDs across milestones. Save the returned `xml` as a `.drawio` file using the existing text-file tool.

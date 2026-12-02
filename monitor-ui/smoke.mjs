@@ -210,8 +210,8 @@ try{
  await page.evaluate(()=>window.mockUpdateProgress('Verifying the installer checksum',null));
  await page.getByText(/Verifying the installer checksum/).waitFor();
  assert.equal(await progress.getAttribute('value'),null);
- await page.evaluate(()=>window.mockUpdateProgress('Follow the Nexus Setup window to continue',null));
- await page.getByText(/Follow the Nexus Setup window/).waitFor();
+ await page.evaluate(()=>window.mockUpdateProgress('Preparing the Nexus update',null));
+ await page.getByText(/Preparing the Nexus update/).waitFor();
  await page.evaluate(()=>window.mockUpdateFailure());
  await page.getByRole('alert').filter({hasText:'Setup did not complete.'}).waitFor();
  assert.ok(await update.isEnabled());

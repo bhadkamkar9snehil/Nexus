@@ -182,6 +182,7 @@ public sealed partial class UpdateHost(string root)
 
     private async Task<string> LaunchInstallerAsync(Release release, Action<string, int?, UpdateState.DownloadMetrics?> progress)
     {
+        if (!IsInstalledHere()) throw new InvalidOperationException("Open the installed copy of Nexus to update it.");
         if (release.InstallerUrl is null || release.Sha256 is null) throw new InvalidOperationException("That release has no installer with a published checksum, so it is not installed.");
         var asset = new Uri(release.InstallerUrl);
         if (release.Source == "github")
@@ -199,33 +200,20 @@ public sealed partial class UpdateHost(string root)
         progress("Downloading the installer", null, null);
         await UpdateState.DownloadInstallerAsync(release.Tag, release.Source, release.Source == "gitlab" ? asset.PathAndQuery : release.InstallerUrl,
             file, release.Sha256, UpdateState.ReadGitLabToken(Folder), progress);
-        // Installing an older version by hand is a rollback: stop the updater from putting the newer one straight back.
-        if (!Newer(release.Tag, CurrentVersion())) UpdateState.SaveAutoUpdate(Folder, false);
-        // Keep the keys and tool assignments so a bad version can be rolled back without re-entering them.
-        await UpdateState.BackupSecretsAsync(_root, Folder, CurrentVersion() ?? "source");
-        progress("Opening Nexus Setup", null, null);
-        var log = Path.Combine(Folder, "manual-update.log");
-        var start = new ProcessStartInfo(file) { UseShellExecute = true, Verb = "runas" };
-        foreach (var argument in new[] { "/SP-", "/NORESTART", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", $"/LOG={log}" })
+        progress("Preparing the Nexus update", null, null);
+        var start = new ProcessStartInfo(Path.Combine(_root, "Nexus.Setup.exe"))
+            { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, WorkingDirectory = _root };
+        foreach (var argument in new[] { "auto-update", "--queue", "--file", file, "--version", release.Tag,
+            "--sha256", release.Sha256, "--root", _root })
             start.ArgumentList.Add(argument);
-        using var installer = Process.Start(start) ?? throw new InvalidOperationException("Nexus Setup could not start.");
-        progress("Follow the Nexus Setup window to continue", null, null);
-        await installer.WaitForExitAsync();
-        if (installer.ExitCode != 0)
-            throw new InvalidOperationException($"Setup ended with code {installer.ExitCode}. You can try Update now again. Details are in %LOCALAPPDATA%\\Nexus\\manual-update.log.");
-        if (CurrentVersion() != release.Tag.TrimStart('v'))
-            throw new InvalidOperationException("Setup closed, but Windows has not registered the selected Nexus version.");
-        try { File.Delete(file); } catch { }
-        try
+        using var helper = Process.Start(start) ?? throw new InvalidOperationException("Nexus Setup could not start.");
+        var errors = helper.StandardError.ReadToEndAsync();
+        await helper.WaitForExitAsync();
+        if (helper.ExitCode != 0)
         {
-            var backupsRoot = Path.Combine(Folder, "backups");
-            if (Directory.Exists(backupsRoot))
-            {
-                foreach (var oldBackup in Directory.GetDirectories(backupsRoot).OrderByDescending(Path.GetFileName, StringComparer.Ordinal).Skip(5))
-                    Directory.Delete(oldBackup, recursive: true);
-            }
+            var detail = (await errors).Trim();
+            throw new InvalidOperationException(detail.Length == 0 ? "Another Nexus update is already preparing or running." : detail);
         }
-        catch { }
-        return $"Nexus {release.Tag} is installed.";
+        return $"Nexus {release.Tag} update started. Approve Windows administrator access if prompted.";
     }
 }

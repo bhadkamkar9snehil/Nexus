@@ -12,6 +12,20 @@ type Block =
 
 const SAFE_URL = /^(https?:|mailto:)/i;
 const SAFE_IMG = /^(https?:\/\/|data:image\/(?:png|jpeg|gif|webp);base64,)/i;
+const SAFE_AUDIO = /^data:audio\/(?:mpeg|mp3|wav|ogg|webm|aac|mp4);base64,/i;
+const SAFE_VIDEO = /^data:video\/(?:mp4|webm|ogg);base64,/i;
+const SAFE_FILE = /^data:(?:application\/(?:pdf|json|zip|octet-stream)|text\/(?:plain|csv|markdown));base64,/i;
+
+function renderMediaOrLink(k: number, label: string, url: string): ReactNode | null {
+  if (SAFE_URL.test(url)) return <a key={k} href={url} target="_blank" rel="noreferrer" className="text-signal underline underline-offset-2 hover:opacity-80">{renderInline(label)}</a>;
+  if (SAFE_AUDIO.test(url)) return <div key={k} className="nw-media-card my-1.5"><span className="text-xs font-medium">{label}</span><audio controls src={url} className="mt-1 w-full max-w-sm" /></div>;
+  if (SAFE_VIDEO.test(url)) return <div key={k} className="nw-media-card my-1.5"><span className="text-xs font-medium">{label}</span><video controls src={url} className="mt-1 max-h-72 max-w-full rounded border" /></div>;
+  if (SAFE_FILE.test(url)) {
+    const filename = label.replace(/^Media:\s*/i, '').replace(/\s*\([^)]+\)\s*$/, '').trim() || 'attachment';
+    return <a key={k} href={url} download={filename} className="nw-media-download my-1 inline-flex items-center gap-1.5 rounded border bg-surface-2 px-2.5 py-1 text-xs font-medium hover:bg-surface-3"><Download className="size-3.5" aria-hidden="true" /><span>{label}</span></a>;
+  }
+  return null;
+}
 
 function isDrawioXml(s: string) {
   return /<(?:mxfile|mxGraphModel)\b/i.test(s);
@@ -435,9 +449,8 @@ function renderInline(text: string): ReactNode[] {
       } else tokens.push(tok);
     } else if (tok.startsWith('[')) {
       const p = tok.match(/^\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)$/);
-      if (p && SAFE_URL.test(p[2])) {
-        tokens.push(<a key={k++} href={p[2]} target="_blank" rel="noreferrer" className="text-signal underline underline-offset-2 hover:opacity-80">{renderInline(p[1])}</a>);
-      } else tokens.push(tok);
+      const node = p ? renderMediaOrLink(k, p[1], p[2]) : null;
+      if (node) { k++; tokens.push(node); } else tokens.push(tok);
     } else if (tok.startsWith('***')) {
       tokens.push(<strong key={k++}><em>{renderInline(tok.slice(3, -3))}</em></strong>);
     } else if (tok.startsWith('**') || tok.startsWith('__')) {

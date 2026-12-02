@@ -14,26 +14,25 @@ internal sealed class UpdateRecovery(string root, string logs, bool disabled, Ac
         ["status"] = status, ["snapshot"] = snapshot ?? "", ["previousVersion"] = previousVersion ?? "", ["error"] = error ?? ""
     };
 
-    internal async Task CaptureAsync()
+    internal void Capture()
     {
         if (disabled) { log("Installer rollback explicitly disabled."); return; }
         var installed = UpdateState.SelectInstallation(root);
         if (!installed.Matches(root) || installed.Version is null || installed.Hive is null)
             throw new InvalidOperationException("Cannot verify the previous installation.");
         previousVersion = installed.Version;
-        if (!await new MonitorInstallation(root, logs).WaitHealthyAsync(TimeSpan.FromSeconds(20)))
-            throw new InvalidOperationException("Repair the existing monitor before updating.");
+        // Snapshot validation uses the registered version and payload. A stalled monitor can still be replaced.
         snapshot = RecoverySnapshot.Capture(root, previousVersion, Store, installed.Hive);
         status = "snapshot-ready";
         log($"Verified previous installation at {snapshot}");
     }
 
-    internal async Task CompleteAsync(bool success)
+    internal async Task CompleteAsync(bool success, bool installerStarted)
     {
         if (snapshot is null) return;
-        if (success)
+        if (success || !installerStarted)
         {
-            status = "previous-version-saved";
+            status = success ? "previous-version-saved" : "installer-not-started";
             try { RecoverySnapshot.Prune(Store); }
             catch (Exception ex) { log($"Recovery retention cleanup failed: {ex.Message}"); }
             return;

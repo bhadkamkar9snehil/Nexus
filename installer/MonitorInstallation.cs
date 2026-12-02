@@ -40,61 +40,15 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
         if (task is not null)
             (taskRoot, taskSid) = ValidateTask((object)task, sameRootOnly);
 
-        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
-        if (taskRoot is not null) roots.Add(taskRoot);
-        if (!sameRootOnly) AddRegisteredRoot(roots);
-
-        var listeners = Windows.PortOwners(Port);
-        var health = listeners.Count == 0 ? null : await MonitorHealth.ReadAsync();
-        if (listeners.Count > 0)
-        {
-            if (health is null || listeners.Count != 1 || !listeners.Contains(health.Pid))
-                throw new InvalidOperationException($"Port {Port} is held by an unverified process (PID {string.Join(", ", listeners)}). No process was stopped.");
-            if (!roots.Contains(health.Root) && (sameRootOnly || !IsNexusRoot(health.Root)))
-                throw new InvalidOperationException("The monitor's installation directory could not be verified.");
-            roots.Add(health.Root);
-        }
-
+        var (roots, listeners, health) = await ResolveRootsAndListenersAsync(taskRoot, sameRootOnly);
         var processes = new List<OwnedProcess>();
         try
         {
-            foreach (dynamic candidate in Wmi.ExecQuery("SELECT ProcessId,Name,ExecutablePath,CommandLine,CreationDate FROM Win32_Process WHERE Name='node.exe' OR Name='powershell.exe' OR Name='pwsh.exe' OR Name='Nexus.Desktop.exe' OR Name='Nexus.UpdateHelper.exe' OR Name='cua-driver.exe' OR Name='cua-driver-uia.exe' OR Name='uffs.exe' OR Name='uffsd.exe' OR Name='uffs-broker.exe' OR Name='rg.exe'"))
-            {
-                var name = (string)ReadProperty(candidate, "Name");
-                var arguments = Windows.Arguments(ReadProperty(candidate, "CommandLine") as string ?? "");
-                var executable = ReadProperty(candidate, "ExecutablePath") as string;
-                if (!roots.Any(candidateRoot => Matches(name, executable, arguments, candidateRoot, stopClients))) continue;
-                var pid = Convert.ToInt32(ReadProperty(candidate, "ProcessId"));
-                Process process;
-                try
-                {
-                    process = Process.GetProcessById(pid);
-                    _ = process.Handle;
-                }
-                catch (Exception error) when (error is ArgumentException or InvalidOperationException) { continue; }
-                processes.Add(new OwnedProcess(process, false));
-                if (process.HasExited) continue;
-
-                var processPath = $"Win32_Process.Handle=\"{pid}\"";
-                object? started;
-                try { started = ReadProperty(Wmi.Get(processPath), "CreationDate"); }
-                catch (Exception) when (process.HasExited) { continue; }
-                if (ReadProperty(candidate, "CreationDate") is not string originalStart || !Equals(originalStart, started))
-                {
-                    processes.RemoveAt(processes.Count - 1);
-                    process.Dispose();
-                    continue;
-                }
-                var ownerSid = Windows.ProcessOwner(process.SafeHandle);
-                if (process.HasExited) continue;
-                if (ownerSid != currentSid && (taskRoot is null || ownerSid != taskSid || !Matches(name, executable, arguments, taskRoot, stopClients)))
-                    throw new UnauthorizedAccessException($"Nexus process PID {pid} belongs to another or unidentified user.");
-                var monitor = name.Equals("node.exe", StringComparison.OrdinalIgnoreCase) && arguments.Length > 1 &&
-                    health is not null && IsFile(arguments[1], health.Root, "monitor.mjs");
-                processes[^1] = new OwnedProcess(process, monitor);
-            }
-            if (health is not null && !processes.Any(entry => entry.Monitor && entry.Process.Id == health.Pid))
-                throw new InvalidOperationException("The process serving the monitor could not be verified.");
+            CollectOwnedProcesses(processes, roots, listeners, health, stopClients, currentSid, taskRoot, taskSid);
+            var currentListeners = Windows.PortOwners(Port);
+            if (currentListeners.Count > 0 && (currentListeners.Count != 1 ||
+                !processes.Any(entry => entry.Monitor && currentListeners.Contains(entry.Process.Id) && !entry.Process.HasExited)))
+                throw UnverifiedListener(currentListeners);
 
             await TransferAsync(task, processes, preserveTask);
         }
@@ -103,6 +57,95 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
             foreach (var process in processes) process.Process.Dispose();
         }
     }
+
+    private async Task<(HashSet<string> Roots, HashSet<int> Listeners, MonitorHealth? Health)> ResolveRootsAndListenersAsync(
+        string? taskRoot, bool sameRootOnly)
+    {
+        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { root };
+        if (taskRoot is not null) roots.Add(taskRoot);
+        if (!sameRootOnly) AddRegisteredRoot(roots);
+
+        var listeners = Windows.PortOwners(Port);
+        var health = listeners.Count == 0 ? null : await MonitorHealth.ReadAsync();
+        if (listeners.Count > 0)
+        {
+            if (listeners.Count != 1 || (health is null ? taskRoot is null : !listeners.Contains(health.Pid)))
+                throw UnverifiedListener(listeners);
+            if (health is not null && !roots.Contains(health.Root) && (sameRootOnly || !IsNexusRoot(health.Root)))
+                throw new InvalidOperationException("The monitor's installation directory could not be verified.");
+            if (health is not null) roots.Add(health.Root);
+        }
+        return (roots, listeners, health);
+    }
+
+    private void CollectOwnedProcesses(
+        List<OwnedProcess> processes,
+        HashSet<string> roots,
+        HashSet<int> listeners,
+        MonitorHealth? health,
+        bool stopClients,
+        string currentSid,
+        string? taskRoot,
+        string taskSid)
+    {
+        const string query = "SELECT ProcessId,Name,ExecutablePath,CommandLine,CreationDate FROM Win32_Process WHERE Name='node.exe' OR Name='powershell.exe' OR Name='pwsh.exe' OR Name='Nexus.Desktop.exe' OR Name='Nexus.UpdateHelper.exe' OR Name='cua-driver.exe' OR Name='cua-driver-uia.exe' OR Name='uffs.exe' OR Name='uffsd.exe' OR Name='uffs-broker.exe' OR Name='rg.exe'";
+        foreach (dynamic candidate in Wmi.ExecQuery(query))
+            TryAddOwnedProcess(candidate, processes, roots, listeners, health, stopClients, currentSid, taskRoot, taskSid);
+    }
+
+    private void TryAddOwnedProcess(
+        dynamic candidate,
+        List<OwnedProcess> processes,
+        HashSet<string> roots,
+        HashSet<int> listeners,
+        MonitorHealth? health,
+        bool stopClients,
+        string currentSid,
+        string? taskRoot,
+        string taskSid)
+    {
+        var name = (string)ReadProperty(candidate, "Name");
+        var arguments = Windows.Arguments(ReadProperty(candidate, "CommandLine") as string ?? "");
+        var executable = ReadProperty(candidate, "ExecutablePath") as string;
+        if (!roots.Any(candidateRoot => Matches(name, executable, arguments, candidateRoot, stopClients))) return;
+        var pid = Convert.ToInt32(ReadProperty(candidate, "ProcessId"));
+        Process process;
+        try
+        {
+            process = Process.GetProcessById(pid);
+            _ = process.Handle;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException) { return; }
+        processes.Add(new OwnedProcess(process, false));
+        if (process.HasExited) return;
+
+        var processPath = $"Win32_Process.Handle=\"{pid}\"";
+        object? started;
+        try { started = ReadProperty(Wmi.Get(processPath), "CreationDate"); }
+        catch (Exception) when (process.HasExited) { return; }
+        if (ReadProperty(candidate, "CreationDate") is not string originalStart || !Equals(originalStart, started))
+        {
+            processes.RemoveAt(processes.Count - 1);
+            process.Dispose();
+            return;
+        }
+        var ownerSid = Windows.ProcessOwner(process.SafeHandle);
+        if (process.HasExited) return;
+        if (ownerSid != currentSid && (taskRoot is null || ownerSid != taskSid || !Matches(name, executable, arguments, taskRoot, stopClients)))
+            throw new UnauthorizedAccessException($"Nexus process PID {pid} belongs to another or unidentified user.");
+        var monitor = listeners.Contains(pid) && (health is not null
+            ? name.Equals("node.exe", StringComparison.OrdinalIgnoreCase) && arguments.Length > 1 && IsFile(arguments[1], health.Root, "monitor.mjs")
+            : IsStalledMonitor(executable, arguments, ownerSid, taskRoot, taskSid));
+        processes[^1] = new OwnedProcess(process, monitor);
+    }
+
+    private static InvalidOperationException UnverifiedListener(IEnumerable<int> listeners) =>
+        new($"Port {Port} is held by an unverified process (PID {string.Join(", ", listeners)}). No process was stopped.");
+
+    internal static bool IsStalledMonitor(string? executable, string[] arguments, string? ownerSid, string? taskRoot, string taskSid) =>
+        taskRoot is not null && ownerSid == taskSid &&
+        IsFile(executable, taskRoot, @"runtime\node.exe") &&
+        arguments is [_, var script] && IsFile(script, taskRoot, "monitor.mjs");
 
     private (string Root, string Sid) ValidateTask(dynamic task, bool sameRootOnly)
     {

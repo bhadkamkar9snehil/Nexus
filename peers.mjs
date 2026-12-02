@@ -14,7 +14,7 @@ import { validateFleetMeta, cleanRemoteProfiles } from './fleet-wire.mjs';
 import {resolveMention} from './fleet-mentions.mjs';
 
 const kinds = ['mail', 'chat'];
-const maxBody = 64 * 1024;
+const maxBody = 128 * 1024;
 const DEFAULT_MAILBOX_SETTINGS = { retentionDays: 30, maxMessages: 200 };
 const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
 const file = (root, name) => join(folder(root), name);
@@ -177,11 +177,15 @@ export async function markRead(root, ids) {
 const lastCompactAt=new Map();
 async function maybeCompact(root){const key=folder(root);if(Date.now()-(lastCompactAt.get(key)??0)>3600000){lastCompactAt.set(key,Date.now());await compactMailbox(root).catch(()=>{});}}
 
-function validate({ kind, subject, body, hop }) {
+const cleanTag = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : undefined);
+
+function validate({ kind, subject, body, hop, thread, project }) {
   if (hop !== undefined && (!Number.isSafeInteger(hop) || hop < 0)) throw new Error('hop must be a non-negative safe integer');
   if (!kinds.includes(kind)) throw new Error('kind must be mail or chat');
-  if (typeof body !== 'string' || !body || body.length > maxBody) throw new Error('body required, at most 64 KB');
+  if (typeof body !== 'string' || !body || body.length > maxBody) throw new Error('body required, at most 128 KB');
   if (subject !== undefined && (typeof subject !== 'string' || subject.length > 200)) throw new Error('subject at most 200 characters');
+  if (thread !== undefined && (typeof thread !== 'string' || thread.length > 120)) throw new Error('thread at most 120 characters');
+  if (project !== undefined && (typeof project !== 'string' || project.length > 120)) throw new Error('project at most 120 characters');
 }
 
 async function resolveSendTarget(root, to, kind) {
@@ -193,17 +197,18 @@ async function resolveSendTarget(root, to, kind) {
   return { to: peerName, targetAgent: address[1], hasTarget: address.length === 2, peer, kind: resolvedKind };
 }
 
-export async function sendMessage(root,{to,kind='mail',subject,body,hop,trace,parentSpanId,fromAgent,senderProfile,task,result,requestKey,queueOnly=false},fetcher=fetch){
+export async function sendMessage(root,{to,kind='mail',subject,body,thread,project,hop,trace,parentSpanId,fromAgent,senderProfile,task,result,requestKey,queueOnly=false},fetcher=fetch){
  const target=await resolveSendTarget(root,to,kind);
  to=target.to; kind=target.kind;
- validate({kind,subject,body,hop});
+ thread=cleanTag(thread); project=cleanTag(project);
+ validate({kind,subject,body,hop,thread,project});
  if(senderProfile!==undefined&&!validAgentId(senderProfile))throw Error('Invalid sender profile');
  const fleet=target.hasTarget||fromAgent!==undefined||task!==undefined||result!==undefined;
  const meta=fleet?validateFleetMeta({kind,targetAgent:target.targetAgent,fromAgent,task,result}):{};
  checkGrant(target.peer,kind,fleet);
  const logicalKey=task?'task-'+task.id:result?'result-'+result.id:null;
  const stableKey=logicalKey?'fleet-'+createHash('sha256').update(JSON.stringify([to,logicalKey])).digest('hex'):undefined;
- const reserved=reserveOutbound(root,{to,recipientKey:pairingKey(target.peer),deliveryKey:deliveryKey(target.peer),fleet,payload:envelope({kind,subject,body,hop,senderProfile,...meta},fleet),requestKey:requestKey??stableKey,trace:validTrace(trace)?trace:traceId(),parentSpanId});
+ const reserved=reserveOutbound(root,{to,recipientKey:pairingKey(target.peer),deliveryKey:deliveryKey(target.peer),fleet,payload:envelope({kind,subject,body,thread,project,hop,senderProfile,...meta},fleet),requestKey:requestKey??stableKey,trace:validTrace(trace)?trace:traceId(),parentSpanId});
  if(reserved.receipt)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
  if(queueOnly)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
  const claim=claimOutbound(root,{id:reserved.message_id})[0];
@@ -344,6 +349,7 @@ export async function fetchPeerFleet(root,fetcher=fetch){
 }
 
 const senderProfileField = (payload) => (validAgentId(payload.senderProfile) ? { senderProfile: payload.senderProfile } : {});
+const threadFields = (payload) => { const thread = cleanTag(payload.thread), project = cleanTag(payload.project); return { ...(thread ? { thread } : {}), ...(project ? { project } : {}) }; };
 
 /** Handles legacy and versioned peer delivery; never interpret fleet metadata on the legacy endpoint. */
 export async function receive(root, authorization, payload, onMessage, {fleet=false,onReceipt,recordEvent=false}={}) {
@@ -370,7 +376,7 @@ export async function receive(root, authorization, payload, onMessage, {fleet=fa
   const offered = advertised.find(u => isRelayAddress(u) && u.startsWith('https://'));
   if (offered && !await relayAddress(root)) { await setupRelay(root, new URL(offered).origin); addressCache.at = 0; }
   const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,taskId:payload.task?.id??payload.result?.id,agentId:payload.targetAgent,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
-  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...meta,...senderProfileField(payload),...(payload.hop===undefined?{}:{hop:payload.hop})};
+  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...threadFields(payload),...meta,...senderProfileField(payload),...(payload.hop===undefined?{}:{hop:payload.hop})};
   let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});
   onReceipt?.(accepted.receipt);

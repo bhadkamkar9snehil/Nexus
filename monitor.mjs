@@ -87,7 +87,7 @@ createServer(async (req, res) => {
     let body = {};
     if (req.method === 'POST') {
       const chunks = []; let size = 0;
-      for await (const c of req) { size += c.length; if (size > 128 * 1024) return send(413, 'text/plain', 'Too large'); chunks.push(c); }
+      for await (const c of req) { size += c.length; if (size > 180 * 1024) return send(413, 'text/plain', 'Too large'); chunks.push(c); }
       try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; } catch { return send(400, 'text/plain', 'Bad JSON'); }
     }
     if(req.url==='/api/tasks/cancel'&&req.method==='POST'){

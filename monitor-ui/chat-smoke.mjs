@@ -70,9 +70,9 @@ try{
  assert.equal(await page.getByRole('combobox',{name:'Message type'}).count(),0);
  await page.getByRole('textbox',{name:'Subject',exact:true}).waitFor();
  await draft.fill('**Draft only**');
- await page.getByRole('button',{name:'Preview Markdown'}).click();
+ await page.getByRole('button',{name:'Preview Markdown'}).press('Enter');
  assert.equal(await page.getByRole('region',{name:'Message preview'}).locator('strong').textContent(),'Draft only');
- await page.getByRole('button',{name:'Edit message'}).click();
+ await page.getByRole('button',{name:'Edit message'}).press('Enter');
  assert.equal(await draft.inputValue(),'**Draft only**');
  await draft.clear();
  await diagram.scrollIntoViewIfNeeded();
@@ -128,5 +128,30 @@ try{
  assert.equal(new URL(page.url()).hash,'#/workboard/fixture-flow%2Fverify');
  await page.getByText('Record the build outcome',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
- console.log('PASS rich chat and Mermaid source fallback, authorship, task evidence, filters, clipboard and all 10 primary screens at desktop and narrow widths with no writes');
+ await page.setViewportSize({width:1440,height:900});
+ await page.goto('http://127.0.0.1:8769/?theme=light#/inbox/'+encodeURIComponent(peer.name));
+ await page.getByRole('listbox',{name:'Conversation threads'}).waitFor();
+ await page.getByRole('button',{name:'New thread',exact:true}).click();
+ await page.getByRole('textbox',{name:'New thread name'}).fill('Auth Thread');
+ await page.getByRole('textbox',{name:'Project name (optional)'}).fill('ssm/nexus');
+ await page.getByRole('button',{name:'Create',exact:true}).click();
+ await page.getByRole('button',{name:'Bold',exact:true}).click();
+ const pngBytes=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+ const workbookBytes=Buffer.from('workbook fixture');
+ await page.getByLabel('Choose image or media files').setInputFiles([
+  {name:'pixel.png',mimeType:'image/png',buffer:pngBytes},
+  {name:'report.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:workbookBytes},
+ ]);
+ await page.getByRole('button',{name:'Remove pixel.png'}).waitFor();
+ await page.getByRole('button',{name:'Remove report.xlsx'}).waitFor();
+ await page.getByRole('button',{name:'Send',exact:true}).click();
+ await page.waitForTimeout(100);
+ const sent=writes.find(w=>w.path==='/api/mail/send');
+ assert.ok(sent,'Expected POST /api/mail/send');
+ assert.equal(sent.body.thread,'Auth Thread');
+ assert.equal(sent.body.project,'ssm/nexus');
+ assert.ok(sent.body.body.includes('**bold text**')&&sent.body.body.includes('![pixel.png](data:image/png;base64,'));
+ assert.ok(sent.body.body.includes('](data:application/octet-stream;base64,'+workbookBytes.toString('base64')+')'));
+ assert.deepEqual(errors,[]);
+ console.log('PASS rich chat, project threads, rich-text media composer, and all 10 primary screens at desktop and narrow widths');
 }finally{await browser.close();}

@@ -24,11 +24,7 @@ function Build-Installer([string]$stage, [string]$outputDir, [string]$Version) {
     & (Join-Path $stage 'Publish-Desktop.ps1') -PayloadDir $stage
     Write-Host ('Desktop publish: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
     $phase.Restart()
-    $hashes = Join-Path (Split-Path $stage) 'nexus-payload-hashes.txt'
-    Get-ChildItem -LiteralPath $stage -File -Recurse -Force | ForEach-Object {
-        '{0}={1}' -f $_.FullName.Substring($stage.Length + 1), (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash
-    } | Set-Content -LiteralPath $hashes -Encoding Unicode
-    & $iscc /Q "/DPayloadDir=$stage" "/DPayloadHashes=$hashes" "/DOutputDir=$outputDir" "/DVersion=$Version" (Join-Path $stage 'installer\Nexus.iss')
+    & $iscc /Q "/DPayloadDir=$stage" "/DOutputDir=$outputDir" "/DVersion=$Version" (Join-Path $stage 'installer\Nexus.iss')
     if ($LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
     Get-FileHash -LiteralPath (Join-Path $outputDir "Nexus-Harness-Setup-$Version-windows-x64.exe") -Algorithm SHA256
     Write-Host ('Installer compile: {0:N1}s' -f $phase.Elapsed.TotalSeconds)

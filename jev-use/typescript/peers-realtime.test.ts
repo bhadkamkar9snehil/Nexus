@@ -64,7 +64,8 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
     const addressA = receiverA.address();
     assert.ok(addressA && typeof addressA !== 'string');
     await addPeer(rootB, { name: 'laptop-a', url: `http://127.0.0.1:${addressA.port}` });
-    const body = 'x'.repeat(65536);
+    const fileLink = '\n\n[Media: notes.txt](data:application/octet-stream;base64,aGVsbG8=)';
+    const body = 'x'.repeat(65536 - fileLink.length) + fileLink;
     const queued = await tool('nexus_mail', { action: 'send', to: 'laptop-a', body });
     assert.equal(queued.state, 'queued');
     const [claim] = claimOutbound(rootB, { id: queued.messageId });
