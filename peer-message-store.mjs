@@ -486,10 +486,12 @@ function leased(db,id,agent,owner,generation,now){
  if(!r||r.agent!==agent||r.owner!==owner||r.generation!==generation||r.state!=='agent_claimed'||r.pid!==process.pid||r.lease_until<=now||r.lease_at>now)throw Error('Claim is stale or expired');
  return r;
 }
+/** Fleet jobs (targetAgent/task/result) need the owner's own device or an explicit per-peer allow.fleet grant. */
+export const fleetGranted=p=>Boolean(p?.own||p?.allow?.fleet===true);
 function peerGrant(root,db,r,m){
  let p;try{p=JSON.parse(readFileSync(join(dir(root),'peers.json'),'utf8')).peers.find(p=>p.name===r.peer)}catch{return false;}
  const principal=p?.inbound?db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(pairingKey(p))?.principal:null;
- return Boolean(p?.enabled&&p.allow?.[m.kind]&&principal===r.principal&&(!(m.targetAgent||m.task||m.result)||p.own));
+ return Boolean(p?.enabled&&p.allow?.[m.kind]&&principal===r.principal&&(!(m.targetAgent||m.task||m.result)||fleetGranted(p)));
 }
 function bodyFor(db,r){const m=db.prepare('SELECT record FROM messages WHERE id=?').get(r.record_id);return m?JSON.parse(m.record):null}
 export function claimMessage(root,{agent,owner,token,managed=false,now=Date.now()}){

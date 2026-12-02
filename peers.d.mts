@@ -1,5 +1,5 @@
-type Allow = { mail?: boolean; chat?: boolean };
-type Peer = { name: string; url: string; enabled: boolean; allow: { mail: boolean; chat: boolean }; paired: boolean; own: boolean; route: 'lan' | 'tailscale' | 'relay'; responder?: { enabled?: boolean; autonomy?: 'safe' | 'full'; agentId?: string } };
+type Allow = { mail?: boolean; chat?: boolean; fleet?: boolean };
+type Peer = { name: string; url: string; enabled: boolean; allow: { mail: boolean; chat: boolean; fleet?: boolean }; paired: boolean; own: boolean; route: 'lan' | 'tailscale' | 'relay'; responder?: { enabled?: boolean; autonomy?: 'safe' | 'full'; agentId?: string } };
 type Message = { id: string; seq?:number; box: 'in' | 'out'; at: number; peer: string; kind: string; subject?: string; body: string; read?: boolean; trace?: string; parentSpanId?: string; messageId?: string; requestKey?:string; senderDeviceId?:string; deliveryState?:string; attempts?:number;nextAttemptAt?:number;lastError?:string;expiresAt?:number; hop?: number; targetAgent?: string; fromAgent?: string; task?: {id:string;kind:string;acceptance:string;deadline?:string|null;depth:number;full?:boolean}; result?: {id:string;state:string;runtime:string;model?:string|null;executionMs?:number|null;usage?:unknown} };
 export function peerFleetInventory(root:string,authorization:string|undefined):Promise<{status:number;json:unknown}>;
 export function fetchPeerFleet(root:string,fetcher?:typeof fetch):Promise<{peer:string;status:string;profiles:unknown[]}[]>;

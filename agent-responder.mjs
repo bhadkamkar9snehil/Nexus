@@ -5,7 +5,7 @@
 import {periodic} from './coordination-lock.mjs';
 import { execFile, spawn } from 'node:child_process';
 import {randomUUID} from 'node:crypto';
-import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption} from './peer-message-store.mjs';
+import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption,fleetGranted} from './peer-message-store.mjs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join,basename } from 'node:path';
@@ -249,7 +249,7 @@ export async function respondTo(root, message, { log = () => {}, send = sendMess
   if(!peer?.enabled||peer.allow?.chat===false)return blocked('peer_disabled','peer is not an enabled chat peer');
   if(peer.responder?.enabled===false)return blocked('disabled','disabled');
   if(hop>=config.maxHops)return blocked('hop_limit','hop limit reached');
-  if(peer.own){
+  if(peer.own||fleetGranted(peer)&&(message.targetAgent||message.task)){
     if(message.mentionStatus&&message.mentionStatus!=='resolved')return blocked('no_agent','mention '+message.mentionStatus);
     let fleet;
     try{fleet=await loadFleet(root);}catch(error){log('Fleet config: '+error.message);return blocked('no_agent','invalid fleet configuration');}
@@ -317,7 +317,7 @@ export async function tickConsumption(root,{log=()=>{},respond=respondTo,active=
    const renew=setInterval(()=>{try{advanceClaim(root,{...identity,action:'renew'});}catch(e){log('Consumption renewal: '+(e?.code??e?.name??'error'));}},20000);renew.unref();
    try{
     const peer=await getPeer(root,message.peer);
-    if(!peer?.enabled||!peer.allow?.[message.kind]||message.targetAgent&&!peer.own){advanceClaim(root,{...identity,action:'failed',evidence:'peer_grant_revoked'});return;}
+    if(!peer?.enabled||!peer.allow?.[message.kind]||message.targetAgent&&!fleetGranted(peer)){advanceClaim(root,{...identity,action:'failed',evidence:'peer_grant_revoked'});return;}
     // Persist the launch boundary before calling any agent or external operation.
     const profile=profiles.find(p=>p.id===agent),replaySafe=Boolean(!message.task&&!message.result&&profile&&['claude','codex'].includes(profile.runtime)&&!profile.fullOnly&&(peer.responder?.autonomy??config.autonomy)!=='full');
     advanceClaim(root,{...identity,action:'start',replaySafe});

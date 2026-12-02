@@ -96,6 +96,32 @@ test('owner-only versioned peer delivery and matching result; legacy metadata is
   assert.equal(legacy.targetAgent,undefined);
   assert.throws(()=>validateFleetMeta({kind:'chat',targetAgent:'../bad'}),/Invalid/);
 });
+test('teammate peer with allow.fleet on both sides sees inventory, dispatches and gets the result; revoking blocks it',async t=>{
+  const a=await setup(t), b=await setup(t);
+  await saveFleet(b.root,{...(await loadFleet(b.root)),profiles:[b.profile]});
+  const pa=await addPeer(a.root,{name:'mate',url:'http://127.0.0.1:12345',own:false});
+  const pb=await addPeer(b.root,{name:'lead',url:'http://127.0.0.1:12346',own:false});
+  await setPeer(a.root,'mate',{outbound:pb.inbound});
+  await setPeer(b.root,'lead',{outbound:pa.inbound});
+  assert.equal((await peerFleetInventory(b.root,'Bearer '+pb.inbound)).status,403);
+  assert.equal((await setPeer(a.root,'mate',{allow:{fleet:true}})).allow.fleet,true);
+  await setPeer(b.root,'lead',{allow:{fleet:true}});
+  let inbound:any;
+  const fetcher:any=async(url:string,init:any)=>{
+    if(url.endsWith('/peer/fleet')){const r=await peerFleetInventory(b.root,init.headers.Authorization);return Response.json(r.json,{status:r.status});}
+    const status=await receive(b.root,init.headers.Authorization,JSON.parse(init.body),m=>{inbound=m;},{fleet:true});
+    return new Response('',{status});
+  };
+  const job=await dispatchFleetJob(a.root,{goal:'Review fixture',acceptance:'Return OK',kind:'review',target:'mate/reviewer',confirm:true,idempotencyKey:'teammate-fixture-key-01'},{fetcher});
+  assert.equal(job.state,'dispatched');
+  assert.equal(inbound.targetAgent,'reviewer');
+  const claim=await claimFleetAssignment(b.root,inbound);
+  await finishFleetAssignment(b.root,claim.id,{state:'completed',answer:'OK',runtime:'claude'});
+  assert.equal(await acceptFleetResult(a.root,{peer:'mate',fromAgent:'reviewer',body:'OK',result:{id:job.id,state:'completed',runtime:'claude',usage:{status:'unknown'}}}),true);
+  assert.equal((await fleetJob(a.root,job.id)).state,'completed');
+  assert.equal((await setPeer(b.root,'lead',{allow:{fleet:false}})).allow.fleet,undefined);
+  assert.equal(await receive(b.root,'Bearer '+pb.inbound,{kind:'chat',body:'again',targetAgent:'reviewer'},undefined,{fleet:true}),403);
+});
 
 test('observed strategy, budget, and provider cooldown are explicit routing gates',()=>{
  const a={address:'pc/a',runtime:'claude',enabled:true,available:true,adapter:'supported',capabilities:['chat'],busy:false,recentTurns:0,maxTurnsPerHour:12,maxPromptChars:12000,maxDurationMs:30000,priority:90,quota:{status:'unknown'},medianDurationMs:5000,medianTokens:800};

@@ -14,7 +14,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
     const action = (args.action as string | undefined) ?? 'list';
           if (action === 'list') output = JSON.stringify({ status: 'done', peers: await listPeers(root) });
           else if (action === 'add') output = JSON.stringify({ status: 'done', peer: await addPeer(root, { name: required('name'), url: required('url'), outbound: args.outbound_token === undefined ? undefined : required('outbound_token'), allow: args.allow_mail === undefined && args.allow_chat === undefined ? undefined : { mail: args.allow_mail as boolean, chat: args.allow_chat as boolean } }) });
-          else if (action === 'set') output = JSON.stringify({ status: 'done', peer: await setPeer(root, required('name'), { enabled: args.enabled as boolean | undefined, outbound: args.outbound_token === undefined ? undefined : required('outbound_token'), allow: { mail: args.allow_mail as boolean, chat: args.allow_chat as boolean } }) });
+          else if (action === 'set') output = JSON.stringify({ status: 'done', peer: await setPeer(root, required('name'), { enabled: args.enabled as boolean | undefined, outbound: args.outbound_token === undefined ? undefined : required('outbound_token'), allow: { mail: args.allow_mail as boolean, chat: args.allow_chat as boolean, fleet: args.allow_fleet as boolean | undefined } }) });
           else if (action === 'remove') { await removePeer(root, required('name')); output = JSON.stringify({ status: 'done' }); }
           else throw new Error('Invalid action');
     return output;

@@ -1,7 +1,7 @@
 // Peer-to-peer connections between Nexus installations: no hub. Each side keeps the other's token and a per-peer
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {periodic} from './coordination-lock.mjs';
-import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats} from './peer-message-store.mjs';
+import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -47,7 +47,7 @@ export async function addPeer(root, { name, url, outbound, allow, own, autoReply
   if (!peer) config.peers.push(peer = { name, enabled: true, allow: { mail: true, chat: true }, inbound: randomBytes(24).toString('hex') });
   Object.assign(peer, { url: url.replace(/\/+$/, ''), ...(outbound === undefined ? {} : { outbound }) });
   peer.urls = [...new Set([...(peer.urls ?? []), peer.url])];
-  if (allow) peer.allow = { mail: allow.mail !== false, chat: allow.chat !== false };
+  if (allow) peer.allow = { mail: allow.mail !== false, chat: allow.chat !== false, ...(allow.fleet === true || peer.allow?.fleet === true && allow.fleet !== false ? { fleet: true } : {}) };
   if (own !== undefined) peer.own = own; // a device of the same Tailscale account (the owner's own computer)
   if (typeof autoReply === 'boolean') peer.responder = { ...peer.responder, enabled: autoReply };
   await save(root, config);
@@ -64,6 +64,8 @@ export async function setPeer(root, name, { enabled, allow, outbound, responder 
   }
   if (typeof enabled === 'boolean') peer.enabled = enabled;
   if (allow) for (const kind of kinds) if (typeof allow[kind] === 'boolean') peer.allow[kind] = allow[kind];
+  // allow.fleet: owner grant letting this teammate see our fleet inventory and dispatch jobs; our autonomy policy still applies.
+  if (typeof allow?.fleet === 'boolean') { if (allow.fleet) peer.allow.fleet = true; else delete peer.allow.fleet; }
   if (responder) {
     peer.responder ??= {};
     if (typeof responder.enabled === 'boolean') peer.responder.enabled = responder.enabled;
@@ -202,7 +204,7 @@ export async function sendMessage(root,{to,kind='mail',subject,body,hop,trace,pa
 }
 const deliveryKey=peer=>createHash('sha256').update(JSON.stringify([pairingKey(peer),peer.outbound])).digest('hex');
 function checkGrant(peer,kind,fleet){
- if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind]||fleet&&!peer.own)throw Error('Peer missing, disabled, unpaired or not permitted');
+ if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind]||fleet&&!fleetGranted(peer))throw Error('Peer missing, disabled, unpaired or not permitted');
 }
 export async function peerProcessingReceipt(root,authorization,payload){
  const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
@@ -213,7 +215,7 @@ export async function peerProcessingReceipt(root,authorization,payload){
 export async function deliveryCapability(root,authorization,payload,fleet){
  const peer=await authenticatedPeer(root,authorization);
  if(!peer)return {status:401};
- if(!peer.enabled||!peer.allow?.[payload.kind]||fleet&&!peer.own)return {status:403};
+ if(!peer.enabled||!peer.allow?.[payload.kind]||fleet&&!fleetGranted(peer))return {status:403};
  return {status:200,json:{protocol:1,durableMessages:true}};
 }
 function retryDelay(response,now){
@@ -307,7 +309,7 @@ async function authenticatedPeer(root,authorization){
 export async function peerFleetInventory(root,authorization){
   const peer=await authenticatedPeer(root,authorization);
   if(!peer)return {status:401,json:{error:'Unauthorized'}};
-  if(!peer.enabled||!peer.own||!peer.allow.chat)return {status:403,json:{error:'Fleet access denied'}};
+  if(!peer.enabled||!fleetGranted(peer)||!peer.allow.chat)return {status:403,json:{error:'Fleet access denied'}};
   const profiles=await publicFleet(root);
   let responder={};
   try{responder=JSON.parse(await readFile(file(root,'agent-responder.json'),'utf8'));}catch{}
@@ -316,7 +318,7 @@ export async function peerFleetInventory(root,authorization){
   return {status:200,json:{schema:1,profiles:profiles.map(p=>({...p,enabled:enabled&&p.enabled,allowFull:full&&p.allowFull}))}};
 }
 export async function fetchPeerFleet(root,fetcher=fetch){
-  const peers=(await load(root)).peers.filter(p=>p.enabled&&p.own&&p.outbound&&p.allow.chat);
+  const peers=(await load(root)).peers.filter(p=>p.enabled&&fleetGranted(p)&&p.outbound&&p.allow.chat);
   return Promise.all(peers.map(async peer=>{
     let unsupported=false;
     for(const url of candidates(peer)){
@@ -342,7 +344,7 @@ export async function receive(root, authorization, payload, onMessage, {fleet=fa
   if (!peer.allow[payload.kind]) {beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind}).finish('blocked','refused',{httpStatus:403});return 403;}
   let meta={};
   if(fleet){
-    if(!peer.own)return 403;
+    if(!fleetGranted(peer))return 403;
     try{meta=validateFleetMeta(payload);}catch{return 400;}
   }
   if(payload.messageId!==undefined&&!validMessage(payload.messageId)||payload.requestKey!==undefined&&!validRequestKey(payload.requestKey)||payload.messageVersion!==undefined&&payload.messageVersion!==1||payload.messageVersion===1&&(!payload.senderDeviceId||!payload.messageId||!payload.requestKey))return 400;

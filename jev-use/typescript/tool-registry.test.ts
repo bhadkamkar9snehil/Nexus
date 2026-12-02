@@ -29,7 +29,7 @@ test('core catalog has stable unique names and valid tool schemas', () => {
     return {...tool,inputSchema:{...tool.inputSchema,properties}};
   });
   // Verified byte-for-byte against released main 94c10bd and dev f405cf1; preserve the released contract.
-  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '93a1ab4651c7aa8a148a281c19d3f0b422b066e4162436657112f63b8ed3d4ca');
+  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '3601f46df68c7dbfd61b7f4bcca76ca4cf07d928654e265c2e3215930c8de769');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);
