@@ -46,6 +46,9 @@ const assets = Object.fromEntries(['app.js','app.css','mermaid.js','geist.woff2'
 
 const html = await readFile(new URL('./desktop.html', import.meta.url));
 const managed = process.env.HARNESS_MONITOR_MANAGED === '1';
+// Name the fault in monitor-error.log. A stray background rejection (relay timeout, peer discovery) must not take the monitor down; a synchronous throw leaves unknown state, so exit and let the host restart it.
+process.on('unhandledRejection', reason => console.error(new Date().toISOString() + ' unhandledRejection: ' + (reason?.stack || reason)));
+process.on('uncaughtException', error => { console.error(new Date().toISOString() + ' uncaughtException: ' + (error?.stack || error)); process.exit(1); });
 async function recentRuns(){
   const snapshot=await readRunSnapshot(import.meta.dirname);
   if(snapshot.gap)throw Error('Run log changed while reading');
@@ -144,7 +147,7 @@ createServer(async (req, res) => {
   if (req.url !== '/runs') return send(404, 'text/plain', 'Not found');
   try { const rows=await recentRuns(); const etag=runCache?.rows===rows?'"'+runCache.key+'"':'"empty"'; if(req.headers['if-none-match']===etag){res.writeHead(304,{'ETag':etag,'Cache-Control':'no-store',...cors});return res.end();} res.setHeader('ETag',etag);send(200,'application/json',runCache?.rows===rows?runCache.json:JSON.stringify(rows)); }
   catch { send(500, 'text/plain', 'Could not read the run log'); }
-}).listen(port, '127.0.0.1', async () => {
+}).on('error', error => { console.error(new Date().toISOString() + ' monitor server error: ' + error.message); process.exit(1); }).listen(port, '127.0.0.1', async () => {
   console.log('Computer & Browser Use Monitor: ' + origin);
   // Admin: the peer port is opened automatically. Peers: pair with the owner's own Tailscale devices, answer chat with the owner's agent.
   firewall({ create: true }).then(f => { if (f.created) console.log('Opened inbound port ' + f.port + ' for peers.'); else if (!f.open) console.error('Peer port ' + f.port + ' is closed in Windows Firewall; run Nexus as administrator once, or use Open port on the Peers page.'); });

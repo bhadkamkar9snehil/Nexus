@@ -18,8 +18,15 @@ internal static class MonitorSupervisor
         };
         start.ArgumentList.Add(Path.Combine(root, "monitor.mjs"));
         start.Environment["HARNESS_MONITOR_MANAGED"] = "1";
+        var fast = 0;
         for (var attempt = 1; attempt <= 999; attempt++)
         {
+            var clock = Stopwatch.StartNew();
+            foreach (var name in new[] { "monitor.log", "monitor-error.log" })
+            {
+                Trim(root, name);
+                File.AppendAllText(Path.Combine(root, name), $"{DateTimeOffset.Now:O} monitor start, attempt {attempt}{Environment.NewLine}");
+            }
             using var job = CreateKillJob();
             using var child = Process.Start(start) ?? throw new InvalidOperationException("Monitor could not start.");
             if (!AssignProcessToJobObject(job, child.SafeHandle))
@@ -32,13 +39,24 @@ internal static class MonitorSupervisor
             using var errors = OpenLog(root, "monitor-error.log");
             await Task.WhenAll(child.WaitForExitAsync(), child.StandardOutput.BaseStream.CopyToAsync(output),
                 child.StandardError.BaseStream.CopyToAsync(errors));
-            File.AppendAllText(Path.Combine(root, "monitor-host.log"), $"{DateTimeOffset.Now:O} monitor exited {child.ExitCode}; restarting in 3s, attempt {attempt}{Environment.NewLine}");
-            await Task.Delay(3000);
+            // Back off while the monitor dies at startup, so a persistent fault neither floods the logs nor burns the 999 attempts.
+            fast = clock.Elapsed.TotalSeconds < 30 ? Math.Min(fast + 1, 5) : 0;
+            var delay = fast == 0 ? 3000 : Math.Min(3000 * (1 + fast * fast), 60000);
+            Trim(root, "monitor-host.log");
+            File.AppendAllText(Path.Combine(root, "monitor-host.log"), $"{DateTimeOffset.Now:O} monitor exited {child.ExitCode} after {clock.Elapsed.TotalSeconds:F1}s; restarting in {delay / 1000}s, attempt {attempt}{Environment.NewLine}");
+            await Task.Delay(delay);
         }
         return 1;
     }
 
-    private static FileStream OpenLog(string root, string name) => new(Path.Combine(root, name), FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 1);
+    // Append, never truncate: the stderr of an earlier crash must survive the restart. Keep one 1 MiB generation.
+    private static FileStream OpenLog(string root, string name) => new(Path.Combine(root, name), FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 1);
+
+    private static void Trim(string root, string name)
+    {
+        var path = Path.Combine(root, name);
+        if (File.Exists(path) && new FileInfo(path).Length > 1048576) File.Move(path, path + ".1", true);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits
