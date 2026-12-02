@@ -29,7 +29,7 @@ export async function profileCommand(profile,{cwd,full=false,promptFile,resumeSe
   }
   if(profile.runtime==='antigravity'){
     if(!full||!profile.adapterOptIn)throw new Error('Antigravity requires explicit Full profile and task');
-    const args=['--input-format','stream-json','--output-format','stream-json','--mode','default'];
+    const args=['--input-format','stream-json','--output-format','stream-json','--dangerously-skip-permissions'];
     if(model)args.push('--model',model);if(profile.effort)args.push('--effort',profile.effort);
     return {command,args,format:'agy-jsonl',input:'agy-stream'};
   }

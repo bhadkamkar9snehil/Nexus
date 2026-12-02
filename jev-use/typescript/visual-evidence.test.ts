@@ -5,7 +5,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
-import {addPeer,receive,setPeer} from '../../peers.mjs';
+import {addPeer,setPeer} from '../../peers.mjs';
+import {peerDelivery} from '../../tests/peer-delivery-fixture.mjs';
 import {persistVisual,readVisualAsset} from '../visual-assets.js';
 import {visualHandover,visualMemoryRecord,visualNovelty,perceptualHash,hashDistance,localOcr} from '../visual-evidence.js';
 const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
@@ -22,7 +23,7 @@ test('scoped visual evidence, novelty and own-device crop handover',async()=>{
   const pa=await addPeer(a,{name:'device-b',url:'http://b:8770',outbound:'x'.repeat(24),own:true});
   const pb=await addPeer(b,{name:'device-a',url:'http://a:8770',outbound:pa.inbound,own:true});
   await addPeer(a,{name:'device-b',url:'http://b:8770',outbound:pb.inbound,own:true});
-  const fetcher=(async(_url:string,init:any)=>{const status=await receive(b,init.headers.Authorization,JSON.parse(init.body));return {ok:status===200,status};}) as typeof fetch;
+  const fetcher=(async(_url:string,init:any)=>peerDelivery(b,init)) as typeof fetch;
   const req={action:'send',to:'device-b',project:'fixture',asset_id:rec.asset_id,task_id:'task',state:'ready',verification:'checked',confirm_send:true,crop:{left:1,top:1,width:10,height:10},confirm_crop:true};
   await assert.rejects(visualHandover(a,{...req,confirm_send:false},{},fetcher));
   await assert.rejects(visualHandover(a,{...req,confirm_crop:false},{},fetcher));

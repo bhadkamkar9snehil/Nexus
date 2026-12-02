@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { addPeer, sendMessage, setPeer, readMailbox } from '../../peers.mjs';
+import { addPeer, deliverClaim, sendMessage, setPeer, readMailbox } from '../../peers.mjs';
+import { claimOutbound } from '../../peer-message-store.mjs';
 
 process.env.NEXUS_NOTIFY = '0';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -35,7 +36,7 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
   // Pairing: each side adds the other, hands over the returned token, then sets the token it received.
   const a = await addPeer(rootA, { name: 'laptop-b', url });
   const b = await tool('nexus_peers', { action: 'add', name: 'laptop-a', url: 'http://127.0.0.1:1', outbound_token: a.inbound });
-  await assert.rejects(sendMessage(rootA, { to: 'laptop-b', body: 'too early' }), /Pairing is incomplete/);
+  await assert.rejects(sendMessage(rootA, { to: 'laptop-b', body: 'too early' }), /unpaired/);
   await setPeer(rootA, 'laptop-b', { outbound: b.peer.inbound });
 
   const started = Date.now();
@@ -64,8 +65,11 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
     assert.ok(addressA && typeof addressA !== 'string');
     await addPeer(rootB, { name: 'laptop-a', url: `http://127.0.0.1:${addressA.port}` });
     const body = 'x'.repeat(65536);
-    const sent = await tool('nexus_mail', { action: 'send', to: 'laptop-a', body });
-    assert.equal(sent.delivered, true);
+    const queued = await tool('nexus_mail', { action: 'send', to: 'laptop-a', body });
+    assert.equal(queued.state, 'queued');
+    const [claim] = claimOutbound(rootB, { id: queued.messageId });
+    assert.ok(claim);
+    assert.equal((await deliverClaim(rootB, claim)).delivered, true);
     assert.equal((await readMailbox(rootA))[0].body, body);
     const rejected = await client.callTool({ name: 'nexus_mail', arguments: { action: 'send', to: 'laptop-a', body: body + 'x' } });
     assert.equal(rejected.isError, true);

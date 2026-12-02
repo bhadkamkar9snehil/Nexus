@@ -71,6 +71,14 @@ try {
             }
         } finally { Remove-Item -LiteralPath $requestFile -Force -ErrorAction SilentlyContinue }
     }
+    if (-not $Regression) { Invoke-ValidationStep 'diagram-verification' {
+        Push-Location (Join-Path $root 'jev-use')
+        try {
+            & node --import tsx --test typescript/drawio-diagram.test.ts typescript/tool-registry.test.ts
+            if ($LASTEXITCODE -ne 0) { throw 'Diagram and MCP registry checks failed' }
+        } finally { Pop-Location }
+    }
+    }
     if ($Regression) { Invoke-ValidationStep 'headless-tests' {
         Push-Location (Join-Path $root 'jev-use')
         try {
@@ -78,7 +86,7 @@ try {
                 Where-Object { $_.Name -ne 'restart-application.test.ts' } |
                 ForEach-Object { $_.FullName })
             if ($files.Count -lt 1) { throw 'No headless tests found' }
-            & node --import tsx --test --test-reporter=junit ("--test-reporter-destination=$junitFile") $files
+            & node --import tsx --test --test-concurrency=4 --test-reporter=junit ("--test-reporter-destination=$junitFile") $files
             if ($LASTEXITCODE -ne 0) { throw 'Headless tests failed' }
         } finally { Pop-Location }
     }

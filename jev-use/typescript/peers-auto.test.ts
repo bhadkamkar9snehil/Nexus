@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -44,9 +45,7 @@ test('own devices pair automatically from Tailscale identity, with no code or to
 
   // Both directions work immediately.
   const post = async (from: string, to: string, fromRoot: string, toRoot: string) => sendMessage(fromRoot, { to, kind: 'chat', body: 'hi from ' + from }, (async (_u: string, init: { headers: Record<string, string>; body: string }) => {
-    const { receive } = await import('../../peers.mjs');
-    const status = await receive(toRoot, init.headers.Authorization, JSON.parse(init.body), undefined);
-    return { ok: status === 200, status };
+    return peerDelivery(toRoot, init);
   }) as never);
   assert.equal((await post('laptop', 'b19cl3pc', laptop, pc)).delivered, true);
   assert.equal((await post('b19cl3pc', 'laptop', pc, laptop)).delivered, true);
@@ -106,7 +105,7 @@ test('the agent responder answers chat from own devices, stops at NO_REPLY and t
   await writeFile(agent, "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const b=(s.match(/\\n\\n([\\s\\S]*?)\\n\\nDo what/)||[])[1]||'';process.stdout.write(/thanks/i.test(b)?'NO_REPLY':'Done: '+b)})");
   await writeFile(join(root, 'secrets', 'agent-responder.json'), JSON.stringify({ command: process.execPath, args: [agent], maxHops: 3 }));
   const sent: { to: string; body: string; hop?: number; kind: string }[] = [];
-  const send = (async (_r: string, m: { to: string; body: string; hop?: number; kind: string }) => { sent.push(m); return {}; }) as never;
+  const send = (async (_r: string, m: { to: string; body: string; hop?: number; kind: string }) => { sent.push(m); return {delivered:true}; }) as never;
   const msg = (over: object) => ({ id: Math.random().toString(16).slice(2), peer: 'laptop', kind: 'chat', subject: 's', body: 'build the release', ...over });
 
   assert.equal(await respondTo(root, msg({}), { send }), 'replied');

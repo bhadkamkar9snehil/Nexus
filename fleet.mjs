@@ -12,7 +12,7 @@ import {resourcePolicy,resourceRequest,resourceView,reserveResources,hostBudget}
 
 export const runtimes = ['claude','codex','antigravity','hermes'];
 // Temporary provider hold: keep old configuration and receipts readable.
-export const runtimeSuspension=runtime=>runtime==='antigravity'?'Antigravity temporarily suspended pending terms review':null;
+export const runtimeSuspension=()=>null; // Antigravity terms updated 2026-12-01: unmodified headless agy is permitted (clause 6)
 export const kinds = ['chat','research','plan','implement','test','review','other'];
 const idPattern = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,119}$/;
@@ -116,7 +116,7 @@ export async function resolveRuntime(runtime, explicit) {
     choices.push(...dated.sort((a,b)=>b.at-a.at).map(e=>e.path),join(bin,'codex.exe'),join(home,'.codex','.sandbox-bin','codex.exe'));
   }
   if(runtime==='hermes')choices.push(join(local,'hermes','bin','hermes.exe'));
-  if(runtime==='antigravity')choices.push(join(home,'.local','bin','agy.exe'),join(home,'.gemini','antigravity-cli','bin','agy.exe'));
+  if(runtime==='antigravity')choices.push(join(local,'agy','bin','agy.exe'),join(home,'.local','bin','agy.exe'),join(home,'.gemini','antigravity-cli','bin','agy.exe'));
   let path=null;
   for(const choice of choices)if((path=await executableFile(choice)))break;
   cache.set(runtime,{at:now,path}); return path;

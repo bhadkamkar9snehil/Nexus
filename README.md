@@ -1,8 +1,16 @@
 # Nexus Harness
 
-Nexus gives Codex and Claude Code a shared set of Windows tools for finding files, searching text, using browsers and desktop apps, investigating networks, and making bounded decisions with TypeSafe Jev. The Nexus desktop app shows tool activity and component health. The loopback runtime is an internal service, not a separate browser UI.
+Nexus Harness is the shared Windows tool layer for Codex and Claude Code. It exposes local file search and editing, browser and desktop automation, managed tasks, and device-to-device agent messaging over MCP. The desktop app brings tool activity, task results, device pairing, and runtime health into one place. TypeSafe Jev is available for tools that need semantic or visual decisions.
 
 **Start here:** [What to download](#what-to-download) · [Install with the wizard](#install-with-the-wizard) · [Settings](#settings) · [Connect Codex and Claude](#connect-codex-and-claude-code) · [Verify the installation](#verify-the-installation) · [Troubleshooting](#troubleshooting)
+
+| I need to | Start with |
+|---|---|
+| Find files or inspect source on this machine | `find_files` for indexed names and `search_local` for bounded content search |
+| Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or the direct `shared_cua` adapter |
+| Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
+| Coordinate with an agent on another device | Pair under **Devices**, then use `nexus_mail` and inspect delivery and processing status |
+| Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `shared-harness` skill |
 
 ![Nexus desktop overview, light theme](docs/screenshots/overview-light.png)
 
@@ -10,13 +18,15 @@ The Command centre consolidates Activity & traces, Usage & cost and Runtime heal
 
 ![Usage & cost, light theme](docs/screenshots/usage-light.png)
 
-The desktop Tasks page lists durable local terminal tasks, their results, client identity and related traces. It can request cancellation with confirmation. Existing terminal tools remain available to hosts without the Tasks extension.
+The desktop **Tasks** page shows durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
+
+MCP clients that support the Skills extension can discover and read the bundled skill from `shared_jev`. The experimental Files extension exposes bounded uploads through `nexus_upload_file`. Inline transfers are limited to 256 KiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
 
 ## Agent fleet (Series 1)
 
 Open Agent fleet in the Nexus desktop app. Configure one or more local profiles with runtime, model, effort, workspace, capabilities, priority, prompt and execution limits. Discover profiles on your owner-paired computers through the existing LAN, Tailscale or encrypted Cloudflare relay routes. The Devices page can select a local reply profile for each owner peer. Existing device-only chat remains compatible.
 
-Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with an acceptance criterion and stable idempotency key. The local monitor owns the durable job ledger. Results record reported tokens and elapsed execution time; unknown provider quotas stay unknown. Claude and Codex have native CLI adapters. Antigravity and Hermes have opt-in native headless adapters for explicitly authorized Full profiles. Live account acceptance is still required. No automatic paid-provider fallback or credential transfer.
+Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with an acceptance criterion and stable idempotency key. The local monitor owns the durable job ledger. Results record reported tokens and elapsed execution time; unknown provider quotas stay unknown. Claude and Codex have native CLI adapters. Hermes has an opt-in native headless adapter for explicitly authorized Full profiles. Antigravity runs through its unmodified headless `agy` CLI only, as Antigravity's terms (clause 6, updated 2026-12-01) require. Verify the selected provider and profile on the target host before relying on it. No automatic paid-provider fallback or credential transfer.
 
 Full execution requires an explicit workspace, enabled profile grant, and receiving peer Full autonomy for remote requests. New fleet endpoints are owner-only. A completed job records the agent's answer, not independent acceptance. Read the evidence before accepting work. Failed or uncertain dispatches are not replayed automatically. See [USAGE.md](USAGE.md) and GitLab issues #140, #103–#110 for scope and remaining work.
 
@@ -43,7 +53,7 @@ Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-compu
 
 ## Requirements
 
-- Windows 11 x64, an interactive user session, and Windows PowerShell 5.1. The installer needs no administrator rights; the UFFS search broker may ask for approval once.
+- Windows 11 x64, an interactive user session, and Windows PowerShell 5.1. Setup requests administrator consent through Windows UAC. The installed Nexus runtime uses normal user rights.
 - Codex and/or Claude Code installed and signed in separately. Nexus does not install or authenticate them.
 - Your own TypeSafe API key for Jev-backed tools.
 - Chrome or Edge for browser tasks, and the Microsoft Edge WebView2 Runtime for the Nexus window.
@@ -91,7 +101,7 @@ claude mcp get shared_jev
 claude mcp get shared_cua
 ```
 
-Check that the executables and `jev-use\start.mjs` resolve to the intended installation. If the `codex` or `claude` command is unavailable, start the appropriate agent CLI or add its supported executable to your shell PATH; installing a skill folder alone does not install an MCP server. On this laptop the Codex CLI can also be invoked as `C:\Users\Admin\.codex\.sandbox-bin\codex.exe`. Paths on another machine may differ.
+Check that the executables and `jev-use\start.mjs` resolve to the intended installation. If the `codex` or `claude` command is unavailable, start the appropriate agent CLI or add its supported executable to your shell PATH; installing a skill folder alone does not install an MCP server.
 
 If setup stopped while checking a missing registration, a laptop validation reported that `codex mcp get` stderr could become a terminating PowerShell `NativeCommandError`; manual registration succeeded there. Inspect the actual error and existing entries first. Do not remove or overwrite another registration blindly.
 
@@ -161,6 +171,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `nexus_edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
 | `jev_search_content` | Find scoped text and send selected excerpts to Jev for ranking. |
 | `network_probe` | Inspect local network information or explicitly requested hosts, ports, URLs or IPv4 subnet. |
+| `nexus_start_task` | Start a durable local command with an idempotency key and a task ID. |
 | `start_process` | Start a Windows command in a managed terminal session with a session ID and PID. |
 | `read_process_output` | Read bounded output by absolute line offset, including the tail of a session. |
 | `interact_with_process` | Queue input for an active terminal session. |
@@ -267,7 +278,7 @@ Devices shows Tailscale presence for matching Tailscale addresses and checks the
 
 GitLab pipeline event summaries include a bounded pipeline ID, short commit SHA, duration, individual completed-job durations, and failed job names when GitLab supplies them. The full job trace remains in GitLab; the monitor does not store raw CI logs.
 
-Feature-branch pushes use the B19CL3PC runner for `validate-branch`. Newer pushes automatically cancel obsolete branch validation and preview jobs. `CI-Validate.ps1` measures npm restore, package checks, an actual read-only MCP tool call, and headless tests. It uploads `ci-evidence/validation.json` and a JUnit test report, including on failure. A commit labeled `[preview-build]` also requests `CI-Preview.ps1`, which builds a temporary ZIP and installer and checks their sizes and SHA-256 hashes. Its `ci-evidence/preview.json` report and verified packages remain temporary GitLab artifacts. These jobs reuse pinned CI tools and never change installed Nexus versions. Main pushes validate without publication. After explicit owner approval, run a main web/API pipeline with `NEXUS_PUBLISH_RELEASE=1` and manually start `release` after validation succeeds. This non-interruptible job remains the only release publisher and GitHub mirror updater. A branch preview is not a release or an update signal.
+Development pushes to `dev` use the B19CL3PC runner for `validate-branch`. Newer pushes automatically cancel obsolete branch validation and preview jobs. `CI-Validate.ps1` measures npm restore, package checks, an actual read-only MCP tool call, and headless tests. GitLab retains `ci-evidence/validation.json`, including on failure. A commit labeled `[preview-build]` also requests `CI-Preview.ps1`, which builds a temporary ZIP and installer and checks their sizes and SHA-256 hashes. Its `ci-evidence/preview.json` report and verified packages remain temporary GitLab artifacts. These jobs reuse pinned CI tools and never change installed Nexus versions. Main pushes validate without publication. After explicit owner approval, run a main web/API pipeline with `NEXUS_PUBLISH_RELEASE=1` and manually start `release` after validation succeeds. This non-interruptible job remains the only release publisher and GitHub mirror updater. A branch preview is not a release or an update signal.
 
 | ![Inbox](docs/screenshots/inbox-light.png) | ![Devices](docs/screenshots/devices-light.png) |
 
@@ -345,7 +356,7 @@ To roll back, choose an older release in **Versions**. A rollback turns off auto
 
 ## Source, development and release
 
-GitLab [Nexus Harness](http://10.2.6.112:8080/ssm/shared-computer-use) is the development upstream; its repository path remains `ssm/shared-computer-use`. A separate public source snapshot is available at [GitHub: Nexus](https://github.com/bhadkamkar9snehil/Nexus). GitLab runs CI; GitHub has no CI or automatic synchronization. Screenshot links are relative on both hosts.
+GitLab [Nexus Harness](http://10.2.6.112:8080/ssm/shared-computer-use) is the development upstream; its repository path remains `ssm/shared-computer-use`. A separate public source snapshot is available at [GitHub: Nexus](https://github.com/bhadkamkar9snehil/Nexus). GitLab runs validation and publication. The approved release job updates the GitHub mirror. Screenshot links are relative on both hosts.
 
 For source setup, install Git, the .NET 10 SDK, Node 22 or later, npm, Codex and/or Claude, and the Windows prerequisites. Clone the repository to an ordinary folder outside AppData, then from the checkout:
 
@@ -366,10 +377,15 @@ dotnet build .\desktop\Nexus.Desktop.csproj --configuration Release
 
 For changes, run the relevant package, reference and UI checks; see [VALIDATION.md](VALIDATION.md). `Test-Package.ps1` checks TypeScript, monitor syntax and MCP discovery. `npm --prefix jev-use test` runs the reference/unit suite. `Publish-Desktop.ps1 -PayloadDir <folder>` publishes outside the source tree and checks the resulting assembly and copied payload for its startup and window classes; CI runs this check as well. Rendered monitor checks and live browser/desktop probes are separate and may interact with apps or spend API credit. Clean teammate-machine setup, real authenticated tasks from both agents, and signed-in browser persistence still require destination acceptance.
 
-Build releases from verified GitLab main with `Build-Deployment.ps1 -Version X.Y.Z -Installer`. The script stages source, restores dependencies, builds the monitor, verifies runtimes, and reports elapsed time for each stage. Verify ZIP extraction with bundled Node, then publish the verified installer and checksum to GitLab and GitHub at the release tag.
+Merge validated `dev` changes into `main` through GitLab. To publish an approved release, run the protected main pipeline with `NEXUS_PUBLISH_RELEASE=1`, then start its manual `release` job after validation passes. See [CI configuration](.gitlab-ci.yml) for the job rules.
 
 The monitor checks published GitHub releases every ten minutes on installed copies, even when the desktop app is closed. It falls back to GitLab release metadata over Tailscale or the office network. With a saved GitLab token, it first tries downloading the matching public release installer over the office network and verifies it against the same published SHA-256 before use. The public download works without a GitLab token.
 
 There is one kind of install: Setup always runs with administrator rights and asks through Windows UAC, while Nexus itself keeps normal rights. Where UAC would ask, the automatic update waits until you are at the keyboard (and no tool call is running) so you can approve it; where Windows approves without asking, it waits for five minutes without keyboard or mouse input. A failed or declined version is not retried for a day. The windowless update helper runs outside the installation directory so it can survive file replacement without opening a terminal. The helper checks the published installer checksum again before starting Setup. The result receipt verifies the registered installation path, version and running monitor task. A standard Windows account or a UAC policy that requires consent cannot complete an administrator install unattended without prior administrator authorization. Nexus backs up keys and tool assignments before scheduling a one-off install in the current Windows session. Live SQLite databases use SQLite online backups that include committed WAL transactions; temporary database sidecars are not copied. A failed backup does not become a completed backup. **Install updates automatically when I am away** is on by default. Turn it off in Updates or set `autoUpdate` to false in `%LOCALAPPDATA%\Nexus\updates.json`. A manual rollback also turns it off. Check `%LOCALAPPDATA%\Nexus\auto-update.log` for download and scheduled installation results, and `setup.log` in the same folder for installer diagnostics. To retry sooner, use **Update now** and approve the administrator request.
 
 Further references: [operator and tool contracts](USAGE.md) · [agent instructions](AGENTS.md) · [validation and limits](VALIDATION.md) · [third-party software](THIRD_PARTY.md) · [search research](SEARCH-RESEARCH.md).
+
+## Related projects
+
+- [agent-brain](http://100.110.236.122:8080/ssm/agent-brain) stores durable, shared team knowledge through GBrain.
+- [XS Builder](http://100.110.236.122:8080/ssm/XS_Builder) validates, deploys and documents XStudio configurations.

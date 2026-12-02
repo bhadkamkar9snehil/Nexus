@@ -29,8 +29,8 @@ test('new native adapters require explicit local grants and return structured te
  {id:'hermes',runtime:'hermes',model:'fixture-model',provider:'custom-local',enabled:true,allowFull:true,workspace:root,adapterOptIn:true,executable:hermes}
  ]});
  const [a,h]=saved.profiles;
- await assert.rejects(profileCommand(a,{full:true}),/temporarily suspended/);
- await assert.rejects(profileCommand(a),/temporarily suspended/);
+ const ac=await profileCommand(a,{full:true});assert.equal(ac.format,'agy-jsonl');assert.ok(ac.args.includes('--dangerously-skip-permissions'));assert.ok(!ac.args.includes('--mode'));
+ await assert.rejects(profileCommand(a),/explicit Full/);
  await assert.rejects(profileCommand(h,{full:true}),/query file/);
  const hc=await profileCommand(h,{full:true,promptFile:join(root,'query.txt')});assert.ok(hc.args.includes('--query-file'));assert.ok(hc.args.includes('custom-local'));assert.ok(!hc.args.includes('--yolo'));
  assert.equal(parseAgentOutput('agy-jsonl',JSON.stringify({event:'result',result:{status:'SUCCESS',response:'OK',usage:{input_tokens:12,output_tokens:3}}})).out,'OK');
@@ -40,7 +40,7 @@ test('new native adapters require explicit local grants and return structured te
  assert.equal(hostCapabilities('hermes').resume,false);
  const inv=(await publicFleet(root)).map(p=>({...p,address:'pc/'+p.id}));
  assert.equal(routeFleet(inv,{kind:'research'}).chosen,null);
- assert.equal(routeFleet(inv,{kind:'research',full:true,target:'pc/agy'}).chosen,null);
+ assert.equal(routeFleet(inv,{kind:'research',full:true,target:'pc/agy'}).chosen.address,'pc/agy');
  assert.equal(routeFleet(inv,{kind:'research',full:true,target:'pc/hermes'}).chosen.address,'pc/hermes');
  await assert.rejects(saveFleet(root,{...saved,profiles:[{...a,aliases:['hermes']},h]}),/Duplicate agent ID or alias/);
 });

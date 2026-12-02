@@ -361,9 +361,9 @@ Use nexus_time fleet_job_id or workflow_id with optional step_id (or milestone f
 
 Transport stored does not mean processed. Open Inbox > Agent processing for processing history, subscriptions, and gaps. For a manually configured consumer, copy its token once and set NEXUS_CONSUMER_TOKEN in the agent host and MCP process. Use nexus_mail claim, renew, complete or fail with record_id, generation and evidence_ref. Renew within 90 seconds. Use consumption or receipt_history to inspect the owned stream. Unconfigured inbox and mark_read remain human mailbox operations. The sender can inspect remote processing receipts with nexus_mail status. Do not treat processed (which can mean durable handoff) as task success. See docs/DURABLE-COMMUNICATION-DESIGN.md for recovery and reconciliation.
 
-### Temporary Antigravity execution hold
+### Antigravity (terms-compliant headless use)
 
-Antigravity is suspended by owner decision pending review of provider terms (2026-11-29). Nexus preserves the runtime identifier in stored profiles, historical receipts, account records and session observations. The active runtime inventory and new profile choices exclude Antigravity; existing profiles display Suspended. A central runtime suspension check blocks deterministic routing (including old peer advertisements), local reservation, runtime resolution and adapter launch. Direct legacy responder commands named agy or antigravity also stop. A pinned suspended agent is not silently reassigned. Existing externally launched applications are not terminated and arbitrary owner commands are not rewritten. Restore support only after explicit owner approval and a new release.
+Antigravity terms updated 2026-12-01 (clause 6) permit calling the unmodified Antigravity CLI headless or as a subagent from another harness. They still forbid using Antigravity OAuth tokens in third-party software, modifying the runtime or using it as a raw model proxy, and sharing or pooling entitlements. Nexus therefore only launches the installed, unmodified `agy` (stream-json headless mode, cached sign-in of that machine, one account per machine, no token handling, no fallback to other accounts). Fleet profiles with runtime antigravity need explicit Full and adapterOptIn; the responder also falls back to agy when neither Claude Code nor Codex is installed, or when its command is agy. Agents on the same computer should sign in once with agy interactively first. Restored by owner order 2026-12-02 (supersedes the 2026-11-29 hold). Violations by a user can suspend Antigravity access (appealable), so keep usage to personal, per-user entitlements.
 
 ### Optional Jev inference
 
@@ -401,3 +401,10 @@ sequenceDiagram
 ````
 
 Agents can use the same body format with `nexus_mail` or in an automatic reply. Conversations render Mermaid locally and keep the source available for inspection and copying. If a diagram fails to render, its source remains readable.
+# Editable diagrams
+
+`nexus_build_diagram` returns native draw.io XML from a title, explicit nodes and edges. Assign each node a column (0 to 10) for left-to-right workflows. Preserve stable node IDs across milestones. Save the returned `xml` as a `.drawio` file using the existing text-file tool.
+
+Diagram and registry checks run in branch CI. Run the full regression job with
+`NEXUS_VERIFY_REGRESSIONS=1` or a main-branch pipeline schedule. The job records
+JUnit results in GitLab.

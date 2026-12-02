@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {addPeer,sendMessage,receive,readMailbox,setPeer} from '../../peers.mjs';
+import {addPeer,sendMessage,readMailbox,setPeer} from '../../peers.mjs';
+import {peerDelivery} from '../../tests/peer-delivery-fixture.mjs';
 import {respondTo} from '../../agent-responder.mjs';
 test('peer trace joins send, receive, responder and reply without logging payloads',async()=>{
  const a=await mkdtemp(join(tmpdir(),'nexus-peer-')),b=await mkdtemp(join(tmpdir(),'nexus-peer-'));
@@ -11,7 +12,7 @@ test('peer trace joins send, receive, responder and reply without logging payloa
   const pa=await addPeer(a,{name:'b',url:'http://b:8770'});
   const pb=await addPeer(b,{name:'a',url:'http://a:8770',outbound:pa.inbound});
   await setPeer(a,'b',{outbound:pb.inbound});
-  const relay=(root:string)=>async (_url:unknown,init:any)=>{const status=await receive(root,init.headers.Authorization,JSON.parse(init.body));return {status,ok:status===200};};
+  const relay=(root:string)=>async (_url:unknown,init:Parameters<typeof peerDelivery>[1])=>peerDelivery(root,init);
   await sendMessage(a,{to:'b',kind:'chat',body:'private-fixture-body'},relay(b) as unknown as typeof fetch);
   const incoming=(await readMailbox(b))[0] as any;
   await writeFile(join(b,'secrets','agent-responder.json'),JSON.stringify({command:process.execPath,args:['-e','process.stdin.resume();process.stdin.on("end",()=>console.log("fixture-answer"))'],timeoutMs:5000}));
@@ -26,7 +27,9 @@ test('peer trace joins send, receive, responder and reply without logging payloa
   assert.equal(recv.messageId,first.messageId);assert.equal(responder.parentSpanId,recv.spanId);
   assert.ok(rows.some(r=>r.tool==='peer_send'&&r.parentSpanId===responder.spanId));assert.ok(responder.queueMs>=0);assert.ok(responder.executionMs>=0);
   await setPeer(b,'a',{enabled:false});
-  await assert.rejects(sendMessage(a,{to:'b',body:'refused'},relay(b) as unknown as typeof fetch),/403/);
+  const refused=await sendMessage(a,{to:'b',body:'refused'},relay(b) as unknown as typeof fetch);
+  assert.equal(refused.state,'failed');
+  assert.match(refused.lastError,/403/);
   assert.ok((await readFile(join(a,'runs.jsonl'),'utf8')).includes('"outcome":"refused"'));
  }finally{await rm(a,{recursive:true,force:true});await rm(b,{recursive:true,force:true});}
 });

@@ -4,6 +4,11 @@ const string = { type: 'string' };
 const steps = { type: 'integer', minimum: 1, maximum: 20 };
 const historyFilters={since:{type:'integer',minimum:0,description:'Inclusive UTC epoch milliseconds'},until:{type:'integer',minimum:0},tool:string,status:{type:'string',enum:['running','passed','blocked','error','unconfirmed']},client:{type:'string',maxLength:100,description:'Exact client name or returned clientId'},task_id:string,source:{type:'string',enum:['all','mcp','peer']},limit:{type:'integer',minimum:1,maximum:100},cursor:{type:'string',maxLength:1024}};
 export const tools = [
+  tool('nexus_build_diagram', 'Build a deterministic editable draw.io diagram from explicit nodes and links. Returns XML without accessing the filesystem or network. Use columns to lay out a workflow from left to right.', {
+    title: { type:'string', minLength:1, maxLength:160 },
+    nodes: { type:'array', minItems:1, maxItems:100, items:{ type:'object', additionalProperties:false, required:['id','label'], properties:{id:{type:'string',minLength:1,maxLength:100},label:{type:'string',maxLength:300},column:{type:'integer',minimum:0,maximum:10}} } },
+    edges: { type:'array', maxItems:200, items:{ type:'object', additionalProperties:false, required:['source','target'], properties:{source:{type:'string',maxLength:100},target:{type:'string',maxLength:100},label:{type:'string',maxLength:160}} } },
+  }, ['title','nodes','edges']),
   tool('jev_select_workflow', 'Ask Jev to select a bounded harness workflow. Returns a recommendation; executes nothing. Supplied request/context go to TypeSafe.', { request: string, context: string }, ['request']),
   tool('jev_rank_results', 'Rank up to 24 supplied search excerpts with Jev. Returns candidate IDs and comparative probabilities; no filesystem access.', { query: string, candidates: { type: 'array', minItems: 1, maxItems: 24, items: { type: 'object', properties: { id: string, text: string }, required: ['id','text'], additionalProperties: false } } }, ['query','candidates']),
   tool('jev_classify_failure', 'Classify observed failure evidence with Jev and return a bounded recovery recommendation. Never retries or changes permissions.', { operation: string, evidence: string }, ['operation','evidence']),

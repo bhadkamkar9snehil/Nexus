@@ -7,6 +7,7 @@ import {searchContent} from '../search-content.js';
 import {searchLocal,startSearch,searchResults,stopSearch,listSearches} from '../local-search.js';
 import {readTextFile} from '../read-text-file.js';
 import {readDocument} from '../read-document.js';
+import {buildDrawioDiagram} from '../drawio-diagram.js';
 import {binaryTransfer,fileInput} from '../binary-transfer.js';
 import {writeTextFile,editTextFile,appendTextFile} from '../write-text-file.js';
 import {listDirectory,getFileInfo,readMultipleFiles,createDirectory,copyOrMoveFile} from '../file-operations.js';
@@ -38,6 +39,7 @@ async function map({args,required,addUsage}:ToolInvocation){
 }
 const searchArgs=({args,required}:ToolInvocation)=>({root:required('root'),pattern:required('pattern'),glob:args.glob===undefined?undefined:required('glob'),regex:args.regex,limit:args.limit,kind:args.kind});
 export function registerSearchTools(r:ToolRegistry<ToolInvocation>){
+  r.bind('nexus_build_diagram',({args,required})=>json(buildDrawioDiagram(required('title'),args.nodes,args.edges)));
   r.bind('search_status',()=>searchStatus());
   r.bind('find_files',find);
   r.bind('map_files',map);
