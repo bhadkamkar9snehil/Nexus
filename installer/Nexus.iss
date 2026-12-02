@@ -33,8 +33,9 @@ Name: "optionalbrowser"; Description: "Install Google Chrome if no supported bro
 Name: "optionalsearch"; Description: "Install UFFS search service (may request administrator approval)"; GroupDescription: "Optional setup:"; Flags: unchecked
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*"; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*"; Check: PayloadFileChanged; BeforeInstall: ReleaseFileLock
 Source: "{#PayloadDir}\Nexus.Setup.exe"; Flags: dontcopy
+Source: "{#PayloadHashes}"; Flags: dontcopy
 
 [InstallDelete]
 Type: files; Name: "{app}\monitor.html"
@@ -57,6 +58,36 @@ Filename: "{app}\Nexus.Desktop.exe"; Description: "Open Nexus Harness"; Flags: n
 
 [Code]
 var Provisioned: Boolean;
+  PayloadHashes, UnchangedFiles: TStringList;
+  PayloadPrefix: String;
+
+function PayloadFileChanged: Boolean;
+var Target, RelativePath: String;
+  Index: Integer;
+begin
+  Result := True;
+  if PayloadHashes = nil then Exit;
+  Target := ExpandConstant(CurrentFileName);
+  if CompareText(Copy(Target, 1, Length(PayloadPrefix)), PayloadPrefix) <> 0 then Exit;
+  RelativePath := Copy(Target, Length(PayloadPrefix) + 1, Length(Target));
+  if UnchangedFiles.Find(RelativePath, Index) then begin
+    Result := False;
+    Exit;
+  end;
+  if not FileExists(Target) then Exit;
+  try
+    Result := not PayloadHashes.Find(RelativePath + '=' + GetSHA256OfFile(Target), Index);
+  except
+    Log('Nexus will replace the unreadable payload file ' + Target);
+  end;
+  if not Result then UnchangedFiles.Add(RelativePath);
+end;
+
+procedure DeinitializeSetup;
+begin
+  PayloadHashes.Free;
+  UnchangedFiles.Free;
+end;
 
 function SetupCompleted: Boolean;
 begin
@@ -139,8 +170,19 @@ begin
     Params := 'preflight "' + ExpandConstant('{app}') + '" "' + ExpandConstant('{tmp}\nexus-preflight-install.txt') + '"';
     if not Exec(ExpandConstant('{tmp}\Nexus.Setup.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then RaiseException('Nexus installation preflight could not start.');
     if ResultCode <> 0 then RaiseException('Nexus installation preflight failed. Check setup.log.');
+    if FileExists(ExpandConstant('{app}\unins000.dat')) then begin
+      ExtractTemporaryFile('nexus-payload-hashes.txt');
+      PayloadPrefix := AddBackslash(ExpandConstant('{app}'));
+      PayloadHashes := TStringList.Create;
+      PayloadHashes.LoadFromFile(ExpandConstant('{tmp}\nexus-payload-hashes.txt'));
+      PayloadHashes.Sorted := True;
+      UnchangedFiles := TStringList.Create;
+      UnchangedFiles.Sorted := True;
+    end;
   end;
   if CurStep = ssPostInstall then begin
+    if UnchangedFiles <> nil then
+      Log(Format('Nexus skipped %d byte-identical payload files.', [UnchangedFiles.Count]));
     // Leftovers of the former two-kinds-of-install updater. Setup is elevated here, so it can remove them.
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{E41F1F1C-57B8-49BB-B11D-79DC2A9A0622}_is1');
     RemoveOldUpdateTask('Nexus-AutoUpdate-Install');

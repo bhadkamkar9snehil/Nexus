@@ -19,6 +19,9 @@ const records=[
  {...base,id:'last',at:now,body:'Final message to locate.'}
 ];
 const errors=[],writes=[];
+const workflow={id:'fixture-flow',title:'Factory workflow',state:'active',revision:1,deadline:new Date(now+3600000).toISOString(),maxParallel:1,usage:{reported:0,unknown:0},steps:[
+ {id:'verify',kind:'test',state:'pending',goal:'Check the factory build',acceptance:'Record the build outcome',dependsOn:[],resources:[],priority:50}
+]};
 try{
  const page=await browser.newPage({viewport:{width:1440,height:900},userAgent:'Nexus QA NexusDesktop/1.0',permissions:['clipboard-read','clipboard-write']});
  page.setDefaultTimeout(7000);page.on('pageerror',e=>errors.push(e.message));
@@ -31,7 +34,7 @@ try{
   if(p==='/api/peers')return r.fulfill({json:{self:{name:'Fixture',tailscale:false,addresses:[]},peers:[peer],responder:{enabled:true,autonomy:'safe'}}});
   if(p==='/api/mail')return r.fulfill({json:u.searchParams.has('summary')?{threads:[{peer:peer.name,unread:0,latest:{at:now,box:'in',preview:'Final message to locate.'}}]}:{messages:records}});
   if(p==='/api/fleet')return r.fulfill({json:{agents:[],peers:[],runtimes:[],self:'Fixture',config:{schema:1,revision:1,profiles:[],defaultAgent:null,autoRoute:false}}});
-  if(p==='/api/workflows')return r.fulfill({json:{workflows:[]}});
+  if(p==='/api/workflows')return r.fulfill({json:{workflows:[workflow]}});
   if(p==='/api/fleet/jobs')return r.fulfill({json:{jobs:[]}});
   if(p==='/version')return r.fulfill({json:{version:'fixture',ahead:0,source:'source',newer:false}});
   if(p==='/runtime')return r.fulfill({json:{checkedAt:now,checks:[],agents:[]}});
@@ -40,8 +43,12 @@ try{
   if(p==='/webhook-events')return r.fulfill({json:{events:[]}});
   return r.fulfill({status:404,body:'Fixture endpoint unavailable'});
  });
+ const conversationStart=performance.now();
  await page.goto('http://127.0.0.1:8769/?theme=light#/inbox/'+encodeURIComponent(peer.name));
+ await page.getByRole('heading',{name:'Workshop PC'}).waitFor();
+ const conversationReady=performance.now();
  const log=page.getByRole('log',{name:'Messages'});await log.getByText('Final message to locate.').waitFor();
+ console.log(`Conversations fixture: heading ${Math.round(conversationReady-conversationStart)} ms, latest message ${Math.round(performance.now()-conversationStart)} ms`);
  const conversation=page.locator('.nw-conversation-identity');
  await conversation.getByRole('heading',{name:'Workshop PC'}).waitFor();
  await conversation.getByText('codex',{exact:true}).waitFor();
@@ -116,6 +123,10 @@ try{
    await page.screenshot({path:join(tmpdir(),'nexus-'+route.split('/')[0]+'-'+width+'.png')});
   }
  }
+ await page.goto('http://127.0.0.1:8769/#/workflows');
+ await page.getByRole('link',{name:'Open in Workboard'}).click();
+ assert.equal(new URL(page.url()).hash,'#/workboard/fixture-flow%2Fverify');
+ await page.getByText('Record the build outcome',{exact:true}).waitFor();
  assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
  console.log('PASS rich chat and Mermaid source fallback, authorship, task evidence, filters, clipboard and all 10 primary screens at desktop and narrow widths with no writes');
 }finally{await browser.close();}

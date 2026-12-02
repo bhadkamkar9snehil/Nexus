@@ -59,6 +59,12 @@ async function recentRuns(){
   }
   return runCache.rows;
 }
+function desktopApprovalRequired(url, body) {
+  if (new URL(url, origin).pathname === '/api/workflows/submit') return body?.preapproveFull === true;
+  return ['/api/workflows/control/', '/api/fleet/workspaces/reconcile/', '/api/fleet/triggers/config',
+    '/api/fleet/knowledge/config', '/api/fleet/knowledge/verify', '/api/fleet/policy-change'].some(path=>url.startsWith(path));
+}
+
 createServer(async (req, res) => {
   const appOrigin = req.headers.origin === 'https://app.nexus.local' ? 'https://app.nexus.local' : null;
   const cors = appOrigin ? {
@@ -88,7 +94,7 @@ createServer(async (req, res) => {
       if(req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Forbidden');
       try{await requestTaskStop(body.taskId);return send(202,'application/json',JSON.stringify({status:'requested'}));}catch{return send(404,'text/plain','Task not found or unavailable');}
     }
-    if(req.method==='POST'&&(req.url.startsWith('/api/workflows/control/')||req.url.startsWith('/api/fleet/workspaces/reconcile/')||req.url.startsWith('/api/fleet/triggers/config')||req.url.startsWith('/api/fleet/knowledge/config')||req.url.startsWith('/api/fleet/knowledge/verify')||req.url.startsWith('/api/fleet/policy-change'))&&req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Open Nexus Desktop for workflow approval or cancellation');
+    if(req.method==='POST'&&desktopApprovalRequired(req.url,body)&&req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Open Nexus Desktop for workflow approval or cancellation');
     const result = await handleApi(import.meta.dirname, req.method, new URL(req.url, origin), body);
     return send(result.status, 'application/json', JSON.stringify(result.json));
   }

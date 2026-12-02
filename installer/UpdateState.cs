@@ -287,7 +287,7 @@ internal static class UpdateState
     {
         if (!Regex.IsMatch(checksum, "^[0-9a-fA-F]{64}$")) throw new InvalidDataException("Invalid published checksum.");
         var partial = file + "." + checksum.ToLowerInvariant() + ".partial";
-        await using var gate = new FileStream(file + ".download.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        await using var gate = new FileStream(file + ".download.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
         if (File.Exists(file) && await FileSha256Async(file) == checksum.ToLowerInvariant()) return;
         for (var attempt = 0; attempt < 3; attempt++)
         {

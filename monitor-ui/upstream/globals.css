@@ -268,9 +268,10 @@ input {
 .nw-message-body p{text-wrap:pretty}
 .nw-event{padding:4px 12px;border-block:1px solid var(--border)}
 .nw-composer{flex-shrink:0;padding:8px 12px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
-.nw-compose-options,.nw-compose-input{display:flex;align-items:center;gap:8px;min-width:0}
+.nw-compose-options,.nw-compose-actions{display:flex;align-items:center;gap:8px;min-width:0}
 .nw-compose-options select{max-width:100%;min-width:0}
-.nw-compose-input{align-items:flex-end}
+.nw-compose-subject{flex:1 1 12rem;min-width:0}
+.nw-compose-actions{justify-content:flex-end;flex-wrap:wrap}
 .nw-composer textarea{min-height:48px;max-height:160px;resize:vertical;font-size:14px;line-height:1.45;padding:6px 8px}
 .nw-send{min-width:64px;min-height:32px}
 .nw-composer select,.nw-toolbar input,.nw-toolbar select,.nw-detail textarea,.nw-project-picker{border:1px solid var(--border-strong);background:var(--surface);padding:4px 8px;border-radius:0;font-size:12px;min-height:28px}

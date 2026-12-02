@@ -191,6 +191,7 @@ internal static partial class AutoUpdater
                 if (!oldExe.Equals(staged, StringComparison.OrdinalIgnoreCase))
                     try { File.Delete(oldExe); } catch { }
             }
+            PruneStaleDownloads(stagedDir, staged, DateTime.UtcNow.AddDays(-7));
             try
             {
                 await UpdateState.DownloadInstallerAsync(latest.Tag, latest.Source, latest.UrlOrPath, staged, latest.Sha256, token);
@@ -331,6 +332,17 @@ internal static partial class AutoUpdater
         action.WorkingDirectory = workingDir;
         dynamic task = folder.RegisterTaskDefinition(InstallTaskName, definition, 6, identity.Name, null, 3, null);
         task.Run(null);
+    }
+
+    internal static void PruneStaleDownloads(string stagedDir, string currentInstaller, DateTime cutoffUtc)
+    {
+        foreach (var pattern in new[] { "Nexus-Harness-Setup-*.exe.download.lock", "Nexus-Harness-Setup-*.exe.*.partial" })
+        foreach (var artifact in Directory.EnumerateFiles(stagedDir, pattern))
+        {
+            if (artifact.StartsWith(currentInstaller + ".", StringComparison.OrdinalIgnoreCase)) continue;
+            if (File.GetLastWriteTimeUtc(artifact) >= cutoffUtc) continue;
+            try { File.Delete(artifact); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
     }
 
     private static async Task<int> ExecuteInstallAsync(string root, string logsFolder, string logFile, string? file, string? version, bool noRecovery, string? expectedSha256)

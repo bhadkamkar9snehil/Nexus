@@ -49,6 +49,14 @@ test('Full requires local approval and independent result review before dependen
  await controlWorkflow(f.root,w.id,{action:'accept',step:'a',revision:w.revision,evidence:'Verified diff and tests',confirm:true});
  await f.tick();assert.equal(f.calls.length,2);
 });
+test('confirmed initial Full steps can run without a second approval or result review',async t=>{
+ const f=await fixture(t);
+ const w=await submitWorkflow(f.root,spec([step('a',{full:true,review:false,resources:['repo:test']}),step('b',{dependsOn:['a']})],{preapproveFull:true}));
+ await f.tick();assert.equal(f.calls[0].full,true);
+ f.complete(0);await f.tick();
+ assert.equal((await getWorkflow(f.root,w.id)).steps[0].state,'accepted');
+ assert.equal(f.calls.length,2);
+});
 test('resource claims serialize conflicting workflows, while unrelated work proceeds',async t=>{
  const f=await fixture(t);
  const a=await submitWorkflow(f.root,spec([step('a',{resources:['path:C:\\Repo']})]));

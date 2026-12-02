@@ -11,8 +11,31 @@ internal static class AutoUpdaterSelfTest
         TestInstallVerificationAsync().GetAwaiter().GetResult();
         TestReceipt();
         TestDownloadAsync().GetAwaiter().GetResult();
+        TestStaleDownloads();
         TestSecretsBackupAsync().GetAwaiter().GetResult();
         Console.WriteLine("Native update decision and receipt tests passed.");
+    }
+
+    private static void TestStaleDownloads()
+    {
+        var dir = Directory.CreateTempSubdirectory("nexus-stale-download-test-");
+        try
+        {
+            var current = Path.Combine(dir.FullName, "Nexus-Harness-Setup-2.exe");
+            var old = Path.Combine(dir.FullName, "Nexus-Harness-Setup-1.exe");
+            var orphan = old + ".download.lock";
+            var resumed = current + ".abc.partial";
+            var unrelated = Path.Combine(dir.FullName, "notes.partial");
+            var cutoff = DateTime.UtcNow.AddDays(-7);
+            foreach (var file in new[] { orphan, resumed, unrelated })
+            {
+                File.WriteAllText(file, "");
+                File.SetLastWriteTimeUtc(file, cutoff.AddDays(-1));
+            }
+            AutoUpdater.PruneStaleDownloads(dir.FullName, current, cutoff);
+            Require(!File.Exists(orphan) && File.Exists(resumed) && File.Exists(unrelated), "stale cleanup preserves current and unrelated files");
+        }
+        finally { dir.Delete(recursive: true); }
     }
 
     private static async Task TestSecretsBackupAsync()
@@ -92,6 +115,7 @@ internal static class AutoUpdaterSelfTest
             }, file, sha, CancellationToken.None);
             Require(attempts == 1 && File.ReadAllBytes(file).SequenceEqual(bytes) && !File.Exists(partial), "resume verifies full bytes");
             await UpdateState.DownloadVerifiedAsync((_, _) => throw new Exception("verified installer must be reused"), file, sha, CancellationToken.None);
+            Require(!File.Exists(file + ".download.lock"), "download lock is removed after verified reuse");
             File.Delete(file);
             await File.WriteAllBytesAsync(partial, bytes[..3]);
             await UpdateState.DownloadVerifiedAsync((offset, _) =>

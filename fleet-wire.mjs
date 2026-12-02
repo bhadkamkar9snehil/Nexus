@@ -66,4 +66,4 @@ export function cleanRemoteProfiles(rows,peer){
   }
   return result;
 }
-export const richReplyGuidance = 'Use Markdown when it improves readability. For a diagram, put Mermaid source inside a fenced mermaid block and introduce it with a short caption. Send the source in the message body.';
+export const richReplyGuidance = 'Write the complete reply as Markdown. Lead with the outcome, then use short headings and bullets where they help. Link evidence with descriptive labels. Use language-tagged fences for code, tables for comparisons, and fenced mermaid source with a short caption for diagrams. Keep one-line replies plain and do not wrap the whole reply in a code fence.';

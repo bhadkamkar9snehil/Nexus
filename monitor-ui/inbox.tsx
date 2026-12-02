@@ -87,8 +87,12 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [thread, setThread] = useState<{ peer: string; messages: Msg[] }>();
   const [mailError, setMailError] = useState('');
+  const [summaryError, setSummaryError] = useState('');
+  const statusError=[mailError,summaryError,error].find(Boolean);
   const [mobileThread, showMobileThread] = useState(Boolean(peer));
   const [revision, refreshMail] = useState(0);
+  usePoll('/api/mail?summary',2000,({threads})=>{setSummaries(threads);setSummaryError('');},
+    e=>setSummaryError((e as Error).message),revision);
 
   const peers = info?.peers ?? [];
   const byPeer = new Map(summaries.map(s => [s.peer, s]));
@@ -106,21 +110,19 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   const traceMessages=(shown??[]).filter(m=>!traceMessage||m.id===traceMessage);
   const executionRuns=view==='Chat'?[]:relatedRuns(runs,{tasks:traceMessages.flatMap(m=>[m.task?.id,m.result?.id].filter((x):x is string=>!!x)),messages:traceMessages.flatMap(m=>m.messageId?[m.messageId]:[]),traceIds:traceMessages.flatMap(m=>m.trace?[m.trace]:[])});
   useEffect(() => {
+    if (!activeName) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       try {
-        if (activeName) {
-          const { messages }: { messages: Msg[] } = await api('/api/mail?peer=' + encodeURIComponent(activeName));
-          if (stopped) return;
-          setThread({ peer: activeName, messages });
-          if (!document.hidden && view==='Chat' && !showOutbox && !showProcessing && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
-            const ids = messages.filter(m => m.box === 'in' && !m.read && matchesMessage(m,presentMessage(m),filter)).map(m => m.id);
-            if (ids.length) await api('/api/mail/read', { ids });
-          }
+        const { messages }: { messages: Msg[] } = await api('/api/mail?peer=' + encodeURIComponent(activeName));
+        if (stopped) return;
+        setThread({ peer: activeName, messages });
+        setMailError('');
+        if (!document.hidden && view==='Chat' && !showOutbox && !showProcessing && (window.matchMedia('(min-width: 768px)').matches || mobileThread)) {
+          const ids = messages.filter(m => m.box === 'in' && !m.read && matchesMessage(m,presentMessage(m),filter)).map(m => m.id);
+          if (ids.length) await api('/api/mail/read', { ids });
         }
-        const { threads } = await api('/api/mail?summary');
-        if (!stopped) { setSummaries(threads); setMailError(''); }
       } catch (e) { if (!stopped) setMailError((e as Error).message); }
       finally { if (!stopped) timer = setTimeout(poll, 2000); }
     }
@@ -178,7 +180,7 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
         </header>
         <div className="nf-tools nf-chat-modes"><div className="nw-tabs">{(['Chat','Flow','Timeline','Evidence'] as const).map(v=><button key={v} aria-current={view===v} onClick={()=>{V(v);TraceMessage('')}} >{v==='Chat'?'Messages':v}</button>)}</div>{view!=='Chat'&&(traceMessage?<button onClick={()=>TraceMessage('')}>Show conversation operations</button>:<span className="nw-muted">All correlated operations</span>)}</div>
         <div className="nw-toolbar chat-filterbar"><div className="nw-tabs chat-scopes">{([['all','All'],['important','Important '+importantCount],['saved','Saved '+savedCount],['events','Events'],['pending','Delivery issues']] as const).map(([s,label])=><button key={s} aria-current={scope===s} onClick={()=>{setScope(s);TraceMessage('')}}>{label}</button>)}</div><div className="chat-filter-controls"><input aria-label="Search messages" placeholder="Search messages" type="search" value={messageQuery} onChange={e=>{setMessageQuery(e.target.value);TraceMessage('')}}/><select aria-label="Filter conversation by agent" value={agent} onChange={e=>{setAgent(e.target.value);TraceMessage('')}}><option value="">All agents</option>{[...new Set([...work.agents.filter(a=>a.peer===active.name).map(a=>a.id),...(messages??[]).flatMap(m=>[m.fromAgent,m.senderProfile,m.targetAgent].filter((v):v is string=>!!v))])].sort().map(a=><option key={a}>{a}</option>)}</select></div></div>
-        {(mailError||error)&&<p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-destructive">{mailError||error}</p>}
+        {statusError&&<p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-destructive">{statusError}</p>}
         {view!=='Chat'&&<div className="nf-chat-execution">{view==='Evidence'&&<details className="nf-message-evidence"><summary>Message evidence ({traceMessages.length} messages)</summary>{traceMessages.map(m=><div className="nw-detail" key={m.id}><div className="nw-between nw-muted"><span>{m.fromAgent??m.senderProfile??(m.box==='out'?'You':active.name)}</span><time>{time(m.at)}</time></div><MessageContent m={m} d={presented.get(m.id)!}/></div>)}</details>}<ExecutionView runs={executionRuns} mode={view==='Flow'?'Flow':view==='Evidence'?'Evidence':'Timeline'}/></div>}
         <ConversationHistory visible={view==='Chat'} history={history} onScroll={onScroll} messages={messages} shown={shown} activeName={activeName} name={active.name} mailError={mailError} presented={presented} saved={saved} toggleSaved={toggleSaved} onTrace={id=>{TraceMessage(id);V('Timeline')}} onChange={()=>refreshMail(n=>n+1)}/>
         {view==='Chat'&&!atBottom&&<div className="chat-jump"><span>{shown?.length??0} messages in view</span><button onClick={jumpLatest}>Jump to latest</button></div>}
@@ -235,7 +237,7 @@ function Message({m,d,name,onChange,grouped,onTrace,saved,toggleSaved}:{m:Msg;d:
 }
 
 function DraftPreviewButton({preview,disabled,toggle}:{preview:boolean;disabled:boolean;toggle:()=>void}){
- return <Button type="button" variant="ghost" size="sm" className="ml-auto" aria-pressed={preview} disabled={disabled} onClick={toggle}>{preview?'Edit message':'Preview Markdown'}</Button>;
+ return <Button type="button" variant="ghost" size="sm" aria-pressed={preview} disabled={disabled} onClick={toggle}>{preview?'Edit message':'Preview Markdown'}</Button>;
 }
 
 function DraftEditor({preview,body,disabled,change,send}:{preview:boolean;body:string;disabled:boolean;change:(value:string)=>void;send:()=>void}){
@@ -284,12 +286,12 @@ function Compose({ peer, agents,selectedAgent,onSent }: { peer: Peer; agents:str
     {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     <div className="nw-compose-options">
       {canTarget&&<select aria-label="Send to agent" value={multi?'@multiple':targets[0]??''} disabled={sending||!available} onChange={e=>{setMulti(e.target.value==='@multiple');setTargets(e.target.value==='@multiple'?[]:e.target.value?[e.target.value]:[])}}><option value="">Default responder</option>{[...new Set([...agents,...targets])].map(a=><option key={a}>{a}</option>)}{agents.length>1&&<option value="@multiple">Select multiple agents</option>}</select>}
-      <input aria-label="Subject" className={field} placeholder="Subject (optional)" maxLength={200} disabled={!available||sending} value={subject} onChange={e=>setSubject(e.target.value)} />
-      <DraftPreviewButton preview={preview} disabled={!body.trim()} toggle={()=>setPreview(!preview)}/>
+      <input aria-label="Subject" className={field+' nw-compose-subject'} placeholder="Subject (optional)" maxLength={200} disabled={!available||sending} value={subject} onChange={e=>setSubject(e.target.value)} />
     </div>
     {canTarget&&multi&&<div className="nw-recipient-list">{agents.map(a=><label key={a}><input type="checkbox" checked={targets.includes(a)} disabled={sending} onChange={e=>setTargets(old=>e.target.checked?[...old,a].sort():old.filter(x=>x!==a))}/>{a}</label>)}<span className="nw-muted">{targets.length} separate messages</span></div>}
-    <div className="nw-compose-input">
-      <DraftEditor preview={preview} body={body} disabled={!available||sending} change={setBody} send={()=>void send()}/>
+    <DraftEditor preview={preview} body={body} disabled={!available||sending} change={setBody} send={()=>void send()}/>
+    <div className="nw-compose-actions">
+      <DraftPreviewButton preview={preview} disabled={!body.trim()} toggle={()=>setPreview(!preview)}/>
       <Button type="submit" size="sm" className="nw-send" disabled={!available||sending||!body.trim()||needsTarget}>{sending ? 'Sending…' : 'Send'}</Button>
     </div>
   </form>;

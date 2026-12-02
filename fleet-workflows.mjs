@@ -39,7 +39,8 @@ export function resourceKey(v){
   return s;
 }
 export function overlaps(a,b){return a===b||(a.startsWith('path:')&&b.startsWith('path:')&&(a.startsWith(b+'\\')||b.startsWith(a+'\\')));}
-const requiresReview=(s,full)=>full||s.review===true||s.ci?.requireMergeRequest===true;
+const requiresReview=(s,full)=>s.ci?.requireMergeRequest===true||(s.review??full)===true;
+const fullPreapproval=raw=>raw.preapproveFull===true?{preapproveFull:true}:{};
 export function validateWorkflow(raw,{now=Date.now(),depth=0}={}){
   const title=str(raw.title,160,'title'), deadline=iso(raw.deadline);
   if(raw.project!=null&&!validProject(raw.project))throw new Error('Invalid project scope');
@@ -69,7 +70,7 @@ export function validateWorkflow(raw,{now=Date.now(),depth=0}={}){
   function visit(id){if(visiting.has(id))throw new Error('Circular dependency: '+id);if(done.has(id))return;const s=byId.get(id);if(!s)throw new Error('Unknown dependency: '+id);visiting.add(id);for(const d of s.dependsOn)visit(d);visiting.delete(id);done.add(id);order.push(id);}
   for(const s of steps)visit(s.id);
   for(const s of steps)if(s.resumeFrom&&byId.get(s.resumeFrom)?.full)throw Error('Cannot resume a Full dependency');
-  return {title,deadline,maxParallel,maxTokens,depth,...(maxAddedSteps?{maxAddedSteps,allowFullChildren:raw.allowFullChildren===true}:{}),...(raw.project?{project:raw.project}:{}),steps,order};
+  return {title,deadline,maxParallel,maxTokens,depth,...fullPreapproval(raw),...(maxAddedSteps?{maxAddedSteps,allowFullChildren:raw.allowFullChildren===true}:{}),...(raw.project?{project:raw.project}:{}),steps,order};
 }
 async function load(root){
   try{const x=JSON.parse(await readFile(file(root),'utf8'));if(x.schema!==1||!Array.isArray(x.workflows))throw new Error('Invalid workflow ledger');return x;}
@@ -94,7 +95,7 @@ export function workflowState(w){
 function view(w){return {...w,requestHash:undefined,keyHash:undefined,state:workflowState(w),usage:totals(w)};}
 export async function listWorkflows(root){return (await load(root)).workflows.slice().reverse().map(view);}
 export async function getWorkflow(root,id){return view(find(await load(root),id));}
-export function previewWorkflow(raw,options){const spec=validateWorkflow(raw,options);return {spec,approvalSteps:spec.steps.filter(s=>s.full).map(s=>s.id),reviewSteps:spec.steps.filter(s=>s.review).map(s=>s.id),resourceScope:'this coordinator only',tokenBudget:'reported usage; not a hard provider cap'};}
+export function previewWorkflow(raw,options){const spec=validateWorkflow(raw,options);return {spec,approvalSteps:spec.preapproveFull?[]:spec.steps.filter(s=>s.full).map(s=>s.id),reviewSteps:spec.steps.filter(s=>s.review).map(s=>s.id),resourceScope:'this coordinator only',tokenBudget:'reported usage; not a hard provider cap'};}
 export async function submitWorkflow(root,raw,{depth=0,now=Date.now()}={}){
   if(raw.confirm!==true)throw new Error('Explicit workflow confirmation required');
   const key=str(raw.idempotencyKey,128,'idempotency key');if(key.length<16)throw new Error('Idempotency key needs 16 characters');
@@ -104,7 +105,7 @@ export async function submitWorkflow(root,raw,{depth=0,now=Date.now()}={}){
     const spec=validateWorkflow(raw,{now:existing?.createdAt??now,depth});
     const hash=digest(spec);if(existing){if(existing.requestHash!==hash)throw new Error('Idempotency key already used for a different workflow');return view(existing);}
     if(l.workflows.length>=100)throw new Error('Workflow ledger capacity reached; archive through a future reviewed operation');
-    const w={id:randomUUID(),keyHash:digest(key),requestHash:hash,revision:1,createdAt:now,updatedAt:now,cancelRequested:false,paused:false,...spec,...(spec.maxAddedSteps?{initialCount:spec.steps.length,addedCount:0,expansionResources:[...new Set(spec.steps.flatMap(s=>s.resources))]}:{}),steps:spec.steps.map(s=>({...s,state:'pending',updatedAt:now,approved:false}))};
+    const w={id:randomUUID(),keyHash:digest(key),requestHash:hash,revision:1,createdAt:now,updatedAt:now,cancelRequested:false,paused:false,...spec,...(spec.maxAddedSteps?{initialCount:spec.steps.length,addedCount:0,expansionResources:[...new Set(spec.steps.flatMap(s=>s.resources))]}:{}),steps:spec.steps.map(s=>({...s,state:'pending',updatedAt:now,approved:s.full&&spec.preapproveFull===true}))};
     l.workflows.push(w);await save(root,l);return view(w);
   });
 }
