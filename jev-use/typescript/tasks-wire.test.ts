@@ -11,7 +11,7 @@ test('Tasks extension: reconnect, result, idempotency, cancellation and legacy f
  const root=await mkdtemp(join(tmpdir(),'nexus-task-wire-'));
  let c:{close:()=>Promise<void>;request:(method:string,params:Record<string,unknown>)=>Promise<any>;capabilities:any}|undefined;
  const connect=async(native:boolean)=>{
-  // SDK 2.4.0 core client cannot decode extension-defined resultType "task".
+  // The SDK core client, without its Tasks extension, does not decode extension-defined resultType "task".
   // Exercise the actual 2026-07-28 JSON-RPC wire with the SDK stdio transport.
   const transport=new StdioClientTransport({command:process.execPath,args:[process.env.NEXUS_TEST_START??join(import.meta.dirname,'..','start.mjs')],stderr:'ignore',env:{...process.env,NEXUS_TERMINAL_DIR:root,HARNESS_MONITOR_OBSERVATION:'1'} as Record<string,string>});
   await transport.start();

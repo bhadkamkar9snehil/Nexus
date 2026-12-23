@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
-import { randomUUID, randomBytes } from 'node:crypto';
-import { appendFileSync, existsSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -12,7 +12,10 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
-import { attachClaudeChannel, CHANNEL_INSTRUCTIONS } from './channel.js';
+import { attachClaudeChannel, eventInstructions } from './channel.js';
+import { traceContext, traceMeta, withTrace } from './trace-context.js';
+import { appendRun } from '../run-history.mjs';
+import { currentVersion } from '../version.mjs';
 import { jevClient, requireJevKey, withToolKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 import { parseWindowState } from './typescript/native.js';
@@ -81,10 +84,11 @@ async function browserTask(args: object, choice: 'chrome' | 'edge', addUsage: (u
         const message = JSON.parse(line);
         if (message.id === 1) {
           rpc({ method: 'notifications/initialized' });
-          rpc({ id: 2, method: 'tools/call', params: { name: 'jev_browse', arguments: args } });
+          rpc({ id: 2, method: 'tools/call', params: { name: 'jev_browse', arguments: args, _meta: traceMeta() } });
         }
         if (message.id === 2) {
-          resolve(message.result?.content?.[0]?.text ?? 'Browser MCP returned no result');
+          if (message.error) reject(new Error('Browser MCP error: ' + String(message.error.message).slice(0, 300)));
+          else resolve(message.result?.content?.[0]?.text ?? 'Browser MCP returned no result');
           stdin.end();
           if (child.connected) child.disconnect();
         }
@@ -180,26 +184,29 @@ async function formatToolResult(name:string,output:string,metrics:any,id:string,
     return { content: [{ type: 'text', text: output }] };
 }
 
-function createServer() {
+const { version } = await currentVersion(root);
+
+function createServer(era: 'legacy' | 'modern') {
 const registry = createCoreRegistry();
-const mcp = new McpServer({ name: 'shared-jev', version: '1.0.0' }, { capabilities: { tools: {} }, instructions: skills ? CHANNEL_INSTRUCTIONS + ' ' + SKILL_INSTRUCTIONS : CHANNEL_INSTRUCTIONS });
+const mcp = new McpServer({ name: 'shared-jev', version }, { capabilities: { tools: {} }, extensions: skills ? [skills] : [], instructions: eventInstructions(era) + (skills ? ' ' + SKILL_INSTRUCTIONS : '') });
 const server = mcp.server;
 const files=createFiles();
 server.registerCapabilities({extensions:{[FILES]:files.capabilities}});
 const fields=(obj:unknown,allowed:readonly string[])=>{if(!obj||typeof obj!=='object')return [];return allowed.filter(k=>Object.hasOwn(obj,k)).slice(0,24).map(k=>{const v=(obj as Record<string,unknown>)[k];return {name:k,type:v===null?'null':Array.isArray(v)?'array':typeof v,...(typeof v==='string'?{bytes:Buffer.byteLength(v)}:Array.isArray(v)?{count:v.length}:{})};});};
-skills?.attach(mcp);
 attachEvents(server, root);
 attachTasks(server);
-attachClaudeChannel(server, root);
+// Claude Code delivers channel messages only on the 2025-era handshake; 2026-07-28 connections use the Events extension.
+if (era === 'legacy') attachClaudeChannel(server, root);
 server.setRequestHandler('tools/list', async (request,ctx) => {
  const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
- return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension).map(t=>{
-  if(t.name!=='nexus_upload_file'||files.capabilities.upload)return t;
-  const f=t.inputSchema.properties.file;
-  return {...t,inputSchema:{...t.inputSchema,properties:{...t.inputSchema.properties,file:{...f,'x-mcp-file':{maxSize:262144},properties:{...f.properties,size:{...f.properties.size,maximum:262144}}}}}};
- })};
+ return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension)};
 });
-server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(params.name, async () => {
+server.setRequestHandler('tools/call', async ({ params },ctx) => {
+ const trace=traceContext(params._meta);
+ return withTrace(trace,()=>withToolKey(params.name, async () => {
+  const {traceId,parentSpanId,spanId}=trace;
+  const toolUse=(params._meta as Record<string,unknown>|undefined)?.['claudecode/toolUseId'];
+  const toolCallId=typeof toolUse==='string'&&/^[\w-]{1,128}$/.test(toolUse)?toolUse:undefined;
   const id = randomUUID();
   const started = Date.now();
   const monotonicStart=performance.now();
@@ -207,12 +214,6 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
   const client=envelope?.clientInfo??envelope?.['io.modelcontextprotocol/clientInfo']??server.getClientVersion();
   const identity=String(client?.name??'Unknown').slice(0,100);
   const clientVersion=String(client?.version??'').slice(0,60);
-  const traceParent=(params._meta as Record<string,unknown>|undefined)?.traceparent;
-  const traceMatch=typeof traceParent==='string'?/^00-([a-f0-9]{32})-([a-f0-9]{16})-[a-f0-9]{2}$/.exec(traceParent):null;
-  const incomingTrace=traceMatch?.[1]??process.env.NEXUS_TRACE_ID;
-  const traceId=incomingTrace&&/^[a-f0-9]{32}$/.test(incomingTrace)&&!/^0+$/.test(incomingTrace)?incomingTrace:randomBytes(16).toString('hex');
-  const parentSpanId=traceMatch?.[2]??process.env.NEXUS_PARENT_SPAN_ID;
-  const spanId=randomBytes(8).toString('hex');
   const requestBytes=Buffer.byteLength(JSON.stringify(params.arguments??{}));
   const requestFields=fields(params.arguments,Object.keys(registry.list().find(t=>t.name===params.name)?.inputSchema.properties??{}));
   const usageSamples:{atMs:number;inputTokens:number;outputTokens:number}[]=[];
@@ -240,11 +241,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
   const assignment={fleetJobId:scopedId(process.env.NEXUS_FLEET_JOB_ID),agentId:scopedId(process.env.NEXUS_FLEET_AGENT),workflowId:scopedId(process.env.NEXUS_WORKFLOW_ID),workflowStepId:scopedId(process.env.NEXUS_WORKFLOW_STEP_ID)};
   const record = (details: object) => {
     if (!monitored) return;
-    try {
-      appendFileSync(join(root, 'runs.jsonl'), JSON.stringify({ id, tool: params.name, at: Date.now(), source:'mcp',...assignment,spanId,client:identity, clientVersion,traceId:traceId&&/^[a-f0-9]{32}$/.test(traceId)?traceId:undefined,parentSpanId:parentSpanId&&/^[a-f0-9]{16}$/.test(parentSpanId)?parentSpanId:undefined,requestBytes, requestFields, ...details }) + '\n');
-    } catch {
-      console.error('Could not write SharedJev monitoring event');
-    }
+    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',...assignment,spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,requestBytes, requestFields, ...details });
   };
   record({ status: 'running' });
   try {
@@ -273,13 +270,14 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => withToolKey(par
     const visual = params.name.startsWith('visual_') ? { model: metrics.model==='jev-1.14.0'?metrics.model:undefined, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
     record({ status, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, visual, ...usageMetrics(decisions) });
     if(fileResult)return fileResult as any;
-    return formatToolResult(params.name,output,metrics,id,envelope,params._meta);
+    return await formatToolResult(params.name,output,metrics,id,envelope,params._meta);
   } catch (error) {
     record({ status: 'error', ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, errorType:error instanceof Error?error.name:'UnknownError', ...usageMetrics() });
     if(error instanceof ProtocolError)throw error;
     return { isError: true, content: [{ type: 'text', text: String(error) }] };
   }
 }));
+});
 return mcp;
 }
-serveStdio(() => createServer());
+serveStdio(({ era }) => createServer(era));

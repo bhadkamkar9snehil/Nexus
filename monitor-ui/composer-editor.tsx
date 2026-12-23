@@ -104,10 +104,11 @@ export function useMediaDraft(onError: (msg: string) => void) {
 
 export const hasDraftContent = (body: string, attachments: MediaAttachment[]) => Boolean(body.trim() || attachments.length);
 
-export function buildOutgoingBody(body: string, attachments: MediaAttachment[]): string {
-  const message = [body.trim(), ...attachments.map(formatAttachmentMarkdown)].filter(Boolean).join('\n\n');
-  if (message.length > 128 * 1024) throw Error('Message and attachments exceed 128 KiB. Remove an attachment or send files separately.');
-  return message;
+/** Text and each file travel as separate messages so a failing file never blocks the text. */
+export function buildOutgoingParts(body: string, attachments: MediaAttachment[]): {id: string; body: string}[] {
+  const parts = [...(body.trim() ? [{id: 'text', body: body.trim()}] : []), ...attachments.map(a => ({id: a.id, body: formatAttachmentMarkdown(a)}))];
+  for (const p of parts) if (p.body.length > 128 * 1024) throw Error((p.id === 'text' ? 'Text' : 'An attachment') + ' exceeds 128 KiB. Shorten it or send the file with nexus_transfer_file.');
+  return parts;
 }
 
 export function threadMeta(t?: { key: string; label: string; project?: string }) {

@@ -74,7 +74,7 @@ export async function startWebhook(root, options = {}) {
           if(payload.processingReceipt===1){const result=await peerProcessingReceipt(root,req.headers.authorization,payload);res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(result.json??{}));return;}
           if(payload.deliveryProbe===1){const probe=await deliveryCapability(root,req.headers.authorization,payload,req.url==='/peer/agent-message');res.writeHead(probe.status,{'Content-Type':'application/json'}).end(JSON.stringify(probe.json??{}));return;}
           let receipt;const status=await receive(root, req.headers.authorization, payload, async m => {
-            notify(`Message from ${m.peer}`, m.subject || m.body, 'inbox');
+            notify(`Message from ${m.peer}`, m.subject || m.body, 'inbox/' + encodeURIComponent(m.peer));
             // Minimal payload: the body stays in the mailbox (nexus_mail).
             if(!sharedEventStore(root))await emit(root, { name: 'peer.message', eventId: m.id, deduplicate:true,data: { messageId:m.messageId,recordId:m.id,requestKey:m.requestKey,from:m.peer,kind:m.kind,subject:m.subject??'' } }).catch(() => {});
             Promise.resolve().then(()=>options.onMessage?.(m)).catch(()=>{});

@@ -5,6 +5,7 @@ import {Panel} from './upstream/viz';
 import {Button} from './upstream/button';
 import {RichMessage} from './rich-message';
 import {api,field} from './mail';
+import {ChipSet,Labeled,Segmented,Toggle} from './pickers';
 import {WorkspaceRecords} from './workspaces';
 import {TriggerControls} from './fleet-triggers';
 import {KnowledgeControls,TeamControls} from './fleet-knowledge';
@@ -28,6 +29,40 @@ type Inventory={self:string;agents:Agent[];peers:{peer:string;status:string}[];r
 type Decision={disposition?:string;routeReason?:string;preferredTarget?:string|null;semantic?:{status:string;reason?:string;selected?:string};chosen:{address:string;timeLimitMs:number}|null;candidates:{address:string;eligible:boolean;reasons:string[];timeLimitMs:number}[];estimatedInputTokens:number;estimateBasis:string;policyDecision?:{revision:number;strategy:string;matchedScopes:{project:string|null;kind:string|null}[]}};
 type Job={id:string;state:string;target:string;direction:string;createdAt:number;request?:{goal:string;kind:string;project?:string};context?:{version:string;text:string;chars?:number;budget?:number;compaction?:{superseded:number;duplicates:number;excluded:number;pointers:number;taskLinked:number}};result?:{answer:string;runtime?:string;model?:string;executionMs?:number;usage?:{status:string;inputTokens:number|null;outputTokens:number|null}}};
 const blank=():Profile=>({id:'',runtime:'claude',model:null,effort:null,workspace:null,executable:null,enabled:false,allowFull:false,capabilities:[...kinds],priority:50,maxPromptChars:12000});
+const roleOptions=['planner','developer','tester','reviewer','docs','operations'];
+const ProjectPicker=({value,options,onChange}:{value:string;options:string[];onChange:(v:string)=>void})=><Labeled label="Project"><ChipSet label="Project" value={value?[value]:[]} options={options} allowNew="Add project" onChange={v=>onChange(v.at(-1)??'')}/></Labeled>;
+/** Workspace = a registered project folder, or a typed path for anything else. */
+function WorkspacePicker({value,onChange}:{value:string|null;onChange:(v:string|null)=>void}){
+ const [folders,Folders]=useState<{id:string;folder:string}[]>([]);
+ useEffect(()=>{api('/api/fleet/knowledge').then(v=>Folders((v.projects??[]).filter((p:{folder?:string})=>p.folder))).catch(()=>{})},[]);
+ const known=folders.find(f=>f.folder===value);
+ return <Field label="Workspace"><select className={field} aria-label="Workspace" value={known?.folder??(value?'__custom':'')} onChange={e=>onChange(e.target.value==='__custom'?value??'':e.target.value||null)}><option value="">None</option>{folders.map(f=><option key={f.id} value={f.folder}>{f.id} · {f.folder}</option>)}<option value="__custom">Custom path…</option></select>{!known&&value!==null&&<input className={field+' mt-1'} aria-label="Workspace path" value={value} onChange={e=>onChange(e.target.value||null)} placeholder="Absolute local path"/>}</Field>;
+}
+function RuntimePicker({runtime,edit}:{runtime:string;edit:(v:Partial<Profile>)=>void}){
+ const off=runtime==='antigravity';
+ return <Labeled label="Runtime"><Segmented label="Runtime" value={runtime} options={[...(off?['antigravity']:[]),...runtimes].map(r=>({value:r,label:off&&r===runtime?'antigravity (suspended)':r}))} disabled={off} onChange={r=>edit({runtime:r,executable:null,accountBucket:null,provider:null,adapterOptIn:false,effort:null,chatMode:'off',model:null})}/></Labeled>;
+}
+function ProfileTags({p,edit,skillOptions,projectOptions}:{p:Profile;edit:(v:Partial<Profile>)=>void;skillOptions:string[];projectOptions:string[]}){
+ const off=p.runtime==='antigravity';
+ return <>
+  <div className="grid gap-3 sm:grid-cols-2">
+   <Labeled label="Skills"><ChipSet label="Skills" value={p.skills??[]} options={skillOptions} allowNew="Add skill" onChange={skills=>edit({skills})}/></Labeled>
+   <Labeled label="Projects"><ChipSet label="Projects" value={p.projects??[]} options={projectOptions} allowNew="Add project" onChange={projects=>edit({projects})}/></Labeled>
+   <Labeled label="Reply to @mentions"><ChipSet label="Mention aliases" value={p.aliases??[]} options={[]} allowNew="Add alias" onChange={aliases=>edit({aliases})}/></Labeled>
+   <Labeled label="Team roles"><ChipSet label="Team roles" value={p.roles??[]} options={roleOptions} onChange={roles=>edit({roles})}/></Labeled>
+   <Labeled label="Allowed task types"><ChipSet label="Allowed task kinds" value={p.capabilities} options={kinds} onChange={capabilities=>edit({capabilities})}/></Labeled>
+  </div>
+  <div className="flex flex-wrap gap-x-6 gap-y-3"><Toggle checked={p.enabled&&!off} disabled={off} label="Enabled" onChange={enabled=>edit({enabled})}/><Toggle checked={p.allowFull} label="Allow Full execution" hint="Owner only" onChange={allowFull=>edit({allowFull})}/>{p.runtime==='hermes'&&<Toggle checked={p.adapterOptIn===true} label="Native headless adapter" hint="Full tasks only; live acceptance pending" onChange={adapterOptIn=>edit({adapterOptIn})}/>}</div>
+ </>;
+}
+const fleetOptions=(profiles:Profile[],jobs:Job[])=>({
+ skillOptions:[...new Set([...['planning','coding','testing','review','docs','research'],...profiles.flatMap(p=>p.skills??[])])],
+ projectOptions:[...new Set([...profiles.flatMap(p=>p.projects??[]),...jobs.flatMap(j=>j.request?.project?[j.request.project]:[])])].sort(),
+});
+function ModelField({runtime,value,onChange}:{runtime:Inventory['runtimes'][number]|undefined;value:string|null;onChange:(v:string|null)=>void}){
+ const cat=runtime?.modelCatalog,models=typeof cat==='object'?cat.models.map(m=>m.id):[];
+ return models.length?<select className={field} aria-label="Model" value={value??''} onChange={e=>onChange(e.target.value||null)}><option value="">Runtime default</option>{[...new Set([...(value?[value]:[]),...models])].map(m=><option key={m}>{m}</option>)}</select>:<input className={field} aria-label="Model" value={value??''} placeholder="Runtime default" onChange={e=>onChange(e.target.value||null)}/>;
+}
 const status=(a:Agent)=>!a.enabled?'Disabled':!a.available?'Runtime unavailable':a.adapter!=='supported'?'Not verified':a.busy?'Busy':a.maxTurnsPerHour!=null&&a.recentTurns>=a.maxTurnsPerHour?'Turn limit':'Available';
 const cell='border-b px-3 py-2 align-top';
 const Field=({label,children}:{label:string;children:React.ReactNode})=><label className="space-y-1 text-xs font-medium"><span className="block">{label}</span>{children}</label>;
@@ -52,6 +87,7 @@ export function FleetView(){
  if(!inv||!config)return <p role="status" className="text-sm">{error||'Loading fleet...'}</p>;
  const chosenJob=jobs.find(j=>j.id===selected);
  const profileIndex=Math.min(profile,config.profiles.length-1);
+ const {skillOptions,projectOptions}=fleetOptions(config.profiles,jobs);
  return <div className="grid items-start gap-3 lg:grid-cols-[168px_minmax(0,1fr)]">
   <nav aria-label="Fleet sections" className="flex gap-1 overflow-x-auto border-b pb-2 lg:sticky lg:top-0 lg:flex-col lg:border-b-0 lg:border-r lg:pr-3">
    {sections.map(item=><button type="button" key={item} aria-current={section===item?'page':undefined} onClick={()=>Section(item)} className="shrink-0 rounded-md px-3 py-2 text-left text-sm hover:bg-muted focus-visible:outline focus-visible:outline-2 aria-[current=page]:bg-muted aria-[current=page]:font-semibold">{item}</button>)}
@@ -72,7 +108,7 @@ export function FleetView(){
    <Button size="sm" disabled={busy} onClick={()=>act(async()=>{const saved=await api('/api/fleet/config',{...config,profiles:config.profiles.map(p=>({...p,aliases:p.aliases?.map(a=>a.trim()).filter(Boolean),roles:p.roles??[],resources:p.resources?{...p.resources,exclusive:p.resources.exclusive.map(x=>x.trim()).filter(Boolean)}:undefined,skills:p.skills?.map(a=>a.trim()).filter(Boolean),projects:p.projects?.map(a=>a.trim()).filter(Boolean)})),routingPolicy:{rules:(config.routingPolicy?.rules??[]).map(r=>({...r,allowedPeers:r.allowedPeers===null?null:r.allowedPeers.map(v=>v.trim()).filter(Boolean),allowedModels:r.allowedModels==null?null:r.allowedModels.map(v=>v.trim()).filter(Boolean),preferredTarget:r.preferredTarget?.trim()||null}))}});ConfigState(saved);Dirty(false);invalidate();await refresh(false,true);})}>Save fleet settings</Button>
   </div></div>
   <FleetSection active={section} name="Profiles"><Panel icon={Bot} title="Local profiles" meta={inv.self+' · policy revision '+config.revision} actions={<><Button size="sm" variant="outline" disabled={busy||config.profiles.length>=24} onClick={()=>{ProfileIndex(config.profiles.length);change({...config,profiles:[...config.profiles,blank()]});}}>Add agent</Button></>}>
-   <div className="grid gap-3 sm:grid-cols-2"><Field label="Default reply agent"><select className={field} value={config.defaultAgent??''} onChange={e=>change({...config,defaultAgent:e.target.value||null})}><option value="">Legacy / automatic</option>{config.profiles.some(p=>p.id===config.defaultAgent&&p.runtime==='antigravity')&&<option value={config.defaultAgent??''} disabled>Antigravity default (suspended)</option>}{config.profiles.filter(p=>p.enabled&&p.id&&p.runtime!=='antigravity').map(p=><option key={p.id}>{p.id}</option>)}</select></Field><label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={config.autoRoute} onChange={e=>change({...config,autoRoute:e.target.checked})}/>Auto-route owner chat when no default is selected</label></div>
+   <div className="grid gap-3 sm:grid-cols-2"><Field label="Default reply agent"><select className={field} value={config.defaultAgent??''} onChange={e=>change({...config,defaultAgent:e.target.value||null})}><option value="">Legacy / automatic</option>{config.profiles.some(p=>p.id===config.defaultAgent&&p.runtime==='antigravity')&&<option value={config.defaultAgent??''} disabled>Antigravity default (suspended)</option>}{config.profiles.filter(p=>p.enabled&&p.id&&p.runtime!=='antigravity').map(p=><option key={p.id}>{p.id}</option>)}</select></Field><Toggle checked={config.autoRoute} label="Auto-route owner chat" hint="Used when no default agent is selected" onChange={autoRoute=>change({...config,autoRoute})}/></div>
    <div className="mt-4 grid gap-3 border-t pt-3 md:grid-cols-[160px_minmax(0,1fr)]">
    <nav aria-label="Local profiles" className="flex gap-1 overflow-x-auto md:flex-col">
     {config.profiles.map((p,i)=><button type="button" key={i} aria-current={profileIndex===i?'true':undefined} onClick={()=>ProfileIndex(i)} className="shrink-0 break-all rounded-md px-2 py-2 text-left text-sm hover:bg-muted focus-visible:outline focus-visible:outline-2 aria-[current=true]:bg-muted aria-[current=true]:font-semibold">{p.id||'New agent'}<span className="block text-xs text-muted-foreground">{p.runtime}</span></button>)}
@@ -82,31 +118,26 @@ export function FleetView(){
     <div className="flex items-center justify-between gap-3"><p className="text-sm font-semibold">{p.id||'New agent'}</p><Button size="sm" variant="outline" onClick={()=>{const profiles=config.profiles.filter((_,n)=>n!==i);change({...config,profiles,defaultAgent:profiles.some(a=>a.id===config.defaultAgent)?config.defaultAgent:null});}}>Remove</Button></div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
      <Field label="Agent ID"><input className={field} value={p.id} maxLength={40} onChange={e=>edit(i,{id:e.target.value})}/></Field>
-     <Field label="Mention aliases (comma separated)"><input className={field} value={p.aliases?.join(',')??''} onChange={e=>edit(i,{aliases:e.target.value.split(',')})}/></Field>
-     <Field label="Skill tags (comma separated)"><input className={field} value={p.skills?.join(',')??''} onChange={e=>edit(i,{skills:e.target.value.split(',')})}/></Field>
-     <Field label="Project memberships"><input className={field} value={p.projects?.join(',')??''} onChange={e=>edit(i,{projects:e.target.value.split(',')})}/></Field>
-     <Field label="Runtime"><select className={field} value={p.runtime} onChange={e=>edit(i,{runtime:e.target.value,executable:null,accountBucket:null,provider:null,adapterOptIn:false,effort:null,chatMode:'off',model:null})}>{p.runtime==='antigravity'&&<option value="antigravity" disabled>Antigravity (suspended)</option>}{runtimes.map(r=><option key={r}>{r}</option>)}</select></Field>
-     <Field label="Model"><input className={field} value={p.model??''} placeholder="Runtime default" onChange={e=>edit(i,{model:e.target.value||null})}/></Field>
-     <Field label="Workspace"><input className={field} value={p.workspace??''} onChange={e=>edit(i,{workspace:e.target.value||null})} placeholder="Absolute local path"/></Field>
+     <RuntimePicker runtime={p.runtime} edit={v=>edit(i,v)}/>
+     <Field label="Model"><ModelField runtime={inv.runtimes.find(r=>r.runtime===p.runtime)} value={p.model} onChange={model=>edit(i,{model})}/></Field>
+     <WorkspacePicker value={p.workspace} onChange={workspace=>edit(i,{workspace})}/>
     </div>
+    <ProfileTags p={p} edit={v=>edit(i,v)} skillOptions={skillOptions} projectOptions={projectOptions}/>
     <details className="border-t pt-3">
      <summary className="cursor-pointer text-sm font-medium">Execution, resources and routing</summary>
      <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
      {p.runtime==='hermes'&&<Field label="Explicit Hermes provider"><input className={field} value={p.provider??''} onChange={e=>edit(i,{provider:e.target.value||null})} placeholder="Existing configured provider"/></Field>}
-     <Field label="Effort"><select disabled={p.runtime==='hermes'} className={field} value={p.effort??''} onChange={e=>edit(i,{effort:e.target.value||null})}>{['','low','medium','high','xhigh','max'].map(v=><option key={v} value={v}>{v||'Runtime default'}</option>)}</select></Field>
-     {['claude','codex'].includes(p.runtime)&&<Field label="Targeted owner chat"><select className={field} value={p.chatMode??'off'} onChange={e=>edit(i,{chatMode:e.target.value as 'off'|'batch'|'resume'})}><option value="off">Immediate existing behavior</option><option value="batch">Read-only grouped new turns</option><option value="resume">Read-only grouped session continuation</option></select></Field>}
+     <Labeled label="Effort"><Segmented label="Effort" disabled={p.runtime==='hermes'} value={p.effort??''} options={['','low','medium','high','xhigh','max'].map(v=>({value:v,label:v||'Default'}))} onChange={v=>edit(i,{effort:v||null})}/></Labeled>
+     {['claude','codex'].includes(p.runtime)&&<Labeled label="Owner chat"><Segmented label="Targeted owner chat" value={p.chatMode??'off'} options={[{value:'off',label:'Immediate',hint:'Reply to each message at once'},{value:'batch',label:'Grouped',hint:'Read-only grouped new turns'},{value:'resume',label:'Grouped, resume',hint:'Read-only grouped session continuation'}]} onChange={chatMode=>edit(i,{chatMode})}/></Labeled>}
      <Field label="RAM request (MiB)"><input type="number" min={0} className={field} value={p.resources?.ramMiB??0} onChange={e=>edit(i,{resources:{...(p.resources??defaultResources),ramMiB:Number(e.target.value)}})}/></Field><Field label="GPU memory request (MiB)"><input type="number" min={0} className={field} value={p.resources?.gpuMiB??0} onChange={e=>edit(i,{resources:{...(p.resources??defaultResources),gpuMiB:Number(e.target.value)}})}/></Field><Field label="GPU index"><input type="number" min={0} max={31} className={field} value={p.resources?.gpuIndex??0} onChange={e=>edit(i,{resources:{...(p.resources??defaultResources),gpuIndex:Number(e.target.value)}})}/></Field><Field label="Exclusive resources"><input className={field} value={p.resources?.exclusive.join(',')??''} onChange={e=>edit(i,{resources:{...(p.resources??defaultResources),exclusive:e.target.value.split(',')}})}/></Field>
-     <Field label="Full execution workspace mode"><select className={field} value={p.workspaceMode??'exclusive'} onChange={e=>edit(i,{workspaceMode:e.target.value as 'exclusive'|'worktree'})}><option value="exclusive">Exclusive configured directory</option><option value="worktree">Isolated Git worktree (clean repository)</option></select></Field>
+     <Labeled label="Full execution workspace"><Segmented label="Workspace mode" value={p.workspaceMode??'exclusive'} options={[{value:'exclusive',label:'Exclusive folder',hint:'Only one run at a time in the configured directory'},{value:'worktree',label:'Git worktree',hint:'Isolated copy of a clean repository'}]} onChange={workspaceMode=>edit(i,{workspaceMode})}/></Labeled>
      <Field label="Shared account bucket"><select className={field} value={p.accountBucket??''} onChange={e=>edit(i,{accountBucket:e.target.value||null})}><option value="">Unassigned</option>{(config.accounts??[]).filter(a=>a.runtime===p.runtime).map(a=><option key={a.id}>{a.id}</option>)}</select></Field>
      <Field label="CLI path override"><input className={field} value={p.executable??''} onChange={e=>edit(i,{executable:e.target.value||null})} placeholder="Automatic discovery"/></Field>
      <Field label="Routing priority"><input type="number" min={0} max={100} className={field} value={p.priority} onChange={e=>edit(i,{priority:Number(e.target.value)})}/></Field>
      <Field label="Prompt limit (characters)"><input type="number" min={200} max={60000} className={field} value={p.maxPromptChars} onChange={e=>edit(i,{maxPromptChars:Number(e.target.value)})}/></Field>
      <Field label="Reported token limit per hour"><input type="number" min={1} max={100000000} className={field} value={p.maxReportedTokensPerHour??''} placeholder="No local token cap" onChange={e=>edit(i,{maxReportedTokensPerHour:e.target.value?Number(e.target.value):null})}/></Field>
     </div>
-    <fieldset className="mt-3 flex flex-wrap gap-3 text-xs"><legend className="mb-2 font-medium">Team roles</legend>{['planner','developer','tester','reviewer','docs','operations'].map(r=><label key={r}><input type="checkbox" checked={p.roles?.includes(r)??false} onChange={e=>edit(i,{roles:e.target.checked?[...(p.roles??[]),r]:(p.roles??[]).filter(v=>v!==r)})}/> {r}</label>)}</fieldset>
-    <fieldset className="mt-3 flex flex-wrap gap-3 text-xs"><legend className="mb-2 font-medium">Allowed task kinds</legend>{kinds.map(k=><label className="flex items-center gap-1" key={k}><input type="checkbox" checked={p.capabilities.includes(k)} onChange={e=>edit(i,{capabilities:e.target.checked?[...p.capabilities,k]:p.capabilities.filter(v=>v!==k)})}/>{k}</label>)}</fieldset>
     </details>
-    <div className="flex flex-wrap gap-4 text-sm">{p.runtime==='hermes'&&<label className="flex items-center gap-2"><input type="checkbox" checked={p.adapterOptIn===true} onChange={e=>edit(i,{adapterOptIn:e.target.checked})}/>Enable native headless adapter (Full tasks only; live acceptance pending)</label>}<label className="flex items-center gap-2"><input type="checkbox" checked={p.enabled&&p.runtime!=='antigravity'} disabled={p.runtime==='antigravity'} onChange={e=>edit(i,{enabled:e.target.checked})}/>Enabled</label><label className="flex items-center gap-2"><input type="checkbox" checked={p.allowFull} onChange={e=>edit(i,{allowFull:e.target.checked})}/>Allow Full execution (owner only)</label></div>
    </div>)}</div>
   </Panel></FleetSection>
   <FleetSection active={section} name="Tasks">
@@ -114,20 +145,20 @@ export function FleetView(){
    <div className="grid gap-3 sm:grid-cols-2">
     <Field label="Goal"><textarea rows={3} className={field} value={goal} maxLength={16000} onChange={e=>{Goal(e.target.value);invalidate()}}/></Field>
     <Field label="Acceptance criteria"><textarea rows={3} className={field} value={acceptance} maxLength={4000} onChange={e=>{Acceptance(e.target.value);invalidate()}}/></Field>
-    <Field label="Task kind"><select className={field} value={kind} onChange={e=>{Kind(e.target.value);invalidate()}}>{kinds.map(k=><option key={k}>{k}</option>)}</select></Field>
+    <Labeled label="Task type"><Segmented label="Task type" value={kind} options={kinds.map(k=>({value:k,label:k}))} onChange={k=>{Kind(k);invalidate()}}/></Labeled>
     <Field label="Target agent"><select className={field} value={target} onChange={e=>{Target(e.target.value);invalidate()}}><option value="">Choose automatically</option>{inv.agents.filter(a=>a.runtime!=='antigravity').map(a=><option key={a.address}>{a.address}</option>)}</select></Field>
    </div>
    <details className="fleet-routing-options">
    <summary>Routing options</summary>
    <div className="grid gap-3 sm:grid-cols-2">
-    <Field label="Required agent role"><select className={field} value={role} onChange={e=>{Role(e.target.value);const k=({planner:'plan',developer:'implement',tester:'test',reviewer:'review',docs:'other',operations:'other'} as Record<string,string>)[e.target.value];if(k)Kind(k);invalidate()}}><option value="">Any role</option>{['planner','developer','tester','reviewer','docs','operations'].map(r=><option key={r}>{r}</option>)}</select></Field>
-    <Field label="Required skills"><input className={field} value={skill} onChange={e=>{Skill(e.target.value);invalidate()}} placeholder="Comma separated"/></Field>
+    <Labeled label="Required role"><Segmented label="Required agent role" value={role} options={[{value:'',label:'Any'},...roleOptions.map(r=>({value:r,label:r}))]} onChange={r=>{Role(r);const k=({planner:'plan',developer:'implement',tester:'test',reviewer:'review',docs:'other',operations:'other'} as Record<string,string>)[r];if(k)Kind(k);invalidate()}}/></Labeled>
+    <Labeled label="Required skills"><ChipSet label="Required skills" value={skill.split(',').map(v=>v.trim()).filter(Boolean)} options={skillOptions} allowNew="Add skill" onChange={v=>{Skill(v.join(','));invalidate()}}/></Labeled>
     <Field label="Public semantic hint (optional Jev input)"><textarea className={field} rows={2} value={hint} onChange={e=>{Hint(e.target.value);Outbound(false);invalidate()}} placeholder="Non-sensitive task description only"/></Field><label className="text-sm"><input type="checkbox" checked={outbound} disabled={!hint.trim()} onChange={e=>{Outbound(e.target.checked);invalidate()}}/> Authorize Jev hint and capability metadata upload</label>
-    <Field label="Routing strategy"><select className={field} value={strategy} onChange={e=>{Strategy(e.target.value);invalidate()}}><option value="priority">Profile priority</option><option value="fastest">Observed fastest</option><option value="lowest_tokens">Observed lowest tokens</option></select></Field>
-    <Field label="Project scope (optional)"><input className={field} value={project} onChange={e=>{Project(e.target.value);ContextFrom('');invalidate()}} placeholder="Project policy label"/></Field>
+    <Labeled label="Routing strategy"><Segmented label="Routing strategy" value={strategy} options={[{value:'priority',label:'Profile priority'},{value:'fastest',label:'Fastest seen'},{value:'lowest_tokens',label:'Fewest tokens'}]} onChange={s=>{Strategy(s);invalidate()}}/></Labeled>
+    <ProjectPicker value={project} options={projectOptions} onChange={v=>{Project(v);ContextFrom('');invalidate()}}/>
     <Field label="Prior task ID"><input className={field} value={contextFrom} disabled={!project.trim()} onChange={e=>{ContextFrom(e.target.value);invalidate()}} placeholder="Optional terminal job in this project"/></Field>
     <Field label="Deadline (local time)"><input type="datetime-local" className={field} value={deadline} onChange={e=>{Deadline(e.target.value);invalidate()}}/></Field>
-    <div className="flex flex-col justify-end gap-2 text-sm"><label><input type="checkbox" checked={full} onChange={e=>{Full(e.target.checked);invalidate()}}/> Request Full execution</label><label><input type="checkbox" checked={known} onChange={e=>{Known(e.target.checked);invalidate()}}/> Require reported provider quota</label></div>
+    <div className="flex flex-col justify-end gap-3"><Toggle checked={full} label="Request Full execution" onChange={v=>{Full(v);invalidate()}}/><Toggle checked={known} label="Require reported provider quota" onChange={v=>{Known(v);invalidate()}}/></div>
    </div>
    </details>
    <div className="mt-3 flex flex-wrap gap-2"><Button variant="outline" disabled={busy||!goal.trim()||!acceptance.trim()} onClick={()=>act(async()=>{const k=key||crypto.randomUUID();const r=await api('/api/fleet/preview',{...task(),idempotencyKey:k});DecisionState(r.decision);ContextVersion(r.context?.version);Prompt(r.prompt??'');Pack(r.context);Key(k);})}>Preview route</Button>
@@ -150,18 +181,19 @@ export function FleetView(){
   <OutcomesPanel/>
   <ReplayPanel dirty={dirty} onChange={()=>refresh(false,true)}/>
   </FleetSection>
-  <FleetSection active={section} name="Automation">
-  <ChatBatches/>
-  <TeamControls/>
-  <KnowledgeControls/>
-  <TriggerControls agents={inv.agents.filter(a=>a.runtime!=='antigravity')}/>
-  </FleetSection>
+  <FleetSection active={section} name="Automation"><Automation agents={inv.agents.filter(a=>a.runtime!=='antigravity')}/></FleetSection>
   <FleetSection active={section} name="Workspaces"><WorkspaceRecords/></FleetSection>
   </section>
  </div>;
 }
 
 
+const automationTabs=['Schedules and triggers','Team workflows','Project knowledge','Grouped chat'] as const;
+function Automation({agents}:{agents:{address:string}[]}){
+ const [tab,Tab]=useState<(typeof automationTabs)[number]>('Schedules and triggers');
+ return <div className="space-y-3"><div className="nw-tabs" role="tablist" aria-label="Automation">{automationTabs.map(t=><button key={t} role="tab" aria-selected={tab===t} aria-current={tab===t} onClick={()=>Tab(t)}>{t}</button>)}</div>
+  {tab==='Schedules and triggers'&&<TriggerControls agents={agents}/>}{tab==='Team workflows'&&<TeamControls/>}{tab==='Project knowledge'&&<KnowledgeControls/>}{tab==='Grouped chat'&&<ChatBatches/>}</div>;
+}
 type ChatBatchView={queued:number;blocked:number;batches:{id:string;peer:string;agent:string;from_agent?:string;created:number;count:number;state:string;prior?:string;resume_available:number;reason?:string}[];waiting:{peer:string;agent:string;count:number;oldest:number}[]};
 function ChatBatches(){
  const [data,Data]=useState<ChatBatchView|null>(null),[error,ErrorState]=useState('');

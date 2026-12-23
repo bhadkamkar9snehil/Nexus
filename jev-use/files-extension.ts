@@ -47,7 +47,6 @@ async function vacant(path:string){
  return dest;
 }
 export function createFiles(){
- const enabled=process.env.NEXUS_MCP_FILES_LOOPBACK==='1';
  const tickets=new Map<string,Ticket>();
  const cleanup=async(id:string,t:Ticket)=>{
   t.phase='consumed';
@@ -62,9 +61,9 @@ export function createFiles(){
    try{if(t.dir)rmdirSync(t.dir);}catch{}
   }
  }
- if(enabled){process.once('exit',closeStaging);process.stdin.once('end',closeStaging);}
+ process.once('exit',closeStaging);process.stdin.once('end',closeStaging);
  const sweep=()=>{for(const [id,t] of tickets)if(t.expires<=Date.now()&&['waiting','ready'].includes(t.phase))void cleanup(id,t);};
- if(enabled)setInterval(sweep,30_000).unref();
+ setInterval(sweep,30_000).unref();
  let host='',starting:Promise<string>|undefined;
  async function serve(req:IncomingMessage,res:ServerResponse){
   const id=req.url?.slice(1)??'',t=tickets.get(id);
@@ -122,7 +121,6 @@ export function createFiles(){
   if(!record(args)||Object.keys(args).some(k=>!['path','file'].includes(k)))throw Error('Invalid upload arguments');
   const f=fileInput(args.file);
   if(f.data!==undefined||f.size===0)return response(await binaryTransfer({action:'upload',path:args.path,...f,data:f.data??''}));
-  if(!enabled)throw Error('Out-of-band file transfer is not enabled');
   if(!record(cap?.upload))throw needUpload();
   const destination=await vacant(args.path),{t,url}=await allocate('upload',dirname(destination),f.size,f.sha256);
   t.state='nexus-files:'+token();t.args=structuredClone(args);t.cap=structuredClone(cap);t.destination=destination;t.phase='waiting';
@@ -139,10 +137,10 @@ export function createFiles(){
    return {...response({status:'done',action:'download',name:basename(source),bytes:t.size,sha256:t.digest,decisions:0}),_meta:{[FILES]:{downloads:[{name:basename(source),mimeType:'application/octet-stream',size:t.size,digest:{algorithm:'sha-256',value:Buffer.from(t.digest,'hex').toString('base64url')},url,credentials:'omit',expiresAt:new Date(t.expires).toISOString()}]}}};
   }catch{await cleanup(id,t);throw Error('Download staging failed');}
  }
- return {capabilities:{maxInlineBytes:INLINE_BYTES,...(enabled?{upload:{}}:{})},
+ return {capabilities:{maxInlineBytes:INLINE_BYTES,upload:{}},
   async call(name:string,args:any,cap:any,state:unknown){
    if(name==='nexus_upload_file')return upload(args,cap,state);
    if(state!==undefined&&(name==='nexus_transfer_file'||(typeof state==='string'&&state.startsWith('nexus-files:'))))throw invalid();
-   if(enabled&&name==='nexus_transfer_file'&&args.action==='download'&&record(cap?.download))return download(args.path);
+   if(name==='nexus_transfer_file'&&args.action==='download'&&record(cap?.download))return download(args.path);
   }};
 }

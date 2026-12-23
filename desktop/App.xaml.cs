@@ -1,9 +1,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
+using System.Text;
 using System.Text.Json;
 using System.Windows;
-using System.Threading;
 
 namespace Nexus.Desktop;
 
@@ -24,15 +24,17 @@ public partial class App : System.Windows.Application
                 using var input = Console.OpenStandardInput();
                 using var payload = JsonDocument.Parse(input);
                 var args = payload.RootElement;
-                NexusNotifications.Show(args.GetProperty("title").GetString() ?? "",
-                    args.GetProperty("body").GetString() ?? "",
-                    args.GetProperty("view").GetString() == "inbox" ? NexusView.Inbox : NexusView.Updates);
+                var title = args.TryGetProperty("title", out var t) ? t.GetString() ?? "" : "";
+                var body = args.TryGetProperty("body", out var b) ? b.GetString() ?? "" : "";
+                var view = args.TryGetProperty("view", out var v) ? v.GetString() ?? "updates" : "updates";
+                NexusNotifications.Show(title, body, view);
                 Shutdown();
             }
             catch { Shutdown(1); }
             return;
         }
-        var destination = NexusNotifications.ViewFromProtocol(e.Args.FirstOrDefault());
+        NexusNotifications.EnsureProtocolRegistered();
+        var route = NexusNotifications.RouteFromProtocol(e.Args.FirstOrDefault());
         _instance = new Mutex(true, @"Local\Nexus.Desktop", out var first);
         if (!first)
         {
@@ -40,13 +42,15 @@ public partial class App : System.Windows.Application
             {
                 using var client = new NamedPipeClientStream(".", ActivationPipe, PipeDirection.Out, PipeOptions.CurrentUserOnly);
                 client.Connect(1500);
-                client.WriteByte((byte)destination);
+                var bytes = Encoding.UTF8.GetBytes(route);
+                client.Write(bytes, 0, bytes.Length);
+                client.Flush();
             }
             catch (Exception error) when (error is IOException or TimeoutException or UnauthorizedAccessException) { }
             Shutdown();
             return;
         }
-        var window = new MainWindow(destination);
+        var window = new MainWindow(route);
         MainWindow = window;
         window.Show();
         _ = ListenForActivationAsync(window, _activation.Token);
@@ -63,11 +67,12 @@ public partial class App : System.Windows.Application
                 await server.WaitForConnectionAsync(cancellation);
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
                 deadline.CancelAfter(TimeSpan.FromSeconds(1));
-                var code = new byte[1];
+                var buffer = new byte[256];
                 try
                 {
-                    if (await server.ReadAsync(code, deadline.Token) == 1 && code[0] <= (byte)NexusView.Settings)
-                        window.OpenView((NexusView)code[0]);
+                    var read = await server.ReadAsync(buffer, deadline.Token);
+                    var route = read > 0 ? NexusNotifications.NormalizeRoute(Encoding.UTF8.GetString(buffer, 0, read)) : "";
+                    await window.Dispatcher.InvokeAsync(() => window.OpenRoute(route));
                 }
                 catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
                 catch (IOException) { }

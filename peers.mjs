@@ -200,7 +200,7 @@ async function resolveSendTarget(root, to, kind) {
 export async function sendMessage(root,{to,kind='mail',subject,body,thread,project,hop,trace,parentSpanId,fromAgent,senderProfile,task,result,requestKey,queueOnly=false},fetcher=fetch){
  const target=await resolveSendTarget(root,to,kind);
  to=target.to; kind=target.kind;
- thread=cleanTag(thread); project=cleanTag(project);
+ thread=cleanTag(thread); project=cleanTag(project)??cleanTag(task?.project);
  validate({kind,subject,body,hop,thread,project});
  if(senderProfile!==undefined&&!validAgentId(senderProfile))throw Error('Invalid sender profile');
  const fleet=target.hasTarget||fromAgent!==undefined||task!==undefined||result!==undefined;

@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import {traceMeta} from './trace-context.js';
 import { Driver } from './typescript/run.js';
 import { selectWindow } from './window-selection.js';
 import { withDesktopLock } from './desktop-lock.js';
@@ -37,7 +38,7 @@ export async function captureDesktop(root:string,args:Record<string,any>){
       if(!selected.window||selected.minimized)throw new Error('Exact visible window not available');
       const {pid,window_id}=selected.window as {pid?:number;window_id?:number};
       if(!Number.isSafeInteger(pid)||!pid||pid<1||window_id!==args.window_id)throw new Error('Window identity changed');
-      const result=await client.callTool({name:'get_window_state',arguments:{session,pid,window_id,full_output:true,include_accessibility_tree:false,include_screenshot:true}});
+      const result=await client.callTool({name:'get_window_state',arguments:{session,pid,window_id,full_output:true,include_accessibility_tree:false,include_screenshot:true},_meta:traceMeta()});
       return screenshotBytes(result);
     }finally{await transport.close();}
   });

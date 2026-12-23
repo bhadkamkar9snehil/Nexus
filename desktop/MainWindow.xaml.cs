@@ -18,13 +18,13 @@ public partial class MainWindow : Window
     private UpdateHost? _updates;
     private MonitorHost? _monitor;
     private TrayIconHost? _tray;
-    private NexusView _view;
+    private string _route;
     private bool _messaging;
     private bool _exiting;
 
-    internal MainWindow(NexusView view)
+    internal MainWindow(string route)
     {
-        _view = view;
+        _route = NexusNotifications.NormalizeRoute(route);
         InitializeComponent();
         _tray = new TrayIconHost(this);
         Loaded += OnLoaded;
@@ -33,25 +33,21 @@ public partial class MainWindow : Window
 
     private Uri ViewAddress()
     {
-        var hash = _view switch
-        {
-            NexusView.Inbox => "#/inbox",
-            NexusView.Mail => "#/mail",
-            NexusView.Devices => "#/devices",
-            NexusView.Settings => "#/settings",
-            NexusView.Updates => "#/updates",
-            _ => ""
-        };
+        var hash = string.IsNullOrEmpty(_route) ? "" : "#/" + _route;
         var baseUri = File.Exists(Path.Combine(_root, "desktop.html")) ? LocalAppOrigin + "desktop.html" : Address;
         return new Uri(baseUri + hash);
     }
 
-    internal void OpenView(NexusView view)
+    internal void OpenView(NexusView view) => OpenRoute(NexusNotifications.RouteFromView(view));
+
+    internal void OpenRoute(string? route)
     {
-        if (view != NexusView.Current)
+        var clean = NexusNotifications.NormalizeRoute(route);
+        if (!string.IsNullOrEmpty(clean))
         {
-            _view = view;
-            if (Browser.CoreWebView2 is not null) Browser.Source = ViewAddress();
+            _route = clean;
+            if (Browser.CoreWebView2 is not null)
+                _ = Browser.CoreWebView2.ExecuteScriptAsync($"window.location.hash = {JsonSerializer.Serialize("#/" + clean)};");
         }
         Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -132,7 +128,7 @@ public partial class MainWindow : Window
                     if (await updates.CheckAsync() is { } tag)
                     {
                         Browser.CoreWebView2?.PostWebMessageAsJson(new JsonObject { ["type"] = "updateAvailable", ["tag"] = tag }.ToJsonString());
-                        NexusNotifications.Show("Nexus update available", $"Version {tag.TrimStart('v')} is ready to install.", NexusView.Updates);
+                        NexusNotifications.Show("Nexus update available", $"Version {tag.TrimStart('v')} is ready to install.", NexusView.Updates, r => Dispatcher.InvokeAsync(() => OpenRoute(r)));
                     }
                 }
                 catch { /* offline or not authorized yet; the Updates page explains */ }

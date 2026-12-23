@@ -21,21 +21,23 @@ function use(root,fn){
  const db=new DatabaseSync(join(dir(root),'fleet-knowledge.sqlite'));
  try{
   db.exec("PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, revision INTEGER NOT NULL, context_chars INTEGER NOT NULL, peers TEXT NOT NULL); CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(id), created INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, source TEXT NOT NULL, author TEXT NOT NULL, task TEXT, supersedes TEXT REFERENCES records(id)); CREATE INDEX IF NOT EXISTS records_project_created ON records(project,created DESC,id); CREATE UNIQUE INDEX IF NOT EXISTS records_supersedes ON records(supersedes) WHERE supersedes IS NOT NULL;");
+  if(!db.prepare('PRAGMA table_info(projects)').all().some(c=>c.name==='folder'))db.exec('ALTER TABLE projects ADD COLUMN folder TEXT');
   return fn(db);
  }finally{db.close()}
 }
-const parse=p=>p?{id:p.id,revision:p.revision,contextChars:p.context_chars,sharePeers:JSON.parse(p.peers)}:null;
+const parse=p=>p?{id:p.id,revision:p.revision,contextChars:p.context_chars,sharePeers:JSON.parse(p.peers),folder:p.folder??null,folderExists:p.folder?existsSync(p.folder):null}:null;
+const folderOf=v=>{if(v==null||v==='')return null;if(typeof v!=='string'||v.length>260||/[\x00-\x1f]/.test(v)||!/^(?:[A-Za-z]:[\\/]|\/)/.test(v))throw Error('Project folder must be an absolute path on this device');return v};
 const getProject=(db,id)=>parse(db.prepare('SELECT * FROM projects WHERE id=?').get(id));
 export function projectPolicy(root,project){projectId(project);return existsSync(join(dir(root),'fleet-knowledge.sqlite'))?use(root,db=>getProject(db,project)):null}
 export function listProjects(root){if(!existsSync(join(dir(root),'fleet-knowledge.sqlite')))return [];return use(root,db=>db.prepare('SELECT * FROM projects ORDER BY id').all().map(parse))}
 export function configureProject(root,raw){
- const id=projectId(raw.id),contextChars=raw.contextChars??4000,sharePeers=raw.sharePeers??[];
+ const id=projectId(raw.id),contextChars=raw.contextChars??4000,sharePeers=raw.sharePeers??[],folder=folderOf(raw.folder);
  if(!Number.isInteger(contextChars)||contextChars<500||contextChars>10000||!Array.isArray(sharePeers)||sharePeers.length>24||sharePeers.some(p=>typeof p!=='string'||!peer.test(p)))throw Error('Invalid project context policy');
  return use(root,db=>{db.exec('BEGIN IMMEDIATE');try{
   const old=getProject(db,id),revision=old?.revision??0;
   if(raw.revision!==revision)throw Error('Project policy changed; refresh');
   const next=revision+1;
-  db.prepare('INSERT INTO projects(id,revision,context_chars,peers) VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,context_chars=excluded.context_chars,peers=excluded.peers').run(id,next,contextChars,JSON.stringify([...new Set(sharePeers)].sort()));
+  db.prepare('INSERT INTO projects(id,revision,context_chars,peers,folder) VALUES(?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,context_chars=excluded.context_chars,peers=excluded.peers,folder=excluded.folder').run(id,next,contextChars,JSON.stringify([...new Set(sharePeers)].sort()),folder);
   db.exec('COMMIT');return getProject(db,id);
  }catch(e){db.exec('ROLLBACK');throw e}});
 }

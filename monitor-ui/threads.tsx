@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FolderKanban, MessageSquarePlus } from 'lucide-react';
 import { describe, field, type Msg } from './mail';
 import { cn } from './utils';
+import { ChipSet } from './pickers';
 
 export type ThreadSummary = {
   key: string;
@@ -14,16 +15,20 @@ export type ThreadSummary = {
   agents: string[];
 };
 
-const normSubject = (s?: string) => (s ?? '').replace(/^(?:(?:re|ack)\s*:\s*)+/i, '').trim();
-
+/**
+ * A thread is one topic inside one project.
+ * 1. `thread` (the topic) plus the project it belongs to.
+ * 2. No topic: the project's General thread.
+ * 3. No project either: the global General thread.
+ * The subject never creates a thread. Task and GitLab messages take their project from the task or event.
+ */
 export function threadOf(m: Msg): { key: string; label: string; project?: string } {
   const git = describe(m).event;
   const project = m.project?.trim() || m.task?.project?.trim() || git?.project?.trim() || undefined;
-  const explicit = m.thread?.trim();
-  if (explicit) return { key: `t:${explicit.toLowerCase()}`, label: explicit, project };
-  const subj = normSubject(m.subject);
-  if (subj) return { key: `s:${subj.toLowerCase()}`, label: subj, project };
-  if (project) return { key: `p:${project.toLowerCase()}`, label: project, project };
+  const p = project?.toLowerCase() ?? '';
+  const topic = m.thread?.trim();
+  if (topic) return { key: `t:${p}/${topic.toLowerCase()}`, label: topic, project };
+  if (project) return { key: `p:${p}`, label: 'General', project };
   return { key: 'general', label: 'General' };
 }
 
@@ -57,24 +62,29 @@ export function buildThreads(messages: Msg[] | undefined, drafts: ThreadSummary[
   }
   return [...map.entries()]
     .map(([key, v]) => ({ key, label: v.label, project: v.project, count: v.count, unread: v.unread, latestAt: v.latestAt, preview: v.preview, agents: [...v.agents].sort() }))
-    .sort((a, b) => b.latestAt - a.latestAt);
+    .sort((a, b) => b.latestAt - a.latestAt)
+    .sort((a, b) => ((a.project ?? '') ? 0 : 1) - ((b.project ?? '') ? 0 : 1) || (a.project ?? '').localeCompare(b.project ?? ''));
 }
 
-function NewThreadForm({ onCreate, onCancel }: { onCreate: (label: string, project?: string) => void; onCancel: () => void }) {
+function NewThreadForm({ projects, onCreate, onCancel }: { projects: string[]; onCreate: (label: string, project?: string) => void; onCancel: () => void }) {
   const [label, setLabel] = useState('');
   const [project, setProject] = useState('');
   const submit = () => {
     const clean = label.trim();
-    if (!clean) return;
-    onCreate(clean, project.trim() || undefined);
+    if (!clean || !project) return;
+    onCreate(clean, project);
     setLabel('');
     setProject('');
   };
   return (
-    <div className="nw-new-thread border-b p-2 space-y-1.5 bg-surface">
+    <div className="nw-new-thread border-b p-2 space-y-2 bg-surface">
+      <div className="nx-field">
+        <span className="nx-label">Project</span>
+        <ChipSet label="Project" value={project ? [project] : []} options={projects} allowNew="Add project" onChange={v => setProject(v.at(-1) ?? '')} />
+      </div>
       <input
         aria-label="New thread name"
-        placeholder="Thread name (e.g. Auth fix)"
+        placeholder="Topic, e.g. Auth fix"
         className={field}
         maxLength={120}
         value={label}
@@ -85,25 +95,14 @@ function NewThreadForm({ onCreate, onCancel }: { onCreate: (label: string, proje
         }}
         autoFocus
       />
-      <input
-        aria-label="Project name (optional)"
-        placeholder="Project (optional, e.g. ssm/nexus)"
-        className={field}
-        maxLength={120}
-        value={project}
-        onChange={e => setProject(e.target.value)}
-        onKeyDown={e => {
-          if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
-          if (e.key === 'Escape') { e.preventDefault(); onCancel(); }
-        }}
-      />
       <div className="flex items-center justify-end gap-1.5">
         <button type="button" className="nw-control" onClick={onCancel}>Cancel</button>
-        <button type="button" className="nw-control font-medium" disabled={!label.trim()} onClick={submit}>Create</button>
+        <button type="button" className="nw-control font-medium" disabled={!label.trim() || !project} onClick={submit}>Create</button>
       </div>
     </div>
   );
 }
+const projectsOf = (threads: ThreadSummary[]) => [...new Set(threads.flatMap(t => (t.project ? [t.project] : [])))].sort();
 
 export function ThreadPanel({
   threads,
@@ -133,7 +132,7 @@ export function ThreadPanel({
           <span>New</span>
         </button>
       </div>
-      {creating && <NewThreadForm onCreate={(l, p) => { onCreate(l, p); setCreating(false); }} onCancel={() => setCreating(false)} />}
+      {creating && <NewThreadForm projects={projectsOf(threads)} onCreate={(l, p) => { onCreate(l, p); setCreating(false); }} onCancel={() => setCreating(false)} />}
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto" role="listbox" aria-label="Conversation threads">
         <button
           type="button"
@@ -148,16 +147,16 @@ export function ThreadPanel({
           </span>
           <span className="block truncate text-2xs text-muted-foreground">{threads.length} active {threads.length === 1 ? 'thread' : 'threads'}</span>
         </button>
-        {threads.map(t => (
+        {threads.map((t, i) => (
+          <Fragment key={t.key}>
+          {(i === 0 || (threads[i - 1].project ?? '') !== (t.project ?? '')) && <div className="nw-section-head nx-project-head">{t.project ?? 'No project'}</div>}
           <button
-            key={t.key}
             type="button"
             role="option"
             aria-selected={activeKey === t.key}
             className={cn('nw-thread-card', activeKey === t.key && 'nw-selected')}
             onClick={() => onSelect(t.key)}
           >
-            {t.project && <span className="nw-thread-project">{t.project}</span>}
             <span className="nw-between">
               <strong className="truncate" title={t.label}>{t.label}</strong>
               <span className="nw-numeric text-2xs text-muted-foreground">{t.unread ? `${t.unread}/` : ''}{t.count}</span>
@@ -170,6 +169,7 @@ export function ThreadPanel({
               </span>
             )}
           </button>
+          </Fragment>
         ))}
       </div>
     </aside>
@@ -184,6 +184,10 @@ export function MessageThreadBadge({ m }: { m: Msg }) {
 export const filterThreadMessages = (messages: Msg[], activeThread: string) =>
   activeThread ? messages.filter(m => threadOf(m).key === activeThread) : messages;
 
+/** What the Work context panel describes: the open thread, or every thread when none is open. */
+export const scopeOf = (selected: ThreadSummary | undefined, threads: ThreadSummary[], count: number) =>
+  selected ?? { label: 'All threads', agents: [...new Set(threads.flatMap(t => t.agents))], count };
+
 export function useConversationThreads(messages: Msg[] | undefined, activeName: string) {
   const [activeThread, setActiveThread] = useState('');
   const [draftThreads, setDraftThreads] = useState<ThreadSummary[]>([]);
@@ -194,7 +198,7 @@ export function useConversationThreads(messages: Msg[] | undefined, activeName: 
   const totalUnread = useMemo(() => messages?.filter(m => m.box === 'in' && !m.read).length ?? 0, [messages]);
   const totalCount = messages?.length ?? 0;
   const createThread = (label: string, project?: string) => {
-    const key = `t:${label.toLowerCase()}`;
+    const key = `t:${(project ?? '').toLowerCase()}/${label.toLowerCase()}`;
     if (!threads.some(t => t.key === key)) {
       setDraftThreads(old => [{ key, label, project, count: 0, unread: 0, latestAt: Date.now(), preview: 'New thread', agents: [] }, ...old]);
     }
@@ -258,7 +262,7 @@ export function ThreadStrip({
         ))}
         <button type="button" className="nw-thread-pill" onClick={() => setCreating(v => !v)}>+ Thread</button>
       </div>
-      {creating && <NewThreadForm onCreate={(l, p) => { onCreate(l, p); setCreating(false); }} onCancel={() => setCreating(false)} />}
+      {creating && <NewThreadForm projects={projectsOf(threads)} onCreate={(l, p) => { onCreate(l, p); setCreating(false); }} onCancel={() => setCreating(false)} />}
     </div>
   );
 }

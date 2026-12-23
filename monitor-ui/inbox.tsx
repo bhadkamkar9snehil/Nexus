@@ -4,8 +4,8 @@ import { Button } from './upstream/button';
 import { cn } from './utils';
 import { Msg, Peer, Summary, api, field, peerStatus, time, usePeerInfo, usePoll } from './mail';
 import { RichMessage } from './rich-message';
-import { RichComposerEditor, ActiveThreadTag, buildOutgoingBody, hasDraftContent, threadMeta, useMediaDraft } from './composer-editor';
-import { ThreadWorkspace, MessageThreadBadge, filterThreadMessages, useConversationThreads, type ThreadSummary } from './threads';
+import { RichComposerEditor, ActiveThreadTag, buildOutgoingParts, hasDraftContent, threadMeta, useMediaDraft } from './composer-editor';
+import { ThreadWorkspace, MessageThreadBadge, filterThreadMessages, scopeOf, useConversationThreads, type ThreadSummary } from './threads';
 import {presentMessage,matchesMessage,deliveryLabel,stateLabel,MessageActions,GitEventBody,TaskMessageDetails,type MessageScope,type Presented} from './message-presentation';
 import {useWorkspace,WorkspaceInspector} from './agent-workspace';
 import {ExecutionView,relatedRuns} from './execution-flow';
@@ -194,7 +194,7 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
         </ThreadWorkspace>
       </> : <p className="p-4 text-sm text-muted-foreground">Select a computer to read its messages.</p>}
     </section>
-    {inspect&&<WorkspaceInspector data={work} peer={active?.name} agent={agent} selectAgent={setAgent} close={()=>setInspect(false)}/>}
+    {inspect&&<WorkspaceInspector data={work} peer={active?.name} scope={scopeOf(selectedThread,threads,totalCount)} agent={agent} selectAgent={setAgent} close={()=>setInspect(false)}/>}
   </div>{diagnostics&&<div className="min-h-0 flex-1 overflow-auto">{showProcessing?<ProcessingPanel close={()=>setShowProcessing(false)}/>:<OutboxPanel close={()=>setShowOutbox(false)}/>}</div>}</>;
 }
 
@@ -255,9 +255,10 @@ function Compose({ peer, agents,selectedAgent,activeThread,onSent }: { peer: Pee
   const [body, setBody] = useState('');
   const [preview, setPreview] = useState(false);
   const [sending, setSending] = useState(false);
-  const intent=useRef<{fingerprint:string;key:string;accepted:Set<string>}|null>(null);
+  // One request key per exact message, so a retry resends only what failed and an edited message is never taken for the old one.
+  const intents=useRef(new Map<string,{key:string;accepted:boolean}>());
   const [error, setError] = useState('');
-  const { attachments, mediaNotice, addFiles, removeAttachment, clearAttachments } = useMediaDraft(setError);
+  const { attachments, mediaNotice, addFiles, removeAttachment } = useMediaDraft(setError);
   const canTarget=peer.allow.chat&&(peer.own||peer.allow.fleet);
   const available=peer.enabled&&(peer.allow.chat||peer.allow.mail);
   const needsTarget=canTarget&&multi&&!targets.length;
@@ -269,17 +270,21 @@ function Compose({ peer, agents,selectedAgent,activeThread,onSent }: { peer: Pee
     setError('');
     try {
       const recipients=canTarget&&targets.length?targets.map(t=>peer.name+'/'+t):[peer.name];
-      const finalBody = buildOutgoingBody(body, attachments);
-      const message={subject:subject.trim()||undefined,...threadMeta(activeThread),body:finalBody};
-      const fingerprint=JSON.stringify([recipients,message]);
-      if(intent.current?.fingerprint!==fingerprint)intent.current={fingerprint,key:crypto.randomUUID(),accepted:new Set()};
-      const batch=intent.current;
-      const results=await Promise.allSettled(recipients.map(async(to,i)=>{if(batch.accepted.has(to))return;await api('/api/mail/send',{...message,to,requestKey:batch.key+'-'+i});batch.accepted.add(to)}));
-      const failed=results.flatMap((r,i)=>r.status==='rejected'?[recipients[i]+': '+String(r.reason?.message??r.reason)]:[]);
-      if(failed.length)throw Error(batch.accepted.size+' / '+recipients.length+' saved. Retry unchanged message to resume. '+failed.join('; '));
-      intent.current=null;
-      setBody('');
-      clearAttachments();
+      const parts=buildOutgoingParts(body, attachments);
+      const base={subject:subject.trim()||undefined,...threadMeta(activeThread)};
+      const jobs=recipients.flatMap(to=>parts.map(p=>{
+        const message={...base,subject:p.id==='text'?base.subject:undefined,to,body:p.body},slot=JSON.stringify([p.id,message]);
+        const intent=intents.current.get(slot)??{key:crypto.randomUUID(),accepted:false};
+        intents.current.set(slot,intent);
+        return {id:p.id,message,intent};
+      }));
+      const results=await Promise.allSettled(jobs.map(async j=>{if(j.intent.accepted)return;await api('/api/mail/send',{...j.message,requestKey:j.intent.key});j.intent.accepted=true}));
+      const failed=results.flatMap((r,i)=>r.status==='rejected'?[(jobs[i].id==='text'?'text':'file')+' to '+jobs[i].message.to+': '+String(r.reason?.message??r.reason)]:[]);
+      const sentAll=(id:string)=>jobs.every(j=>j.id!==id||j.intent.accepted);
+      if(parts.some(p=>p.id==='text')&&sentAll('text'))setBody('');
+      attachments.filter(a=>sentAll(a.id)).forEach(a=>removeAttachment(a.id));
+      if(failed.length)throw Error('Some parts were not sent; text and files are independent. Press Send to retry only those. '+failed.join('; '));
+      intents.current.clear();
       setPreview(false);
       setSubject('');
       onSent();

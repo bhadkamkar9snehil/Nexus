@@ -8,7 +8,7 @@ export function supportsTasks(envelope:unknown,meta:unknown){
  const e=envelope as Record<string,any>|undefined,m=meta as Record<string,any>|undefined;
  // Per-request metadata only, never the legacy initialized capabilities.
  const x=m?.[key]?.extensions?.[TASKS]??e?.clientCapabilities?.extensions?.[TASKS]??e?.[key]?.extensions?.[TASKS];
- return !!x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===0;
+ return !!x&&typeof x==='object'&&!Array.isArray(x);
 }
 const requireCapability=(ctx:any,params:any)=>{
  if(!supportsTasks(ctx.mcpReq.envelope,params?._meta))throw new ProtocolError(-32021,'Missing required client capability',{requiredCapabilities:{extensions:{[TASKS]:{}}}});

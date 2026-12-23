@@ -33,7 +33,7 @@ A factory uses the existing GitLab issue webhook, trigger ledger, fleet job sche
 
 Set project to the existing Nexus routing project ID, or null when the task does not require a project. Set full to false for a read-only factory. All existing route, profile and peer grants still apply.
 
-5. Open Fleet > Agent triggers > Add issue factory. Enter the exact GitLab project, full commit SHA and repository definition file. Save in Testing mode. Nexus imports the immutable JSON and instructions; the UI shows the loaded settings and evaluation criteria. A previously imported snapshot can be retired without contacting GitLab.
+5. Open Fleet > Automation > Schedules and triggers and pick the Issue factory template. Enter the exact GitLab project, full commit SHA and repository definition file. Save in Test mode. Nexus imports the immutable JSON and instructions; the UI shows the loaded settings and evaluation criteria. A previously imported snapshot can be retired without contacting GitLab.
 6. Create a new matching issue. Testing records a route preview and the factory evaluation list without starting the agent or altering the issue. Inspect the recorded preview. Switch the unchanged definition to Production after an eligible shadow preview. A changed definition requires its own shadow preview. Production starts only on subsequent matching issue-open events.
 7. Set Retired to stop new runs. Existing pending work cannot dispatch under a changed or retired definition.
 

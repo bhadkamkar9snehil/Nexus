@@ -69,6 +69,7 @@ lucide-react/dist/esm/icons/arrow-left.js:
 lucide-react/dist/esm/icons/bold.js:
 lucide-react/dist/esm/icons/book-open.js:
 lucide-react/dist/esm/icons/bot.js:
+lucide-react/dist/esm/icons/calendar-clock.js:
 lucide-react/dist/esm/icons/check.js:
 lucide-react/dist/esm/icons/chevron-left.js:
 lucide-react/dist/esm/icons/chevron-right.js:
@@ -86,6 +87,7 @@ lucide-react/dist/esm/icons/file-text.js:
 lucide-react/dist/esm/icons/folder-git-2.js:
 lucide-react/dist/esm/icons/folder-kanban.js:
 lucide-react/dist/esm/icons/gauge.js:
+lucide-react/dist/esm/icons/git-pull-request.js:
 lucide-react/dist/esm/icons/history.js:
 lucide-react/dist/esm/icons/image-plus.js:
 lucide-react/dist/esm/icons/italic.js:
@@ -109,6 +111,7 @@ lucide-react/dist/esm/icons/settings-2.js:
 lucide-react/dist/esm/icons/settings.js:
 lucide-react/dist/esm/icons/sparkles.js:
 lucide-react/dist/esm/icons/sun.js:
+lucide-react/dist/esm/icons/timer.js:
 lucide-react/dist/esm/icons/trash-2.js:
 lucide-react/dist/esm/icons/user-round.js:
 lucide-react/dist/esm/icons/video.js:

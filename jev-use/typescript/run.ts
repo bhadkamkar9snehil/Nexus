@@ -15,6 +15,7 @@ import {
   type VisualDelivery,
   type VisualObservation,
 } from './core.js';
+import { traceMeta } from '../trace-context.js';
 import { driverEnvironment } from './driver_env.js';
 import { chooseLiveForTask, chooseMockForTask } from './jev_adapter.js';
 import {
@@ -111,9 +112,11 @@ export class Driver {
   ) {}
 
   async call(name: string, args: Record<string, unknown>): Promise<Record<string, any>> {
+    const _meta = traceMeta();
     const result = await this.client.callTool({
       name,
       arguments: { ...args, session: this.session },
+      ...(_meta ? { _meta } : {}),
     });
     if (result.isError) {
       const structured = result.structuredContent as Record<string, unknown> | undefined;
