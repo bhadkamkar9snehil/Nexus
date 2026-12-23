@@ -75,6 +75,7 @@ internal static class CuaSetup
         if (!IsPipeRegistration(claude) || !IsPipeRegistration("shared_cua\n  args: mcp --socket \\\\.\\pipe\\cua-driver\n")
             || IsPipeRegistration("  Args: mcp --socket \\\\.\\pipe\\my-own-driver") || IsPipeRegistration("  Args: mcp --grant existing-profile"))
             throw new Exception("Cua registration migration would miss an old Nexus entry or replace a user's own entry.");
+        TestAppCodex();
         const string task = @"<Command>powershell.exe</Command><Arguments>Start-Process -FilePath 'C:\Users\a&amp;b\Nexus\runtime\cua-driver.exe'</Arguments>";
         if (!TaskUses(task, @"C:\users\a&b\Nexus\runtime\cua-driver.exe") || TaskUses(task, @"C:\Users\a&b\Programs\Cua\cua-driver.exe"))
             throw new Exception("Cua service ownership check failed.");
@@ -82,5 +83,23 @@ internal static class CuaSetup
         if (Repoint(own, @"D:\a&b\runtime\cua-driver.exe") != @"<Arguments>-Command ""Start-Process -FilePath 'D:\a&amp;b\runtime\cua-driver.exe' -ArgumentList 'serve --grant existing-profile'""</Arguments>"
             || Repoint("<Command>other.exe</Command>", @"D:\cua-driver.exe") is not null)
             throw new Exception("Cua service migration would lose the user's task settings.");
+    }
+
+    private static void TestAppCodex()
+    {
+        var local = Path.Combine(Path.GetTempPath(), $"nexus-codex-{Guid.NewGuid():N}");
+        try
+        {
+            if (Program.FindAppCodex(local) is not null) throw new Exception("Codex was found where it is not installed.");
+            foreach (var (version, age) in new[] { ("a", 2), ("b", 1), ("c", 3) })
+            {
+                var file = Path.Combine(Directory.CreateDirectory(Path.Combine(local, "OpenAI", "Codex", "bin", version)).FullName, "codex.exe");
+                File.WriteAllText(file, "");
+                File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-age));
+            }
+            Directory.CreateDirectory(Path.Combine(local, "OpenAI", "Codex", "bin", "empty"));
+            if (Program.FindAppCodex(local) != Path.Combine(local, "OpenAI", "Codex", "bin", "b", "codex.exe")) throw new Exception("Setup did not choose the newest Codex in the ChatGPT app.");
+        }
+        finally { if (Directory.Exists(local)) Directory.Delete(local, true); }
     }
 }

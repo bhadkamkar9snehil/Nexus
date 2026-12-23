@@ -241,7 +241,7 @@ internal static partial class Program
     {
         foreach (var agent in new[] { "codex", "claude" })
         {
-            var tool = FindAgent(agent);
+            var tool = FindAgent(agent) ?? (agent == "codex" ? FindAppCodex(Local) : null);
             if (tool is not null) await optional($"{agent} MCP registration", async () =>
             {
                 if (agent == "claude") await optional("Claude Code hooks", async () =>
@@ -326,6 +326,16 @@ internal static partial class Program
             .FirstOrDefault(File.Exists);
         if (candidate is null) return null;
         return ResolveAgentTarget(candidate, name);
+    }
+
+    /// <summary>The Codex command inside the ChatGPT desktop app, which does not add it to PATH. Each app version has its own folder.</summary>
+    internal static string? FindAppCodex(string local)
+    {
+        var bin = new DirectoryInfo(Path.Combine(local, "OpenAI", "Codex", "bin"));
+        return bin.Exists
+            ? bin.EnumerateDirectories().Select(version => new FileInfo(Path.Combine(version.FullName, "codex.exe")))
+                .Where(file => file.Exists).MaxBy(file => file.LastWriteTimeUtc)?.FullName
+            : null;
     }
 
     private static string ResolveAgentTarget(string candidate, string name)
