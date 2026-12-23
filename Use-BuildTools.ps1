@@ -18,3 +18,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $dir 'cua-driver.exe'))) {
     Remove-Item -LiteralPath $zip -Force
 }
 $env:PATH = "$dir;$dir\inno;$env:PATH"
+# Cua Driver has its own version (cua-driver.json) and goes first on PATH, ahead of the copy in the tools archive.
+. (Join-Path $PSScriptRoot 'Cua-Driver.ps1')
+$env:PATH = (Install-CuaDriver (Get-CuaPin $PSScriptRoot)) + ";$env:PATH"

@@ -55,6 +55,10 @@ try {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Test-Package.ps1') @packageArgs
         if ($LASTEXITCODE -ne 0) { throw 'Package check failed' }
     }
+    Invoke-ValidationStep 'cua-contract' {
+        . (Join-Path $root 'Cua-Driver.ps1')
+        Assert-PinnedCuaWorks $root
+    }
     Invoke-ValidationStep 'mcp-tool-call' {
         $requestFile = Join-Path $evidence 'mcp-smoke-input.json'
         [IO.File]::WriteAllText($requestFile, '{"session":"nexus_ci_missing_probe_2026"}', [Text.UTF8Encoding]::new($false))

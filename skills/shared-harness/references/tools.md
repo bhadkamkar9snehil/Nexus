@@ -12,7 +12,12 @@ Use the tool schema exposed by the active Nexus connection for arguments and lim
 ## Browser and desktop
 
 - `web_scrape` reads public HTTP(S) content within tool limits and blocks private destinations. `browser_read_page` reads an existing named session without navigating. For related browser actions reuse a named Playwright session. Supply form values under exact accessible labels. CDP workflows requiring generated text can use the optional helper documented by the installation.
-- `jev_desktop` needs the exact app/window and a verifiable goal. Packaged apps can use `launch_aumid`. The direct `shared_cua` adapter connects to the same driver. Reuse existing drivers and browser sessions. Respect `session_busy` and desktop locks, and serialize legacy CDP operations. Check the owner before any lock recovery.
+- `jev_desktop` needs the exact app/window and a verifiable goal. Packaged apps can use `launch_aumid`. Reuse existing drivers and browser sessions. Respect `session_busy` and desktop locks, and serialize legacy CDP operations. Check the owner before any lock recovery.
+- `shared_cua` is the fastest route when you decide the actions yourself. Call `apps({})`, then `apps({"select": PID})`.
+  - Pages: `browser({})` returns text and controls without a screenshot. Put known steps in one `steps` call. Ask for `image` only for a visual question.
+  - Native windows: `computer({})` returns a screenshot, numbered controls and a `view`. Send up to 12 `actions` with that `view` and end with `expect` to verify. An old `view` is refused, so use the newest one. `"format":"jpeg"` makes screenshots smaller.
+  - "Sent" means the outcome is unconfirmed. Check the returned view before repeating an action, and never repeat a one-time action blindly.
+  - It runs with your own permissions. For an app running as administrator, use `jev_desktop`. It does not take the desktop lock, so do not drive a window another agent is using.
 - For an existing signed-in browser profile, follow the driver’s existing-profile authorization and exact target binding. Verify the returned tab and window before acting. Use semantic controls and fresh page or app readback. For a required manual authentication step, follow the host’s handoff procedure.
 
 ## Network and processes

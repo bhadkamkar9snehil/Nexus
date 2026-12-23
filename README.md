@@ -7,7 +7,7 @@ Nexus Harness is the shared Windows tool layer for Codex and Claude Code. It exp
 | I need to | Start with |
 |---|---|
 | Find files or inspect source on this machine | `find_files` for indexed names and `search_local` for bounded content search |
-| Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or the direct `shared_cua` adapter |
+| Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or Cua's fast tools directly through `shared_cua` |
 | Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
 | Coordinate with an agent on another device | Pair under **Devices**, then use `nexus_mail` and inspect delivery and processing status |
 | Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `shared-harness` skill |
@@ -87,7 +87,7 @@ The optional local text model is configured separately with the native `local-te
 Both agents should use the same installed Nexus services:
 
 - `shared_jev` is the Nexus MCP server for the tools below. Each agent can launch its own adapter process.
-- `shared_cua` is a direct adapter to the same Cua Driver named pipe; it is not another desktop driver.
+- `shared_cua` starts the bundled Cua Driver for that agent and offers its fast tools: `apps`, `browser` (pages without screenshots) and `computer` (up to 12 actions per call).
 - The `shared-harness` skill tells agents when and how to use the tools. It is distinct from the MCP registrations.
 
 ### Check automatic setup
@@ -112,13 +112,13 @@ The following examples assume the deployment ZIP location from the installation 
 ```powershell
 $nexus = Join-Path $env:USERPROFILE 'Documents\Nexus-Harness\shared-computer-use'
 codex mcp add shared_jev -- "$nexus\runtime\node.exe" "$nexus\jev-use\start.mjs"
-codex mcp add shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --socket '\\.\pipe\cua-driver'
+codex mcp add shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --grant existing-profile
 ```
 
 ```powershell
 $nexus = Join-Path $env:USERPROFILE 'Documents\Nexus-Harness\shared-computer-use'
 claude mcp add -s user shared_jev -- "$nexus\runtime\node.exe" "$nexus\jev-use\start.mjs"
-claude mcp add -s user shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --socket '\\.\pipe\cua-driver'
+claude mcp add -s user shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --grant existing-profile
 ```
 
 Inspect both entries again with `mcp get`, then reconnect each agent so it discovers the current server. If setup stopped before completing monitor and skill setup, run `.\Nexus.Setup.exe repair "$PWD"` from the harness folder. To enroll a missing key, run `.\Nexus.Setup.exe key-save "$PWD" computeruse_1` and enter it at the masked prompt. Setup installs or refreshes its managed skill in existing .agents, .codex, and .claude profiles. To manage that skill separately:
@@ -236,12 +236,11 @@ External image inference is disabled by default. Configure `NEXUS_VISUAL_OUTBOUN
 flowchart LR
   A[Codex] --> M[shared_jev MCP]
   B[Claude Code] --> M
-  A --> C[shared_cua adapter]
+  A --> C[shared_cua: own Cua Driver process]
   B --> C
   M --> J[TypeSafe Jev]
   M --> P[Browser sessions]
-  M --> D[One Cua Driver]
-  C --> D
+  M --> D[Shared Cua service]
   M --> F[UFFS and ripgrep]
   M --> L[Local run metadata]
   M --> T[Detached terminal session workers]
@@ -250,7 +249,7 @@ flowchart LR
   E[Nexus desktop app] --> U
 ```
 
-The driver uses `\\.\pipe\cua-driver` in the interactive Windows session. Browser profiles and named sessions are local and separate from personal browser profiles. Named Playwright sessions have cross-process locks; `session_busy` means the session is in use, not permission to delete its lock. When an exact `jev_desktop` target is minimized, Nexus restores it without taking focus and continues; a visible window does not by itself prove the correct browser profile or authentication. Serialize desktop and legacy CDP requests across agents; their arbitration is not complete. Use an existing API for deterministic operations and Nexus tools for the supported computer-use and search tasks.
+The shared Cua service uses `\\.\pipe\cua-driver` in the interactive Windows session. Browser profiles and named sessions are local and separate from personal browser profiles. Named Playwright sessions have cross-process locks; `session_busy` means the session is in use, not permission to delete its lock. When an exact `jev_desktop` target is minimized, Nexus restores it without taking focus and continues; a visible window does not by itself prove the correct browser profile or authentication. Serialize desktop and legacy CDP requests across agents; their arbitration is not complete. Use an existing API for deterministic operations and Nexus tools for the supported computer-use and search tasks.
 
 `shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`). Clients that implement it can list, verify and read `shared-harness` straight from the server. The native `skills` command copies the same skill into existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp).
 

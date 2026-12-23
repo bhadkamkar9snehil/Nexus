@@ -30,7 +30,12 @@ Sync-GithubRelease $repo $last $last ([string]$previous.description) $priorUrl $
 & git.exe merge-base --is-ancestor $last HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Release job checkout does not contain the latest Stable tag. No version allocated.' }
 $subjects = @(Invoke-ReleaseGit log "$last..HEAD" --no-merges --pretty=format:%s | Where-Object { $_ })
-if (!$subjects) { Write-Host "Both GitLab and GitHub publication verified for $last; nothing new to release."; exit 0 }
+$plan = Get-ReleasePlan $PSScriptRoot ([string]$previous.description) $subjects ($env:NEXUS_CUA_UPDATE -eq '1')
+Write-Host $plan.message
+if (!$plan.publish) { exit 0 }
+$cua = $plan.cua
+$subjects = $plan.subjects
+$env:PATH = (Install-CuaDriver $cua) + ";$env:PATH"
 $major, $minor, $patch = ($last.TrimStart('v') -split '\.') | ForEach-Object { [int]$_ }
 if ($subjects -match '^(?i)(?:[\w-]+:\s*)?(feat|add|new)\b') { $minor++; $patch = 0 } else { $patch++ }
 $version = "$major.$minor.$patch"
@@ -49,7 +54,7 @@ if ($p.ExitCode -ne 0) { throw 'GitLab package upload failed.' }
 $hash = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
 $notes = ($subjects | ForEach-Object { "- $_" }) -join [Environment]::NewLine
 if (-not [string]::IsNullOrWhiteSpace($env:NEXUS_RELEASE_NOTES)) { $notes = $env:NEXUS_RELEASE_NOTES.Trim() }
-$description = "## What's new" + [Environment]::NewLine + $notes + [Environment]::NewLine + [Environment]::NewLine + '## Checksums' + [Environment]::NewLine + "- $($f.Name): SHA256 $hash"
+$description = "## What's new" + [Environment]::NewLine + $notes + [Environment]::NewLine + [Environment]::NewLine + '## Checksums' + [Environment]::NewLine + "- $($f.Name): SHA256 $hash" + [Environment]::NewLine + "- Cua Driver $($cua.version): SHA256 $($cua.sha256)"
 $body = @{
     tag_name = $tag; ref = $env:CI_COMMIT_SHA; name = "Nexus Harness $version"
     description = $description

@@ -207,13 +207,7 @@ internal static partial class Program
             });
         if (args.Contains("--search"))
             await Optional("UFFS search service", () => InstallBrokerAsync(() => Path.Combine(runtime, "uffs-broker.exe")));
-        await Optional("Cua Driver sign-in startup", async () =>
-        {
-            var driver = Path.Combine(runtime, "cua-driver.exe");
-            var status = await Require(driver, ["autostart", "status"]);
-            if (!status.StartsWith("registered (", StringComparison.OrdinalIgnoreCase)) await Require(driver, ["autostart", "enable"]);
-            if (!status.StartsWith("registered (running)", StringComparison.OrdinalIgnoreCase)) await Require(driver, ["autostart", "kick"]);
-        });
+        await Optional("Cua Driver sign-in startup", () => CuaSetup.EnsureServiceAsync(Path.Combine(runtime, "cua-driver.exe")));
 
         await RegisterAgentsAsync(root, Path.Combine(runtime, "node.exe"), Path.Combine(runtime, "cua-driver.exe"), Optional);
         foreach (var agent in new[] { "agents", "codex", "claude" })
@@ -254,10 +248,15 @@ internal static partial class Program
                     { await Require(node, [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
                 foreach (var (name, command) in new (string Name, string[] Command)[] {
                     ("shared_jev", [node, Path.Combine(root, "jev-use", "start.mjs")]),
-                    ("shared_cua", [driver, "mcp", "--socket", @"\\.\pipe\cua-driver"])
+                    ("shared_cua", [driver, .. CuaSetup.AgentArguments])
                 })
                 {
-                    if ((await Run(tool, ["mcp", "get", name])).ExitCode == 0) continue;
+                    var existing = await Run(tool, ["mcp", "get", name]);
+                    if (existing.ExitCode == 0)
+                    {
+                        if (name != "shared_cua" || !CuaSetup.IsPipeRegistration(existing.Output)) continue;
+                        await Require(tool, agent == "claude" ? ["mcp", "remove", name, "-s", "user"] : ["mcp", "remove", name]);
+                    }
                     string[] prefix = agent == "claude" ? ["mcp", "add", "-s", "user", name, "--"] : ["mcp", "add", name, "--"];
                     await Require(tool, [.. prefix, .. command]);
                 }
@@ -352,14 +351,14 @@ internal static partial class Program
         return candidate;
     }
 
-    private static async Task<string> Require(string command, string[] args)
+    internal static async Task<string> Require(string command, string[] args)
     {
         var result = await Run(command, args);
         if (result.ExitCode != 0) throw new InvalidOperationException($"{Path.GetFileName(command)} returned {result.ExitCode}.");
         return result.Output.Trim();
     }
 
-    private static async Task<(int ExitCode, string Output)> Run(string command, string[] args, string? workingDirectory = null, int timeoutMinutes = 2)
+    internal static async Task<(int ExitCode, string Output)> Run(string command, string[] args, string? workingDirectory = null, int timeoutMinutes = 2)
     {
         var workingDir = Directory.Exists(Profile) ? Profile : Path.GetTempPath();
         var info = new ProcessStartInfo(command) { WorkingDirectory = workingDirectory ?? workingDir, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };

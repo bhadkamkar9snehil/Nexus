@@ -22,6 +22,7 @@ internal static class SelfTest
         TestMonitorLifecycle();
         TestSkillInstall();
         TestRestartIdentity();
+        CuaSetup.SelfTest();
         RecoverySelfTest.Run();
         AutoUpdaterSelfTest.Run();
         using var process = Process.GetCurrentProcess();

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Diagnostics;
 using System.Security.Cryptography;
 
@@ -73,9 +74,11 @@ internal static partial class Program
             var script = Path.Combine(Path.GetTempPath(), $"nexus-cua-install-{Guid.NewGuid():N}.ps1");
             try
             {
+                using var pin = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "cua-driver.json")));
+                var release = pin.RootElement.GetProperty("version").GetString();
                 using var http = new HttpClient();
-                await File.WriteAllBytesAsync(script, await http.GetByteArrayAsync("https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.38.0/install.ps1"));
-                await Require(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Release", "0.38.0", "-AutoStart"]);
+                await File.WriteAllBytesAsync(script, await http.GetByteArrayAsync($"https://github.com/trycua/cua/releases/download/cua-driver-rs-v{release}/install.ps1"));
+                await Require(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Release", release!, "-AutoStart", "-NoConnect"]);
                 driver = Path.Combine(Local, @"Programs\Cua\cua-driver\bin\cua-driver.exe");
             }
             finally { File.Delete(script); }

@@ -28,8 +28,10 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Native installer and updater regressions failed.' }
     & node --test (Join-Path $PSScriptRoot 'tests\DesktopAssets.test.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'Desktop asset resolution check failed.' }
-    & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tests\ReleaseMirror.Tests.ps1')
-    if ($LASTEXITCODE -ne 0) { throw 'Release mirror safety checks failed.' }
+    foreach ($suite in 'ReleaseMirror', 'CuaDriver') {
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "tests\$suite.Tests.ps1")
+        if ($LASTEXITCODE -ne 0) { throw "$suite checks failed." }
+    }
     }
     & (Join-Path $PSScriptRoot 'Test-Runtime.ps1')
     'PASS: TypeScript, monitor syntax, and MCP tool discovery.'

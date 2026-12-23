@@ -21,7 +21,7 @@ Claude Code registration:
 claude mcp add -s user shared_jev -- "D:\Tools\shared-computer-use\runtime\node.exe" "D:\Tools\shared-computer-use\jev-use\start.mjs"
 ```
 
-Setup also registers `shared_cua` as `runtime\cua-driver.exe mcp --socket \\.\pipe\cua-driver`. Separate stdio adapters are expected; they use the same desktop daemon. Existing entries are preserved, so inspect paths when upgrading. Restart/reconnect agent sessions after changes.
+Setup also registers `shared_cua` as `runtime\cua-driver.exe mcp --grant existing-profile`, which gives each agent Cua's `apps`, `browser` and `computer` tools. Setup replaces the older Nexus entry that used `--socket \\.\pipe\cua-driver`, and points the Cua sign-in task at the bundled driver. Other existing entries are preserved. Restart/reconnect agent sessions after changes.
 
 ## Protocol and events
 
