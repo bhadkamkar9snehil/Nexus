@@ -2194,7 +2194,9 @@ function makeClient() {
   loadDotEnv();
   return new TypeSafeClient({
     ...providerConfig(),
-    defaultModel: process.env.TYPESAFE_MODEL ?? "jev-latest"
+    defaultModel: process.env.TYPESAFE_MODEL ?? "jev-latest",
+    timeout: Number(process.env.JEV_BROWSE_TIMEOUT_MS) || 30000,
+    retry: { maxRetries: 1 }
   });
 }
 

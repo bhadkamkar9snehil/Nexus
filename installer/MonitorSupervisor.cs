@@ -18,6 +18,7 @@ internal static class MonitorSupervisor
         };
         start.ArgumentList.Add(Path.Combine(root, "monitor.mjs"));
         start.Environment["HARNESS_MONITOR_MANAGED"] = "1";
+        _ = KeepCuaDaemonAsync(root);
         var fast = 0;
         for (var attempt = 1; attempt <= 999; attempt++)
         {
@@ -47,6 +48,27 @@ internal static class MonitorSupervisor
             await Task.Delay(delay);
         }
         return 1;
+    }
+
+    // shared_cua connects to the Cua daemon's named pipe, and the sign-in task starts that daemon only once. Restart it if it exits (#167).
+    private static async Task KeepCuaDaemonAsync(string root)
+    {
+        var driver = Path.Combine(root, "runtime", "cua-driver.exe");
+        if (!File.Exists(driver)) return;
+        while (true)
+        {
+            await Task.Delay(60000);
+            try
+            {
+                if (Directory.EnumerateFiles(@"\\.\pipe\").Any(pipe => pipe.EndsWith("cua-driver", StringComparison.OrdinalIgnoreCase))) continue;
+                // Same arguments as the cua-driver-serve task, but windowless: a console daemon must not appear on the user's desktop.
+                using var daemon = Process.Start(new ProcessStartInfo(driver, "serve --grant existing-profile")
+                    { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root });
+                Trim(root, "monitor-host.log");
+                File.AppendAllText(Path.Combine(root, "monitor-host.log"), $"{DateTimeOffset.Now:O} cua-driver pipe missing; started daemon pid {daemon?.Id}{Environment.NewLine}");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException or System.ComponentModel.Win32Exception) { }
+        }
     }
 
     // Append, never truncate: the stderr of an earlier crash must survive the restart. Keep one 1 MiB generation.

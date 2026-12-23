@@ -124,7 +124,7 @@ async function desktopTask(goal: string, app: string, expect: string, text: stri
     }
     if (!selected.window) return result(selected.error ?? 'The minimized window did not restore');
     const { pid, window_id } = selected.window as any;
-    const jev = jevClient({ timeout: 8_000, retry: { maxRetries: 0 }, logLevel: 'off' });
+    const jev = jevClient({ timeout: 30_000, retry: { maxRetries: 1 }, logLevel: 'off' });
     const deadline = performance.now() + 45_000;
     const words = new Set(goal.toLowerCase().match(/[a-z0-9]+/g));
     for (let step = 0; step <= limit; step++) {

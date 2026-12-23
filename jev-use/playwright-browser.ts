@@ -40,7 +40,7 @@ export async function playwrightBrowser(input: Input, addUsage: (usage: unknown)
     reused = Boolean(existing);
     if (!existing) await call('open', input.url, '--browser=' + (input.browser === 'edge' ? 'msedge' : 'chrome'), '--persistent', '--profile=' + join(root, '.sessions', session), '--idle-timeout=1800000');
     else await call('goto', input.url);
-    const jev = jevClient({ timeout: 8000, retry: { maxRetries: 0 }, logLevel: 'off' });
+    const jev = jevClient({ timeout: 30_000, retry: { maxRetries: 1 }, logLevel: 'off' });
     for (let step = 0; step <= input.maxSteps; step++) {
       const snapshot = await call('snapshot');
       const nodes: Node[] = [];
