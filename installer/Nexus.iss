@@ -23,8 +23,13 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 WizardStyle=modern
-Compression=zip/1
-SolidCompression=no
+; Half the size of zip/1. Uploading the installer takes far longer than compressing it.
+; The dictionary must span Setup and the update helper (70 MB each), which are nearly identical and so stored about once.
+Compression=lzma2/fast
+SolidCompression=yes
+LZMAUseSeparateProcess=yes
+LZMADictionarySize=81920
+LZMANumBlockThreads=4
 CloseApplications=yes
 SetupLogging=yes
 
@@ -34,8 +39,10 @@ Name: "optionalbrowser"; Description: "Install Google Chrome if no supported bro
 Name: "optionalsearch"; Description: "Install UFFS search service (may request administrator approval)"; GroupDescription: "Optional setup:"; Flags: unchecked
 
 [Files]
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*"; BeforeInstall: ReleaseFileLock
+; First, so Setup can extract its helper without unpacking everything before it.
 Source: "{#PayloadDir}\Nexus.Setup.exe"; Flags: dontcopy
+Source: "{#PayloadDir}\Nexus.UpdateHelper.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*,\Nexus.UpdateHelper.exe"; BeforeInstall: ReleaseFileLock
 
 [InstallDelete]
 Type: files; Name: "{app}\monitor.html"

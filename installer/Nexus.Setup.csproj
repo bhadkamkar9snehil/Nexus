@@ -7,7 +7,8 @@
     <PublishSingleFile>true</PublishSingleFile>
     <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+    <!-- The installer compresses. Left uncompressed here, it stores Setup and the update helper, which are nearly identical, about once. -->
+    <EnableCompressionInSingleFile>false</EnableCompressionInSingleFile>
     <DebugType>embedded</DebugType>
     <AssemblyName>Nexus.Setup</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>
