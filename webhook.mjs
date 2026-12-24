@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { receive, sendMessage, peerFleetInventory, deliveryCapability, peerProcessingReceipt } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
+import { handleRemoteTools } from './jev-use/remote-host.mjs';
 import { emit } from './events.mjs';
 import {sharedEventStore} from './peer-message-store.mjs';
 import { accepts, loadWebhookConfig } from './webhook-config.mjs';
@@ -56,6 +57,23 @@ export function summarize(kind, body) {
   return { project, title: `${kind} to ${body.ref ?? ''}` };
 }
 
+const peerRoutes = {
+  '/peer/hello': { limit: 16 * 1024, handle: (root, ip, body) => handleHello(root, ip, body) },
+  '/peer/pair': { limit: 16 * 1024, handle: (root, ip, body) => handlePair(root, ip, body) },
+  '/peer/tools': { limit: 2 * 1024 * 1024, handle: (root, ip, body, authorization) => handleRemoteTools(root, ip, authorization, body) },
+};
+function jsonRoute(root, req, res, { limit, handle }) {
+  let size = 0; const chunks = [];
+  req.on('data', (c) => { size += c.length; if (size > limit) req.destroy(); else chunks.push(c); });
+  req.on('end', async () => {
+    try {
+      const remote = String(req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+      const result = await handle(root, remote, JSON.parse(Buffer.concat(chunks).toString('utf8')), req.headers.authorization);
+      res.writeHead(result.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(result.json));
+    } catch { res.writeHead(400).end(); }
+  });
+}
+
 export async function startWebhook(root, options = {}) {
   const secret = Buffer.from(await webhookSecret(root));
   const server = createServer((req, res) => {
@@ -84,20 +102,8 @@ export async function startWebhook(root, options = {}) {
       });
       return;
     }
-    // Pairing: own devices ("hello", trusted by Tailscale account) and one-time codes ("pair").
-    if (req.method === 'POST' && (req.url === '/peer/hello' || req.url === '/peer/pair')) {
-      let size = 0; const chunks = [];
-      req.on('data', (c) => { size += c.length; if (size > 16 * 1024) req.destroy(); else chunks.push(c); });
-      req.on('end', async () => {
-        try {
-          const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          const remote = String(req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
-          const result = req.url === '/peer/hello' ? await handleHello(root, remote, body) : await handlePair(root, remote, body);
-          res.writeHead(result.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(result.json));
-        } catch { done(400); }
-      });
-      return;
-    }
+    // Pairing: own devices ("hello", trusted by Tailscale account) and one-time codes ("pair"). Tools: remote-host.mjs.
+    if (req.method === 'POST' && Object.hasOwn(peerRoutes, req.url)) return jsonRoute(root, req, res, peerRoutes[req.url]);
     if (req.method !== 'POST' || req.url !== '/gitlab-webhook') return done(404);
     const given = Buffer.from(String(req.headers['x-gitlab-token'] ?? ''));
     if (given.length !== secret.length || !timingSafeEqual(given, secret)) return done(401);

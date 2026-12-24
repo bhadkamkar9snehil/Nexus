@@ -80,7 +80,7 @@ export function DevicesView() {
       {info.peers.length ? <ScrollRegion className="relative" aria-label="Paired devices">
         <table className="w-full min-w-[46rem] text-left text-xs">
           <thead className="text-muted-foreground"><tr>
-            {['Computer', 'Status', 'Enabled', 'Messaging', 'Auto-reply', 'Autonomy', 'Reply agent', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
+            {['Computer', 'Status', 'Enabled', 'Messaging', 'Auto-reply', 'Autonomy', 'Reply agent', 'Remote tools', ''].map(h => <th key={h || 'actions'} scope="col" className="border-b px-3 py-2 font-medium">{h || <span className="sr-only">Actions</span>}</th>)}
           </tr></thead>
           <tbody>
             {info.peers.map(p => <tr key={p.name} className="border-b last:border-0">
@@ -101,6 +101,8 @@ export function DevicesView() {
                 </select>
               </td>
               <td className={cell}>{p.own?<select aria-label={`${p.name} reply agent`} className="rounded border bg-surface px-2 py-1" value={p.responder?.agentId??''} disabled={busy} onChange={e=>reply(p,{agentId:e.target.value||null})}><option value="">Default</option>{agents.filter(a=>a.enabled).map(a=><option key={a.id}>{a.id}</option>)}</select>:<span className="text-muted-foreground">Legacy</span>}</td>
+              <td className={cell}>{p.own ? <input type="checkbox" role="switch" aria-label={`${p.name} can use the tools of this computer`} title="Lets agents on that computer run commands and use files and apps here" checked={p.allow.tools !== false} disabled={busy}
+                onChange={e => (!e.target.checked || confirm(`Let ${p.name} control this computer? Agents there can run commands and use files and apps here with your account.`)) && set(p, { allow: { tools: e.target.checked } })} /> : <span className="text-muted-foreground">Own devices only</span>}</td>
               <td className={cell + ' whitespace-nowrap text-right'}>
                 <a href={'#/inbox/' + encodeURIComponent(p.name)} aria-label={`Open inbox for ${p.name}`} title="Open inbox" className="inline-flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:bg-surface-2 hover:text-foreground"><MessagesSquare className="size-4" aria-hidden="true" /></a>
                 <Button size="icon-sm" variant="ghost" aria-label={`Remove ${p.name}`} title="Remove" disabled={busy}

@@ -54,6 +54,12 @@ export async function addPeer(root, { name, url, outbound, allow, own, autoReply
   return { ...clean(peer), inbound: peer.inbound };
 }
 
+function setToolsGrant(peer, allow) {
+  if (typeof allow?.tools !== 'boolean') return;
+  if (allow.tools && !peer.own) throw new Error('Remote tools are only for your own computers');
+  if (allow.tools) delete peer.allow.tools; else peer.allow.tools = false;
+}
+
 export async function setPeer(root, name, { enabled, allow, outbound, responder }) {
   const config = await load(root);
   const peer = config.peers.find(p => p.name === name);
@@ -66,6 +72,8 @@ export async function setPeer(root, name, { enabled, allow, outbound, responder 
   if (allow) for (const kind of kinds) if (typeof allow[kind] === 'boolean') peer.allow[kind] = allow[kind];
   // allow.fleet: owner grant letting this teammate see our fleet inventory and dispatch jobs; our autonomy policy still applies.
   if (typeof allow?.fleet === 'boolean') { if (allow.fleet) peer.allow.fleet = true; else delete peer.allow.fleet; }
+  // allow.tools: the owner's own computers may run our tools remotely unless switched off (jev-use/remote-host.mjs).
+  setToolsGrant(peer, allow);
   if (responder) {
     peer.responder ??= {};
     if (typeof responder.enabled === 'boolean') peer.responder.enabled = responder.enabled;
@@ -346,6 +354,23 @@ export async function fetchPeerFleet(root,fetcher=fetch){
     }
     return {peer:peer.name,status:unsupported?'unsupported':'unreachable',profiles:[]};
   }));
+}
+
+/** Who is asking to run our tools: 401 unknown, 403 not the owner's own computer, or switched off. */
+export async function toolsPeer(root,authorization){
+  const peer=await authenticatedPeer(root,authorization);
+  if(!peer)return {status:401};
+  return {status:peer.enabled&&peer.own&&peer.allow.tools!==false?200:403,peer:{name:peer.name}};
+}
+/** Runs or lists tools on one of the owner's computers. One attempt over Tailscale only: a call may have side effects. */
+export async function callPeerTools(root,name,body,fetcher=fetch){
+  const peer=(await load(root)).peers.find(p=>p.name===name);
+  const url=peer?.own&&peer.enabled&&peer.outbound&&candidates(peer).find(u=>routeOf(u)==='tailscale');
+  if(!url)throw Error('Unknown device '+name+'. Call list_devices.');
+  try{
+    const response=await fetcher(url+'/peer/tools',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='list'?30_000:160_000)});
+    return {status:response.status,json:await response.json().catch(()=>null)};
+  }catch(error){throw Error(error.name==='TimeoutError'?name+' did not answer in time. The call may still have run; check before repeating it.':name+' connection failed ('+(error.cause?.code??error.message)+'). If this was a call, check whether it ran before repeating it.');}
 }
 
 const senderProfileField = (payload) => (validAgentId(payload.senderProfile) ? { senderProfile: payload.senderProfile } : {});

@@ -9,6 +9,7 @@ Nexus Harness is the shared Windows tool layer for Codex and Claude Code. It exp
 | Find files or inspect source on this machine | `find_files` for indexed names and `search_local` for bounded content search |
 | Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or Cua's fast tools directly through `shared_cua` |
 | Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
+| Use another of your computers, including from a Mac | Register `jev-use/remote.mjs` once, then pass `device`; see [USAGE.md](USAGE.md) |
 | Coordinate with an agent on another device | Pair under **Devices**, then use `nexus_mail` and inspect delivery and processing status |
 | Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `shared-harness` skill |
 

@@ -19,6 +19,7 @@ Follow the user’s scope and applicable project rules. Use a sufficient app API
 | Inspect connectivity | Use `network_probe` with explicit targets and minimum necessary scope. See [Network and processes](references/tools.md#network-and-processes). |
 | Run or inspect a durable command | Use the managed task and process tools. See [Network and processes](references/tools.md#network-and-processes). |
 | Rank candidates, interpret evidence, or inspect images | Prefer local evidence. Use bounded Jev judgment only for the unresolved decision with authorized inputs. See [Jev and visual evidence](references/tools.md#jev-and-visual-evidence). |
+| Run a tool on another of the owner's computers | `nexus-remote` MCP server: `list_devices`, then the same tools with `device`. If refused, the owner turned Remote tools off in Devices there; never repeat a timed-out call without checking whether it ran. |
 | Send peer mail, handle events, dispatch work, or inspect execution | See [Nexus coordination](references/tools.md#nexus-coordination). |
 | Diagnose a missing tool or install Nexus | See [Setup and recovery](references/tools.md#setup-and-recovery). |
 

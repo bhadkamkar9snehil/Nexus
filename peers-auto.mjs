@@ -19,7 +19,9 @@ const codesFile = (root) => join(folder(root), 'pairing-codes.json');
 const CODE_TTL_MS = 10 * 60_000;
 
 // ---- Tailscale ---------------------------------------------------------------------------------------------------
-const tailscaleExe = () => process.env.NEXUS_TAILSCALE || 'C:\\Program Files\\Tailscale\\tailscale.exe';
+const tailscaleExe = () => process.env.NEXUS_TAILSCALE || (process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : '/usr/local/bin/tailscale');
+// Macs are often called "Pat’s MacBook Air"; Tailscale's DNS label is the same name in peer-name characters.
+const deviceName = (n) => /^[\w.-]{1,40}$/.test(n.HostName) ? n.HostName.toLowerCase() : String(n.DNSName).split('.')[0].slice(0, 40);
 /** Runs `tailscale status --json`; resolves null when Tailscale is missing or stopped. */
 export function runTailscale(args = ['status', '--json']) {
   return new Promise((resolve) => {
@@ -34,7 +36,7 @@ export function runTailscale(args = ['status', '--json']) {
 export async function tailnet(run = runTailscale) {
   const status = await run();
   if (!status?.Self) return null;
-  const devices = (nodes) => nodes.map(n => ({ name: String(n.HostName).toLowerCase(), ip: (n.TailscaleIPs ?? []).find(i => i.includes('.')), online: Boolean(n.Online), os: n.OS, mine: n.UserID === status.Self.UserID }));
+  const devices = (nodes) => nodes.map(n => ({ name: deviceName(n), ip: (n.TailscaleIPs ?? []).find(i => i.includes('.')), online: Boolean(n.Online), os: n.OS, mine: n.UserID === status.Self.UserID }));
   return { self: devices([status.Self])[0], devices: devices(Object.values(status.Peer ?? {})).filter(d => d.ip) };
 }
 

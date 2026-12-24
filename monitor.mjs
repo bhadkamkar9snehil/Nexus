@@ -61,6 +61,7 @@ async function recentRuns(){
 }
 function desktopApprovalRequired(url, body) {
   if (new URL(url, origin).pathname === '/api/workflows/submit') return body?.preapproveFull === true;
+  if (new URL(url, origin).pathname === '/api/peers/set') return body?.allow?.tools === true;
   return ['/api/workflows/control/', '/api/fleet/workspaces/reconcile/', '/api/fleet/triggers/config',
     '/api/fleet/knowledge/config', '/api/fleet/knowledge/verify', '/api/fleet/policy-change'].some(path=>url.startsWith(path));
 }
