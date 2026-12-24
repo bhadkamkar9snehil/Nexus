@@ -1,4 +1,4 @@
-// map_files tool: UFFS list -> units (folders / loose files) -> content samples -> Jev project choice -> map + treemap.
+// map_files tool: index list -> units (folders / loose files) -> content samples -> Jev project choice -> map + treemap.
 // Read-only: never moves, renames or deletes files.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
@@ -8,7 +8,8 @@ import { homedir } from 'node:os';
 import { join, extname } from 'node:path';
 import { choice } from '@typesafe-ai/sdk';
 import { jevClient } from './key-routing.js';
-import { uffsExecutable } from './find-files.js';
+import { uffsExecutable, usesEverything } from './find-files.js';
+import { everything, everythingPaths, folderFilter } from './everything.js';
 
 type Row = { path: string; size: number; modified: number };
 type Unit = { unit: string; n: number; bytes: number; ext: Record<string, number>; files: string[]; paths: string[]; loose: boolean };
@@ -46,20 +47,28 @@ export const DEFAULT_PROJECTS: Record<string, string> = {
   Review: 'Cannot tell from name or content; needs a human look',
 };
 
-function listFiles(root: string): Promise<Row[]> {
+async function listCommand(root: string): Promise<[string, string[]]> {
+  if (!usesEverything()) return [uffsExecutable(), ['*', '--drive', root[0], '--files-only', '--in-path', root, '--format', 'json']];
+  await everything(['-n', '1', ...folderFilter(root)], { waitMs: 120_000 });
+  return [everythingPaths()!.cli, ['-json', '-cp', '65001', '-size', '-date-modified', '/a-d', ...folderFilter(root)]];
+}
+
+async function listFiles(root: string): Promise<Row[]> {
+  const [cli, args] = await listCommand(root);
   return new Promise((resolve, reject) => {
-    const child = spawn(uffsExecutable(), ['*', '--drive', root[0], '--files-only', '--in-path', root, '--format', 'json'], { windowsHide: true });
+    const child = spawn(cli, args, { windowsHide: true });
     const rows: Row[] = [];
     createInterface({ input: child.stdout }).on('line', line => {
       try {
-        const r = JSON.parse(line);
+        const data = JSON.parse(line.replace(/^\[|(?:,|\])$/g, '')); // Everything prints one array, one row per line
+        const r = { path: data.path ?? data.filename, size: data.size, modified: data.modified ?? data.date_modified ?? 0 };
         if (typeof r.path !== 'string' || r.path.indexOf(':', 2) !== -1) return; // skip NTFS streams (:Zone.Identifier)
         if (r.path.split('\\').some((p: string) => SKIP.has(p))) return;
         rows.push({ path: r.path, size: r.size ?? 0, modified: Math.round((r.modified / 10000 - 11644473600000)) });
       } catch { /* not a data row */ }
     });
-    child.on('error', () => reject(new Error('UFFS search unavailable. Check uffs --daemon status. No recursive fallback was run.')));
-    child.on('close', code => (code === 0 || rows.length ? resolve(rows) : reject(new Error('UFFS search failed'))));
+    child.on('error', () => reject(new Error('File index unavailable. Check search_status. No recursive fallback was run.')));
+    child.on('close', code => (code === 0 || rows.length ? resolve(rows) : reject(new Error('File index search failed'))));
   });
 }
 

@@ -58,7 +58,7 @@ Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-compu
 - Your own TypeSafe API key for Jev-backed tools.
 - Chrome or Edge for browser tasks, and the Microsoft Edge WebView2 Runtime for the Nexus window.
 
-Everything else (Node, Cua Driver, UFFS, ripgrep, npm dependencies) is bundled.
+Everything else (Node, Cua Driver, UFFS, ripgrep, npm dependencies) is bundled. For the fastest file search, also install [Everything](https://www.voidtools.com/) 1.4 and its `es.exe` command-line client. Nexus finds both and uses UFFS on PCs without them.
 
 Browser tasks that generate text or return written answers also need a text model. For a local model, install and start [Ollama for Windows](https://ollama.com/download/windows), then run `.\Nexus.Setup.exe local-text "$PWD"` from the Nexus installation folder. The first run downloads approximately 1 GB. Keep Ollama running when using those browser tasks. A ChatGPT Plus subscription does not provide this model. Jev decisions and answer checks still use the TypeSafe service.
 
@@ -142,7 +142,7 @@ From the installed `shared-computer-use` folder:
 .\runtime\node.exe .\jev-use\cli.mjs doctor
 ```
 
-`tools` lists the live MCP catalog. `search_status` reports search readiness, not a completed search. The bounded `find_files` query should return an appropriate match on an indexed drive; inspect its status, coverage, truncation and errors. First use can take longer while UFFS starts. Search may legitimately be idle when not in use. An empty result does not prove a file is absent from an uncovered or stale index.
+`tools` lists the live MCP catalog. `search_status` reports search readiness, not a completed search. The bounded `find_files` query should return an appropriate match on an indexed drive; inspect its status, coverage, truncation and errors. If Everything is stopped, the first search starts it and waits while its index loads. Search may legitimately be idle when not in use. An empty result does not prove a file is absent from an uncovered or stale index.
 
 `doctor` checks the catalog, search status, Cua Driver and monitor, and reports whether the default key file exists. It does not authenticate to Jev or perform a UI action. After reconnecting, ask each agent to use a harmless `find_files` query and, where authorized, a bounded browser or Calculator task with an explicit expected result. Confirm the actual returned evidence. Authenticated Jev calls can consume API credit; a successful setup, green monitor, existing key or visible tool name is not an end-to-end test.
 
@@ -162,7 +162,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 
 | Tool | Use |
 |---|---|
-| `find_files` | Find file and folder names through the UFFS NTFS metadata index. |
+| `find_files` | Find file and folder names through the Everything index, or UFFS where Everything is not installed. |
 | `search_status` | Inspect index readiness, drive coverage and memory. |
 | `search_local` | Search file contents locally, including large files, with bounded results. |
 | `nexus_read_file` | Read UTF-8 text files with line pagination, restricted roots and a 48 KiB output cap; does not parse PDF or Office files. |
@@ -184,7 +184,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `nexus_time` | Read current time, deadline remaining and authorized task timing. |
 | `list_directory`, `get_file_info`, `read_multiple_files` | Bounded local directory, metadata and batch UTF-8 reads. |
 | `create_directory`, `copy_file`, `move_file`, `nexus_append_file` | Scoped local writes, no-overwrite copy/move and guarded append. |
-| `start_search`, `get_more_search_results`, `stop_search`, `list_searches` | Bounded process-local search sessions using UFFS or ripgrep. |
+| `start_search`, `get_more_search_results`, `stop_search`, `list_searches` | Bounded process-local search sessions using the file-name index or ripgrep. |
 | `nexus_read_image` | Local bounded raster preview. |
 | `nexus_get_recent_calls`, `nexus_get_trace` | Read bounded local execution metadata and correlated task references. No payload content. |
 | `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
@@ -241,7 +241,7 @@ flowchart LR
   M --> J[TypeSafe Jev]
   M --> P[Browser sessions]
   M --> D[Shared Cua service]
-  M --> F[UFFS and ripgrep]
+  M --> F[Everything, UFFS and ripgrep]
   M --> L[Local run metadata]
   M --> T[Detached terminal session workers]
   T --> W[Windows shells and processes]
@@ -348,7 +348,7 @@ To roll back, choose an older release in **Versions**. A rollback turns off auto
 | Codex or Claude cannot see a tool | Check `mcp get` for `shared_jev` and `shared_cua`, their launcher paths, the installed skill, and whether the agent has been reconnected. |
 | Setup stops on a missing Codex registration | Inspect the error and entries; the reported PowerShell `NativeCommandError` case and manual registration commands are described above. |
 | Jev key is missing or rejected | Enroll the key using the masked prompt and reconnect the MCP process. Key presence does not establish successful authentication. Never paste it into diagnostics. |
-| Search shows idle or returns no match | Run a bounded search and check drive coverage, freshness and errors. UFFS may be parked or still warming; absence from an uncovered drive is not proof of absence. |
+| Search shows idle or returns no match | Run a bounded search and check drive coverage, freshness and errors. `warming_up` means Everything was started and is still loading: repeat the search. To switch back to UFFS, set `NEXUS_SEARCH_ENGINE=uffs`. Absence from an uncovered drive is not proof of absence. |
 | Browser or desktop task does not complete | Inspect the returned reason, target, expected result, challenge, step limit and time limit. A successful synthetic form does not prove every site or desktop application works. |
 | Source setup refuses existing `node_modules` | It intentionally preserves unverified or changed dependencies. Stop agents using the installation and use a fresh checkout; do not run `npm ci` over an active directory. |
 | A component was installed but is not found | Reconnect the shell/agent and inspect its PATH. Source setup can also find the standard UFFS WinGet package path. |

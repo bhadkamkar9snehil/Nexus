@@ -14,6 +14,12 @@ On Windows, an isolated compiled Inno fixture transferred a real scheduled task,
 ## Windows PowerShell installer environment for issue #35
 
 An Inno installer launched from PowerShell 7 inherited module paths that caused Windows PowerShell to fail at `Get-FileHash`. Setup and takeover now use the Windows PowerShell system module directory. The isolated Inno upgrade then passed on Windows using a real running scheduled task and a fixture HTTP monitor. It verified the new task and monitor root after provisioning and retained the previous task backup. Optional integrations used stubs and the fixture used its own task name and port.
+## Everything-first file search — 2026-12-24
+
+On a Windows laptop with 6.1 million indexed entries, `find_files` returned correct whole-drive, folder, folder-kind, relative-filter, regex, empty and uncovered-drive results through Everything 1.4.1.1032 and `es.exe` 1.1.1.40. With Everything stopped, Nexus started it. In one run a whole-drive search completed about 25 seconds after the first request. In another, the index needed longer than the 40-second wait, and `find_files` returned `warming_up` without searching. While it loaded, a search limited to one folder returned the correct files through `folder_scan`.
+
+The live check exposed `es.exe` exit code 7 during loading. It is now treated as still loading, with a focused test. The `map_files` file listing matched the disk for an 11-file folder, including size and modified time; its Jev classification was not run. Installing Everything through Nexus and recovery after a long idle period were not tested.
+
 ## UFFS drive coverage for issue #16
 
 On Windows, the MCP CLI returned zero matches with `coverage.state=indexed` for C and `coverage.state=uncovered` for D. The focused test also covers a loading drive and unavailable status. Index age and the cause of the earlier daemon outage remain unknown.

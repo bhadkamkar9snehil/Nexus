@@ -11,7 +11,7 @@ Follow the user’s scope and applicable project rules. Use a sufficient app API
 
 | Task | Tool and immediate check |
 | --- | --- |
-| Find a file or directory by name | `find_files` through UFFS. Check `coverage.state` and limits before concluding a match is absent. |
+| Find a file or directory by name | `find_files` through the file index. On `warming_up`, repeat the search. Check `coverage.state` and limits before concluding a match is absent. |
 | Search contents in known folders | `search_local` for exact, sensitive, large-file, or local-only work. Check errors and truncation. Use `jev_search_content` for semantic ranking only when excerpt transmission is authorized. |
 | Read, edit, or transfer a known file | Use the bounded file tools and verify the resulting content or digest. See [Files and transfers](references/tools.md#files-and-transfers). |
 | Read a public URL or an existing tab | Use `web_scrape` for public pages and `browser_read_page` for the current state of an existing named session. |

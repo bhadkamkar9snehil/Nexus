@@ -80,7 +80,7 @@ const summary=(s:Search)=>({search_id:s.id,state:s.state,created_at:s.created,ki
 async function runNameSearch(o:Options,s:Search){
  const drive=/^([A-Za-z]):[\\/]/.exec(o.root)?.[1];
  if(!drive)throw new Error('Indexed name search requires a local Windows drive');
- const result=JSON.parse(await findFiles({pattern:o.pattern,drive,kind:'any',limit:o.limit!,pathFilter:o.root,signal:s.controller.signal},()=>{}));
+ const result=JSON.parse(await findFiles({pattern:o.pattern,drive,kind:'any',limit:o.limit!,pathFilter:o.root,signal:s.controller.signal,waitMs:120_000},()=>{}));
  s.coverage=result.coverage;
  s.matches=result.matches.filter((r:{path:string})=>{
   const part=relative(o.root,r.path);
@@ -104,7 +104,7 @@ export async function startSearch(o:Options&{kind?:string}){
  const root=await guardPath(o.root,undefined,'NEXUS_READ_ROOTS');
  const kind=o.kind??'content';
  if(!['content','name'].includes(kind))throw new Error('Invalid search kind');
- if(kind==='name'&&(o.glob!==undefined||o.regex!==undefined))throw new Error('Name search uses UFFS patterns, not content glob or regex');
+ if(kind==='name'&&(o.glob!==undefined||o.regex!==undefined))throw new Error('Name search uses * and ? wildcards, not content glob or regex');
  const limit=validate({...o,limit:o.limit??2000},2000);
  if(searches.size>=8)throw new Error('Search registry full; release a terminal search');
  const s:Search={id:randomUUID(),created:Date.now(),controller:new AbortController(),matches:[],state:'running',truncated:false,timed_out:false,kind};

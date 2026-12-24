@@ -4,11 +4,14 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {rankSearch} from './search-ranking.js';
 import {protectedPath} from './read-text-file.js';
-
+import { everything, everythingPaths, folderFilter, IndexNotReady, scanFolder, searchEverything, type FileRow, type Kind } from './everything.js';
 
 const execute = promisify(execFile);
-type Options = { pattern: string; drive: string; kind: 'any' | 'file' | 'folder'; limit: number; pathFilter?: string; query?: string; signal?: AbortSignal };
-type FileRow = { path: string; name: string; size: number; isDirectory: boolean; treeSize: number };
+type Options = { pattern: string; drive: string; kind: Kind; limit: number; pathFilter?: string; query?: string; signal?: AbortSignal; waitMs?: number };
+type Found = { engine: string; rows: FileRow[]; coverage: object; status?: string; partial?: boolean; notice?: string };
+
+// UFFS stays for one release: set NEXUS_SEARCH_ENGINE=uffs to switch back. It also serves PCs without Everything.
+export const usesEverything = () => process.env.NEXUS_SEARCH_ENGINE !== 'uffs' && everythingPaths() !== undefined;
 
 export function uffsExecutable() {
   const bundled = join(import.meta.dirname, '..', 'runtime', 'uffs.exe');
@@ -19,11 +22,11 @@ export function uffsExecutable() {
   return existsSync(packageExe) ? packageExe : 'uffs';
 }
 
-async function readSearchStatus() {
+async function readUffsStatus() {
   const { stdout } = await execute(uffsExecutable(), ['--daemon', 'status', '--json'], { windowsHide: true, timeout: 5000, maxBuffer: 1024 * 1024 });
   const data = JSON.parse(stdout);
   return {
-    status: data.running ? 'done' : 'idle', running: data.running,
+    status: data.running ? 'done' : 'idle', engine: 'uffs', running: data.running,
     version: data.status?.version ?? data.stats?.version, pid: data.status?.pid,
     readingViaBroker: data.status?.reading_via_broker, drives: data.drives,
     records: data.stats?.total_records, startup_ms: data.stats?.startup_duration_ms,
@@ -32,8 +35,18 @@ async function readSearchStatus() {
   };
 }
 
+async function readEverythingStatus() {
+  try {
+    const [version, records] = await Promise.all([everything(['-get-everything-version']), everything(['-get-result-count'])]);
+    return { status: 'done', engine: 'everything', running: true, version: version.trim(), records: Number(records), decisions: 0, steps: 0 };
+  } catch (error) {
+    if (!(error instanceof IndexNotReady)) throw error;
+    return { status: error.stopped ? 'idle' : 'warming_up', engine: 'everything', running: !error.stopped, detail: error.message + '. The next search starts it if needed.', decisions: 0, steps: 0 };
+  }
+}
+
 export async function searchStatus() {
-  return JSON.stringify(await readSearchStatus());
+  return JSON.stringify(await (usesEverything() ? readEverythingStatus() : readUffsStatus()));
 }
 
 type IndexedDrive = { letter: string; loading?: boolean; source?: string; tier?: string; records?: number };
@@ -47,8 +60,7 @@ export function driveCoverage(drive: string, drives: IndexedDrive[] | undefined)
     source: indexed.source, tier: indexed.tier, records: indexed.records };
 }
 
-export async function findFiles(options: Options, addUsage: (usage: unknown) => void) {
-  const started = Date.now();
+async function findWithUffs(options: Options): Promise<Found> {
   const executable = uffsExecutable();
   const args = ['--search', options.pattern, '--drive', options.drive, '--format', 'json', '--limit', String(options.limit + 1)];
   if (options.kind !== 'any') args.push(options.kind === 'file' ? '--files-only' : '--dirs-only');
@@ -64,12 +76,34 @@ export async function findFiles(options: Options, addUsage: (usage: unknown) => 
     if (typeof row.path !== 'string' || typeof row.name !== 'string' || typeof row.is_directory !== 'boolean') throw new Error('Unexpected UFFS output');
     return { path: row.path, name: row.name, size: row.size, isDirectory: row.is_directory, treeSize: row.treesize };
   });
-  const limited = rows.length > options.limit;
+  const index = await readUffsStatus().catch(() => undefined);
+  return { engine: 'uffs', rows, coverage: driveCoverage(options.drive, index?.running ? index.drives : undefined) };
+}
+
+async function findWithEverything(options: Options): Promise<Found> {
+  const { pattern, kind, limit, pathFilter = '', signal, waitMs = 40_000 } = options;
+  const drive = (/^([A-Za-z]):/.exec(pathFilter)?.[1] ?? options.drive).toUpperCase();
+  try {
+    const rows = await searchEverything(options, { waitMs, signal });
+    const indexed = rows.length > 0 || Number(await everything(['-get-result-count', ...folderFilter(drive + ':')], { signal })) > 0;
+    return { engine: 'everything', rows, coverage: { drive, state: indexed ? 'indexed' : 'uncovered' } };
+  } catch (error) {
+    if (!(error instanceof IndexNotReady)) throw error;
+    if (!/^[A-Za-z]:[\\/]+[^\\/]/.test(pathFilter)) return { engine: 'everything', status: 'warming_up', rows: [], coverage: { drive, state: 'loading' },
+      notice: 'Everything was started and is still loading its index. Nothing was searched. Repeat this search shortly, or set path_filter to one folder.' };
+    const { rows, complete } = await scanFolder(pathFilter, pattern, kind, limit, signal);
+    return { engine: 'folder_scan', rows, partial: !complete, coverage: { drive, state: 'loading', folder: pathFilter, complete },
+      notice: 'Everything is still loading its index, so only this folder was searched.' };
+  }
+}
+
+export async function findFiles(options: Options, addUsage: (usage: unknown) => void) {
+  const started = Date.now();
+  const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (usesEverything() ? findWithEverything(options) : findWithUffs(options));
+  const limited = partial || rows.length > options.limit;
   const matches = rows.filter(r=>!protectedPath(r.path)).slice(0, options.limit);
   const searchMs = Date.now() - started;
-  const index = await readSearchStatus().catch(() => undefined);
-  const coverage = driveCoverage(options.drive, index?.running ? index.drives : undefined);
   const ranked=options.query&&matches.length?await rankSearch(matches,options.query,'NTFS metadata, content not inspected',addUsage):
     {best:null,semantic:{status:'not_requested'},decisions:0};
-  return JSON.stringify({ status: 'done', engine: 'uffs', coverage, matches, ...ranked, limited, rankedCandidates: ranked.decisions ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
+  return JSON.stringify({ status, engine, coverage, notice, matches, ...ranked, limited, rankedCandidates: ranked.decisions ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
 }
