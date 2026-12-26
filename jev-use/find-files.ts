@@ -81,7 +81,10 @@ async function findWithUffs(options: Options): Promise<Found> {
 }
 
 async function findWithEverything(options: Options): Promise<Found> {
-  const { pattern, kind, limit, pathFilter = '', signal, waitMs = 40_000 } = options;
+  const { pattern, kind, limit, pathFilter = '', signal, waitMs: requestedWait } = options;
+  const canScan = /^[A-Za-z]:[\\/]+[^\\/]/.test(pathFilter);
+  // Allow one normal 2 s retry before the bounded folder fallback. Keep explicit background budgets.
+  const waitMs = requestedWait ?? (canScan ? 2500 : 40_000);
   const drive = (/^([A-Za-z]):/.exec(pathFilter)?.[1] ?? options.drive).toUpperCase();
   try {
     const rows = await searchEverything(options, { waitMs, signal });
@@ -89,7 +92,7 @@ async function findWithEverything(options: Options): Promise<Found> {
     return { engine: 'everything', rows, coverage: { drive, state: indexed ? 'indexed' : 'uncovered' } };
   } catch (error) {
     if (!(error instanceof IndexNotReady)) throw error;
-    if (!/^[A-Za-z]:[\\/]+[^\\/]/.test(pathFilter)) return { engine: 'everything', status: 'warming_up', rows: [], coverage: { drive, state: 'loading' },
+    if (!canScan) return { engine: 'everything', status: 'warming_up', rows: [], coverage: { drive, state: 'loading' },
       notice: 'Everything was started and is still loading its index. Nothing was searched. Repeat this search shortly, or set path_filter to one folder.' };
     const { rows, complete } = await scanFolder(pathFilter, pattern, kind, limit, signal);
     return { engine: 'folder_scan', rows, partial: !complete, coverage: { drive, state: 'loading', folder: pathFilter, complete },
