@@ -24,13 +24,16 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
 WizardStyle=modern
 ; Half the size of zip/1. Uploading the installer takes far longer than compressing it.
-; The dictionary must span Setup and the update helper (70 MB each), which are nearly identical and so stored about once.
+; Small blocks are compressed in parallel: 13 seconds instead of 37, for 5% more size.
 Compression=lzma2/fast
 SolidCompression=yes
 LZMAUseSeparateProcess=yes
-LZMADictionarySize=81920
-LZMANumBlockThreads=4
+LZMADictionarySize=4096
+LZMABlockSize=8192
+LZMANumBlockThreads=10
 CloseApplications=yes
+; Preflight stops the Nexus processes and ReleaseFileLock moves locked libraries aside, so only programs are checked for other users.
+CloseApplicationsFilter=*.exe
 SetupLogging=yes
 
 [Tasks]
@@ -40,13 +43,24 @@ Name: "optionalsearch"; Description: "Install UFFS search service (may request a
 
 [Files]
 ; First, so Setup can extract its helper without unpacking everything before it.
+Source: "{#PayloadDir}\payload.sha256"; Flags: dontcopy
 Source: "{#PayloadDir}\Nexus.Setup.exe"; Flags: dontcopy
-Source: "{#PayloadDir}\Nexus.UpdateHelper.exe"; DestDir: "{app}"; Flags: ignoreversion restartreplace; BeforeInstall: ReleaseFileLock
-Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs restartreplace; Excludes: "desktop,installer,.git*,\Nexus.UpdateHelper.exe"; BeforeInstall: ReleaseFileLock
+; The windowless update helper is Setup with one changed header field. Both come from the copy that is already unpacked.
+Source: "{tmp}\Nexus.Setup.exe"; DestDir: "{app}"; Flags: external ignoreversion; Check: NeedsFile; BeforeInstall: ReleaseFileLock
+Source: "{tmp}\Nexus.Setup.exe"; DestDir: "{app}"; DestName: "Nexus.UpdateHelper.exe"; Flags: external ignoreversion; Check: NeedsFile; BeforeInstall: ReleaseFileLock; AfterInstall: MakeWindowless
+; An update skips files that did not change. Each group is compressed on its own, so an unchanged group is not even unpacked.
+Source: "{#PayloadDir}\*.dll"; DestDir: "{app}"; Excludes: "Nexus.*"; Flags: ignoreversion restartreplace solidbreak; Check: NeedsFile; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\runtime\*"; DestDir: "{app}\runtime"; Flags: ignoreversion recursesubdirs restartreplace solidbreak; Check: NeedsFile; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\jev-use\node_modules\*"; DestDir: "{app}\jev-use\node_modules"; Flags: ignoreversion recursesubdirs restartreplace solidbreak; Check: NeedsFile; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\Nexus.*.dll"; DestDir: "{app}"; Flags: ignoreversion restartreplace solidbreak; Check: NeedsFile; BeforeInstall: ReleaseFileLock
+Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs restartreplace; Excludes: "\desktop,\installer,\.git*,\*.dll,\runtime,\jev-use\node_modules,\Nexus.Setup.exe,\Nexus.UpdateHelper.exe"; Check: NeedsFile; BeforeInstall: ReleaseFileLock
 
 [InstallDelete]
 Type: files; Name: "{app}\monitor.html"
 Type: files; Name: "{app}\.monitor-session"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{app}\jev-use\node_modules"
 
 [Icons]
 Name: "{group}\Nexus Harness"; Filename: "{app}\Nexus.Desktop.exe"; WorkingDir: "{app}"; AppUserModelID: "Nexus.Harness"; AppUserModelToastActivatorCLSID: "E62E3398-958A-4A2A-8D4A-DA27675F96AC"
@@ -64,7 +78,34 @@ Root: HKCU; Subkey: "Software\Classes\nexus-harness\shell\open\command"; ValueTy
 Filename: "{app}\Nexus.Desktop.exe"; Description: "Open Nexus Harness"; Flags: nowait postinstall skipifsilent; Check: SetupCompleted
 
 [Code]
-var Provisioned: Boolean;
+var
+  Provisioned: Boolean;
+  Unchanged: TStringList;
+
+function NeedsFile: Boolean;
+var Name: String; Index: Integer;
+begin
+  Result := True;
+  if Unchanged = nil then Exit;
+  Name := CurrentFileName;
+  if CompareText(Copy(Name, 1, 6), '{app}\') <> 0 then Exit;
+  Result := not Unchanged.Find(Copy(Name, 7, Length(Name)), Index);
+end;
+
+// Without the list, for example when it cannot be made, every file is written.
+procedure FindUnchangedFiles;
+var ResultCode: Integer; ListFile: String;
+begin
+  ExtractTemporaryFile('payload.sha256');
+  ListFile := ExpandConstant('{tmp}\nexus-unchanged.txt');
+  if Exec(ExpandConstant('{tmp}\Nexus.Setup.exe'), 'compare "' + ExpandConstant('{app}') + '" "' + ExpandConstant('{tmp}\payload.sha256') + '" "' + ListFile + '"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then begin
+    Unchanged := TStringList.Create;
+    Unchanged.LoadFromFile(ListFile);
+    Unchanged.Sorted := True;
+    Log(IntToStr(Unchanged.Count) + ' files did not change.');
+  end else Log('Unchanged files were not determined; installing all files.');
+end;
 
 function SetupCompleted: Boolean;
 begin
@@ -87,6 +128,13 @@ begin
     if not DeleteFile(Target) then
       RenameFile(Target, Backup);
   end;
+end;
+
+procedure MakeWindowless;
+var ResultCode: Integer;
+begin
+  if not Exec(ExpandConstant('{tmp}\Nexus.Setup.exe'), 'windowless "' + ExpandConstant(CurrentFileName) + '"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then
+    RaiseException('The windowless update helper could not be made.');
 end;
 
 // A copied application is not a successful installation until setup passes.
@@ -152,6 +200,7 @@ begin
     if not Exec(ExpandConstant('{tmp}\Nexus.Setup.exe'), Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then RaiseException('Nexus installation preflight could not start.');
     if ResultCode <> 0 then RaiseException('Nexus installation preflight failed. Check setup.log.');
     WizardForm.StatusLabel.Caption := 'Installing Nexus files...';
+    FindUnchangedFiles;
     Log('Nexus file deployment started.');
   end;
   if CurStep = ssPostInstall then begin

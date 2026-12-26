@@ -34,6 +34,7 @@ internal static class RecoverySelfTest
             Require(File.ReadAllText(Path.Combine(root, "secrets", "key.txt")) == "updated private fixture", "private data preserved");
             Require(File.ReadAllText(Path.Combine(root, "unrelated.txt")) == "new user data", "unrelated file preserved");
 
+            TestReuse(snapshot, root, store);
             TestRecoveryOutcome(snapshot, root);
             TestCorruption(snapshot, root);
             TestRetention(store, snapshot);
@@ -55,6 +56,25 @@ internal static class RecoverySelfTest
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             File.WriteAllText(file, name == "VERSION" ? "1.18.4" : "fixture " + name);
         }
+    }
+
+    private static void TestReuse(string snapshot, string root, string store)
+    {
+        // The older snapshot is damaged: the next one must hold the installed file, and both stay independent of the installation.
+        var old = Path.Combine(snapshot, "payload", "payload.mjs");
+        var original = File.ReadAllText(old);
+        File.WriteAllText(old, new string('x', original.Length));
+        var next = RecoverySnapshot.Capture(root, "1.18.4", store, null);
+        Require(RecoverySnapshot.Load(next, root).MatchesPayload(root), "damaged snapshot file is not reused");
+        File.WriteAllText(old, original);
+        Directory.Delete(next, true);
+        next = RecoverySnapshot.Capture(root, "1.18.4", store, null);
+        File.WriteAllText(Path.Combine(root, "payload.mjs"), "changed by an update");
+        RecoverySnapshot.Load(next, root);
+        RecoverySnapshot.Load(snapshot, root);
+        Directory.Delete(next, true);
+        RecoverySnapshot.Load(snapshot, root).RestoreFiles(snapshot);
+        Require(File.ReadAllText(Path.Combine(root, "payload.mjs")) == original, "reused snapshot restores the installed file");
     }
 
     private static void TestRecoveryOutcome(string snapshot, string root)

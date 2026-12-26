@@ -23,6 +23,7 @@ internal static class SelfTest
         TestSkillInstall();
         TestRestartIdentity();
         CuaSetup.SelfTest();
+        PayloadManifest.SelfTest();
         RecoverySelfTest.Run();
         AutoUpdaterSelfTest.Run();
         using var process = Process.GetCurrentProcess();

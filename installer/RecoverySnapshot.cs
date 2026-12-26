@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -33,14 +36,21 @@ internal sealed record RecoverySnapshot(string Root, string Version, DateTimeOff
             throw new IOException("Not enough free space for the previous Nexus installation.");
         try
         {
-            var hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in files)
+            var previous = Latest(store, root);
+            var copied = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            Each(files, file =>
             {
                 var relative = Path.GetRelativePath(root, file);
                 var destination = Path.Combine(partial, "payload", relative);
-                Copy(Resolve(root, relative), destination);
-                hashes.Add(relative, Hash(destination));
-            }
+                var source = Resolve(root, relative);
+                if (previous is null || !Reuse(previous.Value, relative, source, destination, out var hash))
+                {
+                    Copy(source, destination);
+                    hash = Hash(destination);
+                }
+                copied[relative] = hash;
+            });
+            var hashes = new Dictionary<string, string>(copied, StringComparer.OrdinalIgnoreCase);
             var receipt = new RecoverySnapshot(root, version, DateTimeOffset.UtcNow, hashes, hive, hive is null ? null : ReadRegistry(hive));
             File.WriteAllText(Path.Combine(partial, "manifest.json"), JsonSerializer.Serialize(receipt));
             receipt.VerifyRequired(Path.Combine(partial, "payload"));
@@ -49,6 +59,42 @@ internal sealed record RecoverySnapshot(string Root, string Version, DateTimeOff
         }
         finally { if (Directory.Exists(partial)) Directory.Delete(partial, true); }
     }
+
+    private static (string Payload, Dictionary<string, string> Hashes)? Latest(string store, string root)
+    {
+        if (!Directory.Exists(store)) return null;
+        foreach (var directory in Directory.EnumerateDirectories(store, "snapshot-*", Entries)
+            .Where(d => !d.EndsWith(".partial", StringComparison.Ordinal)).OrderByDescending(d => Directory.GetCreationTimeUtc(d)))
+        {
+            try
+            {
+                var receipt = JsonSerializer.Deserialize<RecoverySnapshot>(File.ReadAllText(Path.Combine(directory, "manifest.json")));
+                if (receipt?.Hashes is { } hashes && root.Equals(receipt.Root, StringComparison.OrdinalIgnoreCase))
+                    return (Path.Combine(directory, "payload"), new(hashes, StringComparer.OrdinalIgnoreCase));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
+        }
+        return null;
+    }
+
+    // Most files do not change between versions. Snapshots are never edited, so an equal file of the last one is linked, not copied.
+    // The linked file is read back like a copied one, so a damaged snapshot is never carried forward.
+    private static bool Reuse((string Payload, Dictionary<string, string> Hashes) previous, string relative, string source, string destination, out string hash)
+    {
+        hash = "";
+        if (!previous.Hashes.TryGetValue(relative, out var expected)) return false;
+        var saved = new FileInfo(Path.Combine(previous.Payload, relative));
+        if (!saved.Exists || saved.Length != new FileInfo(source).Length || Hash(source) != expected) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        if (!CreateHardLinkW(destination, saved.FullName, IntPtr.Zero)) return false;
+        if ((hash = Hash(destination)) == expected) return true;
+        File.Delete(destination);
+        return false;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CreateHardLinkW(string link, string existing, IntPtr security);
 
     internal static RecoverySnapshot Load(string snapshot, string root)
     {
@@ -73,16 +119,28 @@ internal sealed record RecoverySnapshot(string Root, string Version, DateTimeOff
             throw new InvalidDataException("Recovery version does not match its receipt.");
     }
 
-    internal bool MatchesPayload(string directory) => Hashes.All(entry =>
+    internal bool MatchesPayload(string directory)
     {
-        var file = Resolve(directory, entry.Key);
-        return File.Exists(file) && Hash(file) == entry.Value;
-    });
+        var matches = true;
+        Each(Hashes, entry =>
+        {
+            if (!Volatile.Read(ref matches)) return;
+            var file = Resolve(directory, entry.Key);
+            if (!File.Exists(file) || Hash(file) != entry.Value) Volatile.Write(ref matches, false);
+        });
+        return matches;
+    }
+
+    // Windows scans every file that is opened, so one file at a time is slow. The first failure is reported as itself.
+    private static void Each<T>(IEnumerable<T> items, Action<T> action)
+    {
+        try { Parallel.ForEach(items, new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 8) }, action); }
+        catch (AggregateException error) { ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw(); }
+    }
 
     internal void RestoreFiles(string snapshot)
     {
-        foreach (var relative in Hashes.Keys)
-            Copy(Resolve(Path.Combine(snapshot, "payload"), relative), Resolve(Root, relative));
+        Each(Hashes.Keys, relative => Copy(Resolve(Path.Combine(snapshot, "payload"), relative), Resolve(Root, relative)));
         if (!MatchesPayload(Root)) throw new InvalidDataException("Restored payload checksum mismatch.");
     }
 

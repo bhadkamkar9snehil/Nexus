@@ -28,3 +28,4 @@ tests/**/obj/
 /tools/complexity/obj/
 
 /Nexus.UpdateHelper.exe
+jev-use/packed_modules/

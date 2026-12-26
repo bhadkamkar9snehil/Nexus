@@ -2,6 +2,8 @@
 param([switch]$Regression)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+. (Join-Path $root 'Node-Modules.ps1')
+. (Join-Path $root 'Build-Steps.ps1')
 $evidence = Join-Path $root 'ci-evidence'
 New-Item -ItemType Directory -Path $evidence -Force | Out-Null
 $summaryFile = Join-Path $evidence 'validation.json'
@@ -36,28 +38,21 @@ function Invoke-ValidationStep([string]$name, [scriptblock]$operation) {
 
 try {
     Invoke-ValidationStep 'npm-restore' {
-        Push-Location (Join-Path $root 'jev-use')
-        try {
-            & npm.cmd ci --ignore-scripts --prefer-offline --no-audit --no-fund
-            if ($LASTEXITCODE -ne 0) { throw 'npm dependency restore failed' }
-        } finally { Pop-Location }
+        Restore-NodeModules (Join-Path $root 'jev-use')
     }
-    Invoke-ValidationStep 'complexity-audit' {
+    # These checks do not depend on each other. Each still reports its own result.
+    Invoke-ValidationStep 'complexity-package-and-cua-checks' {
         & git fetch --no-tags origin $env:CI_DEFAULT_BRANCH
         if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch complexity baseline' }
         $baseline = & git merge-base HEAD FETCH_HEAD
         if ($LASTEXITCODE -ne 0 -or -not $baseline) { throw 'Cannot resolve complexity baseline' }
-        & node (Join-Path $root 'tools/complexity/audit.mjs') --ref HEAD --base $baseline --gate
-        if ($LASTEXITCODE -ne 0) { throw 'Complexity audit failed; inspect the job trace' }
-    }
-    Invoke-ValidationStep 'package-check' {
         $packageArgs=@();if($Regression){$packageArgs+= '-Regression'}
-        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Test-Package.ps1') @packageArgs
-        if ($LASTEXITCODE -ne 0) { throw 'Package check failed' }
-    }
-    Invoke-ValidationStep 'cua-contract' {
-        . (Join-Path $root 'Cua-Driver.ps1')
-        Assert-PinnedCuaWorks $root
+        Wait-BuildStep @(
+            Start-BuildStep 'Complexity audit' 'node.exe' @((Join-Path $root 'tools/complexity/audit.mjs'), '--ref', 'HEAD', '--base', $baseline, '--gate')
+            Start-BuildStep 'Package check' (Join-Path $root 'Test-Package.ps1') $packageArgs
+            Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root)
+            Start-BuildStep 'Packed libraries' 'node.exe' @((Join-Path $root 'jev-use/pack-modules.mjs'))
+        )
     }
     Invoke-ValidationStep 'mcp-tool-call' {
         $requestFile = Join-Path $evidence 'mcp-smoke-input.json'

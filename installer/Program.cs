@@ -38,8 +38,10 @@ internal static partial class Program
             {
                 await TimedAsync("Package verification", () => { ValidatePackage(root); return Task.CompletedTask; });
                 if (operation == "repair") await monitor.TakeOverAsync(stopClients: false);
-                await TimedAsync("Monitor provisioning", monitor.ProvisionAsync);
-                await TimedAsync("Optional configuration", () => ConfigureOptionalAsync(root, args));
+                // Optional configuration does not use the monitor. A failed monitor still fails setup.
+                var optional = TimedAsync("Optional configuration", () => ConfigureOptionalAsync(root, args));
+                try { await TimedAsync("Monitor provisioning", monitor.ProvisionAsync); }
+                finally { await optional; }
                 await TimedAsync("Artifact cleanup", () => { CleanupUpdateArtifacts(root); return Task.CompletedTask; });
                 Log("Nexus setup completed. Managed monitor verified.");
             }
@@ -72,6 +74,10 @@ internal static partial class Program
                 await InstallSourceAsync(SetupPath.Normalize(sourceRoot), sourceOptions);
                 return 0;
             case ["auto-update", .. var options]: return await AutoUpdater.RunAsync(options, Logs);
+            case ["windowless", var program]: MarkWindowless(program); return 0;
+            case ["compare", var installedRoot, var manifest, var output]:
+                PayloadManifest.Compare(SetupPath.Normalize(installedRoot), manifest, output);
+                return 0;
             case ["monitor-run"]: return await MonitorSupervisor.RunAsync(AppContext.BaseDirectory);
             case ["source-helper", var helperRoot]:
                 await EnsureSourceHelperAsync(SetupPath.Normalize(helperRoot));
@@ -106,6 +112,21 @@ internal static partial class Program
         }
     }
 
+    /// <summary>Changes the program header from console to windowless. The scheduled helper is Setup with this one change.</summary>
+    internal static void MarkWindowless(string program)
+    {
+        using var file = new FileStream(program, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var reader = new BinaryReader(file);
+        file.Position = 0x3c;
+        var header = reader.ReadInt32();
+        file.Position = header;
+        if (reader.ReadUInt32() != 0x4550) throw new InvalidDataException("Not a Windows program.");
+        file.Position = header + 24 + 68;
+        if (reader.ReadUInt16() is not (2 or 3)) throw new InvalidDataException("Unexpected program type.");
+        file.Position = header + 24 + 68;
+        file.Write([2, 0]);
+    }
+
     private static string ReadKey()
     {
         if (Console.IsInputRedirected) return Console.ReadLine() ?? "";
@@ -127,15 +148,21 @@ internal static partial class Program
         if (!File.Exists(Path.Combine(root, "Nexus.UpdateHelper.exe")))
             throw new InvalidDataException("The windowless update helper is missing. Download a fresh installer.");
         var runtime = Path.Combine(root, "runtime");
+        // An older layout without the list is still valid for repair.
+        var payload = Path.Combine(root, PayloadManifest.FileName);
+        if (File.Exists(payload) && PayloadManifest.Read(payload).Keys.FirstOrDefault(name => !File.Exists(Path.Combine(root, name))) is { } missing)
+            throw new InvalidDataException($"Installed file is missing: {missing}. Download a fresh installer.");
         var hashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var checks = new List<(string File, string? Hash)>();
         using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(runtime, "SHA256.json")));
         foreach (var entry in manifest.RootElement.EnumerateArray())
         {
             var name = entry.GetProperty("name").GetString();
             if (string.IsNullOrWhiteSpace(name) || name != Path.GetFileName(name) || name is "." or ".." || !hashes.Add(name))
                 throw new InvalidDataException("Invalid or duplicate runtime manifest entry.");
-            VerifyHash(Path.Combine(runtime, name), entry.GetProperty("sha256").GetString());
+            checks.Add((Path.Combine(runtime, name), entry.GetProperty("sha256").GetString()));
         }
+        Task.WhenAll(checks.Select(check => Task.Run(() => VerifyHash(check.File, check.Hash)))).GetAwaiter().GetResult();
         foreach (var name in new[] { "node.exe", "cua-driver.exe", "uffs.exe", "uffsd.exe", "uffs-broker.exe", "rg.exe" })
             if (!hashes.Contains(name)) throw new InvalidDataException($"Missing checksum for bundled component {name}.");
         var package = Path.Combine(root, "jev-use");
@@ -207,9 +234,9 @@ internal static partial class Program
             });
         if (args.Contains("--search"))
             await Optional("UFFS search service", () => InstallBrokerAsync(() => Path.Combine(runtime, "uffs-broker.exe")));
-        await Optional("Cua Driver sign-in startup", () => CuaSetup.EnsureServiceAsync(Path.Combine(runtime, "cua-driver.exe")));
-
-        await RegisterAgentsAsync(root, Path.Combine(runtime, "node.exe"), Path.Combine(runtime, "cua-driver.exe"), Optional);
+        await Task.WhenAll(
+            Optional("Cua Driver sign-in startup", () => CuaSetup.EnsureServiceAsync(Path.Combine(runtime, "cua-driver.exe"))),
+            RegisterAgentsAsync(root, Path.Combine(runtime, "node.exe"), Path.Combine(runtime, "cua-driver.exe"), Optional));
         foreach (var agent in new[] { "agents", "codex", "claude" })
             await Optional($"{agent} skill", () => { InstallSkill(root, agent, update: true); return Task.CompletedTask; });
         var warningsFile = Path.Combine(Logs, "setup-warnings.json");
@@ -231,7 +258,7 @@ internal static partial class Program
             catch (Exception error)
             {
                 var message = $"{label} is not ready: {error.Message}";
-                warnings.Add(message);
+                lock (warnings) warnings.Add(message);
                 Log(message);
             }
         }
@@ -239,19 +266,23 @@ internal static partial class Program
 
     private static async Task RegisterAgentsAsync(string root, string node, string driver, Func<string, Func<Task>, Task> optional)
     {
-        foreach (var agent in new[] { "codex", "claude" })
+        await Task.WhenAll(new[] { "codex", "claude" }.Select(async agent =>
         {
             var tool = FindAgent(agent) ?? (agent == "codex" ? FindAppCodex(Local) : null);
             if (tool is not null) await optional($"{agent} MCP registration", async () =>
             {
                 if (agent == "claude") await optional("Claude Code hooks", async () =>
                     { await Require(node, [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
+                // Reading is safe at the same time. Changes to an agent's settings file stay one after another.
+                var reads = new[] { "shared_jev", "shared_cua" }.ToDictionary(name => name, name =>
+                    agent == "claude" && ReadClaudeRegistration(name) is { } saved ? Task.FromResult((ExitCode: 0, Output: saved)) : Run(tool, ["mcp", "get", name]));
+                await Task.WhenAll(reads.Values);
                 foreach (var (name, command) in new (string Name, string[] Command)[] {
                     ("shared_jev", [node, Path.Combine(root, "jev-use", "start.mjs")]),
                     ("shared_cua", [driver, .. CuaSetup.AgentArguments])
                 })
                 {
-                    var existing = await Run(tool, ["mcp", "get", name]);
+                    var existing = await reads[name];
                     if (existing.ExitCode == 0)
                     {
                         if (name != "shared_cua" || !CuaSetup.IsPipeRegistration(existing.Output)) continue;
@@ -261,7 +292,20 @@ internal static partial class Program
                     await Require(tool, [.. prefix, .. command]);
                 }
             });
+        }));
+    }
+
+    /// <summary>The user's saved Claude entry. The command line would also start the server to test it, which takes seconds.</summary>
+    private static string? ReadClaudeRegistration(string name)
+    {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR"))) return null;
+        try
+        {
+            using var settings = JsonDocument.Parse(File.ReadAllText(Path.Combine(Profile, ".claude.json")));
+            var entry = settings.RootElement.GetProperty("mcpServers").GetProperty(name);
+            return "Args: " + string.Join(" ", entry.GetProperty("args").EnumerateArray().Select(value => value.GetString()));
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException) { return null; }
     }
 
     private static async Task InstallBrokerAsync(Func<string> executable)

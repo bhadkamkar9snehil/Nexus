@@ -9,6 +9,8 @@
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <ApplicationIcon>Assets\Nexus.ico</ApplicationIcon>
+    <!-- Nexus is in English; the framework's other languages added 13 folders. -->
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../installer/UpdateState.cs" Link="UpdateState.cs" />

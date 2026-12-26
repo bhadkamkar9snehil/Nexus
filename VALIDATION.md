@@ -1,5 +1,18 @@
 # Validation and acceptance
 
+## Fast updates and builds: 2026-12-26
+
+Measured on the desktop runner (Ryzen 5 2600, NVMe, Windows Defender on).
+
+| Step | 1.41.1 | Now |
+| --- | --- | --- |
+| Files in the package | about 10,600 | 1,121 |
+| Update, from saving the old version to verified monitor | 5 min 10 s | 16 to 24 s when few files changed; 48 s when every file was rewritten |
+| Full installer build, without upload | 82 s | under 40 s |
+| Merge check | 39 s | 19 s |
+
+The first update from an older version still saves its thousands of files and removes them once. After the timed updates, every installed file matched `payload.sha256`, the managed monitor was healthy and setup reported no warnings. The self-tests cover unchanged-file detection, removal of old files, keeping user files, refusal of paths outside the installation, and a damaged saved version that must not be reused. The headless suite ran against the packed libraries. A rollback after a real failed installation was not exercised.
+
 ## Terminal retention for issue #90
 
 The Windows regression test fills an isolated registry with recent records, starts a real CMD process through Nexus, and checks that only the oldest completed record is moved to the archive and its output is preserved. A newer completed record and the active record's output remain accessible.
