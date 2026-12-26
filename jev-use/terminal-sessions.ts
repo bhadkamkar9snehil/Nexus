@@ -119,9 +119,23 @@ async function snapshot(session: SessionState, offset: number, length: number, c
 async function waitForUpdate(id: string, offset: number, timeout: number) {
   const deadline = Date.now() + timeout;
   let session = await stateById(id);
+  const log = join(workDir(id), 'output.log');
+  let checked: string | undefined;
   while (Date.now() < deadline && live(session)) {
-    const page = await snapshot(session, offset, 1);
-    if (page.total_lines > offset) break;
+    // The worker appends or replaces the log. Cache only successful checks within this wait.
+    const info = await stat(log).catch(() => undefined);
+    const key = info && [info.ino, info.size, info.mtimeMs, session.evicted_lines].join(':');
+    if (!key || key !== checked) {
+      const raw = await readFile(log, 'utf8').catch(() => undefined);
+      if (raw !== undefined) {
+        let total = session.evicted_lines || 0;
+        if (raw && !/[\r\n]$/.test(raw)) total++;
+        const breaks = /\r\n|\n|\r/g;
+        while (total <= offset && breaks.test(raw)) total++;
+        if (total > offset) break;
+        checked = key;
+      }
+    }
     await delay(80);
     session = await stateById(id);
   }
