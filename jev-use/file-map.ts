@@ -172,6 +172,20 @@ function treemapHtml(rows: { path: string; size: number; modified: number; proje
   return readFileSync(join(import.meta.dirname, 'file-map-treemap.html'), 'utf8').replace('__DATA__', () => JSON.stringify(data));
 }
 
+function writeRows<T>(path: string, rows: T[], format: (row: T) => string, header = '') {
+  const fd = openSync(path, 'w');
+  try {
+    if (header) writeFileSync(fd, header);
+    const batch = 1024;
+    for (let i = 0; i < rows.length; i += batch) {
+      const block = rows.slice(i, i + batch).map(format).join('\n');
+      writeFileSync(fd, i ? '\n' + block : block);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export async function mapFiles(opts: { action: 'build' | 'view'; roots: string[]; outDir: string; limitUnits?: number; open: boolean }, addUsage: (u: unknown) => void) {
   const started = Date.now();
   const home = homedir();
@@ -218,8 +232,8 @@ export async function mapFiles(opts: { action: 'build' | 'view'; roots: string[]
     writeFileSync(ovPath, JSON.stringify(ov, null, 1));
     for (const r of rows) { const p = ov[unitOf(r.path, home).key]; if (p && p !== r.project) { r.project = p; r.confidence = 1; overridden++; } }
   }
-  writeFileSync(jsonl, rows.map(r => JSON.stringify(r)).join('\n'));
-  writeFileSync(join(opts.outDir, 'map.csv'), 'path,bytes,modified,project,confidence\n' + rows.map(r => `"${r.path.replace(/"/g, '""')}",${r.size},${new Date(r.modified).toISOString().slice(0, 10)},${r.project},${r.confidence.toFixed(2)}`).join('\n'));
+  writeRows(jsonl, rows, r => JSON.stringify(r));
+  writeRows(join(opts.outDir, 'map.csv'), rows, r => `"${r.path.replace(/"/g, '""')}",${r.size},${new Date(r.modified).toISOString().slice(0, 10)},${r.project},${r.confidence.toFixed(2)}`, 'path,bytes,modified,project,confidence\n');
   writeFileSync(join(opts.outDir, 'review.html'), reviewHtml(rows, home, ov));
   for (const r of rows) { const s = (summary[r.project] ??= { files: 0, gb: 0 }); s.files++; s.gb += r.size / 2 ** 30; }
   summary = Object.fromEntries(Object.entries(summary).sort((a, b) => b[1].gb - a[1].gb).map(([k, v]) => [k, { files: v.files, gb: +v.gb.toFixed(2) }]));
