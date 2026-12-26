@@ -1,8 +1,9 @@
 // map_files tool: index list -> units (folders / loose files) -> content samples -> Jev project choice -> map + treemap.
 // Read-only: never moves, renames or deletes files.
+import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, fstatSync, readdirSync, statSync } from 'node:fs';
+import { closeSync, renameSync, rmSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, fstatSync, readdirSync, statSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { join, extname } from 'node:path';
@@ -173,7 +174,18 @@ function treemapHtml(rows: { path: string; size: number; modified: number; proje
 }
 
 function writeRows<T>(path: string, rows: T[], format: (row: T) => string, header = '') {
-  const fd = openSync(path, 'w');
+  const temporary = path + '.' + randomUUID() + '.tmp';
+  const fd = openSync(temporary, 'wx');
+  try {
+    writeBlocks(fd, rows, format, header);
+    renameSync(temporary, path);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw error;
+  }
+}
+
+function writeBlocks<T>(fd: number, rows: T[], format: (row: T) => string, header: string) {
   try {
     if (header) writeFileSync(fd, header);
     const batch = 1024;
