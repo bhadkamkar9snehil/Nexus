@@ -1,5 +1,5 @@
 // JSON API behind the Peers page of the monitor UI (loopback only, same-origin requests with an X-Nexus header).
-import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, runTailscale, tailnet } from './peers-auto.mjs';
+import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, recentTailscale, runTailscale, tailnet } from './peers-auto.mjs';
 import {consumerConfig,consumerList,consumptionView,remoteHistory,resolveConsumption,storageHealth,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from './peer-message-store.mjs';
 import { compactMailbox, listPeers, loadMailboxSettings, mailboxStats, mailboxSummary, markRead, readMailbox, removePeer, saveMailboxSettings, selfName, sendMessage, setPeer } from './peers.mjs';
 import { loadResponderConfig, saveResponderConfig, runFleetProfile } from './agent-responder.mjs';
@@ -51,7 +51,8 @@ const routes = new Map([
   ['POST /api/fleet/config', async ({ root, body }) => ({status:200,json:await saveFleet(root,body)})],
   ['POST /api/fleet/preview', async ({ root, body, fetcher }) => ({status:200,json:await previewFleetJob(root,body,{fetcher})})],
   ['POST /api/fleet/dispatch', async ({ root, body, fetcher }) => ({status:200,json:await dispatchFleetJob(root,body,{execute:runFleetProfile,fetcher})})],
-  ['GET /api/peers', async ({ root, url, body, run, fetcher }) => {
+  ['GET /api/peers', async ({ root, url, body, run: live, fetcher }) => {
+    const run = live === runTailscale ? recentTailscale : live;
     const net = await tailnet(run);
     const peers = await Promise.all((await listPeers(root)).map(async p => {
       const ip = new URL(p.url).hostname;

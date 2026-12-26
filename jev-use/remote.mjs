@@ -64,8 +64,10 @@ const withDevice = tool => ({ ...tool, inputSchema: { ...tool.inputSchema, prope
 const text = (value, isError = false) => ({ isError, content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 
 async function pick(requested) {
-  if (requested) return String(requested).toLowerCase();
-  if (!devices.length) await refresh();
+  const name = requested && String(requested).toLowerCase();
+  // A computer that was asleep or unreachable during the last look is paired now, without the agent having to ask.
+  if (name ? !(await listPeers(root)).some(p => p.name === name && p.paired) : !devices.some(d => d.remote_tools)) await refresh();
+  if (name) return name;
   const ready = devices.filter(d => d.remote_tools).map(d => d.device);
   if (ready.length === 1) return ready[0];
   throw new Error(ready.length ? 'Set device to one of: ' + ready.join(', ') : 'No computer accepts remote tools now. Call list_devices for the reason.');

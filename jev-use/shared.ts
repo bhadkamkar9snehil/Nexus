@@ -1,15 +1,17 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
+import { setFlagsFromString } from 'node:v8';
 import { randomUUID } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { McpServer, ProtocolError } from '@modelcontextprotocol/server';
 import {createFiles,FILES,filesCapability} from './files-extension.js';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { loadSkills } from '@modelcontextprotocol/server/ext/skills/node';
+import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
+import { skillFiles } from './skill-files.js';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
 import { attachClaudeChannel, eventInstructions } from './channel.js';
@@ -167,7 +169,7 @@ async function desktopTask(goal: string, app: string, expect: string, text: stri
 // Skills over MCP (io.modelcontextprotocol/skills, SEP-2640): every folder under skills/ is served as an Agent Skill —
 // skills/list, skills/get, resources/read of skill:// files with per-file SHA-256 digests, and resources/directory/read.
 // One catalog serves every connection. A missing or invalid skills folder is reported and the tools still serve.
-const skills = await loadSkills(join(root, 'skills'), { cacheHint: { ttlMs: 300_000, cacheScope: 'public' } })
+const skills = await SkillsExtension.load(skillFiles(join(root, 'skills')), { cacheHint: { ttlMs: 300_000, cacheScope: 'public' } })
   .catch((error: unknown) => { console.error('WARNING: Skills over MCP is unavailable: ' + String(error)); return undefined; });
 const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://shared-harness/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool.';
 
@@ -184,7 +186,7 @@ async function formatToolResult(name:string,output:string,metrics:any,id:string,
     return { content: [{ type: 'text', text: output }] };
 }
 
-const { version } = await currentVersion(root);
+const { version } = await currentVersion(root, { readText: async path => readFileSync(path, 'utf8') });
 
 function createServer(era: 'legacy' | 'modern') {
 const registry = createCoreRegistry();
@@ -202,6 +204,7 @@ server.setRequestHandler('tools/list', async (request,ctx) => {
  return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension)};
 });
 server.setRequestHandler('tools/call', async ({ params },ctx) => {
+ setFlagsFromString('--semi-space-growth-factor=2'); // start.mjs holds it at 1 while loading
  const trace=traceContext(params._meta);
  return withTrace(trace,()=>withToolKey(params.name, async () => {
   const {traceId,parentSpanId,spanId}=trace;

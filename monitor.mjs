@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import {readRunSnapshot} from './run-history.mjs';
 import { execFile } from 'node:child_process';
@@ -27,7 +28,14 @@ const node = process.execPath;
 const port = Number(process.env.NEXUS_MONITOR_PORT || 8769);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid monitor port');
 const origin = `http://127.0.0.1:${port}`;
+const compiled = new URL('./jev-use/dist/inspect.js', import.meta.url);
 async function inspect(tool) {
+  const observe = existsSync(compiled) && !existsSync(join(import.meta.dirname, '.git')) ? (await import(compiled.href)).observations[tool] : undefined;
+  if (observe) {
+    const result = await observe();
+    if (result.status === 'error') throw new Error(tool + ' reported an error');
+    return result;
+  }
   const { stdout } = await execute(node, [join(import.meta.dirname, 'jev-use/cli.mjs'), tool], {
     windowsHide: true, timeout: 40000, maxBuffer: 1024 * 1024, env:{...process.env,HARNESS_MONITOR_OBSERVATION:'1'},
   }).catch(error => {

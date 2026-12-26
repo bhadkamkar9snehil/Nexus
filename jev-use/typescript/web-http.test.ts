@@ -28,8 +28,8 @@ test('IP guard blocks private and non-routable destinations', () => {
   assert.equal(isPublicIp('2606:4700:4700::1111'), true);
 });
 
-test('static extraction preserves headings and links and strips unsafe elements', () => {
-  const parsed = extractStaticHtml(`<html><head><title>Fixture</title>
+test('static extraction preserves headings and links and strips unsafe elements', async () => {
+  const parsed = await extractStaticHtml(`<html><head><title>Fixture</title>
     <meta name="description" content="Test description"></head>
     <body><nav>Not content</nav><main>
     <h1>Title</h1><p>Useful <strong>content</strong>.</p>

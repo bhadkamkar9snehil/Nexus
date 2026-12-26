@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if ($InstallerOnly -and -not $Installer) { throw 'InstallerOnly requires Installer.' }
 function Optimize-ProductionDependencies([string]$stage, [string]$lock) {
     # The compiled monitor has no dependency on the UI build toolchain.
-    # Preserve tsx and its transitive runtime dependencies for the MCP launcher.
+    # Preserve tsx and its transitive runtime dependencies for cli.mjs and source runs.
     Push-Location (Join-Path $stage 'jev-use')
     try {
         $before = @(Get-ChildItem node_modules -File -Recurse -Force)
@@ -14,6 +14,11 @@ function Optimize-ProductionDependencies([string]$stage, [string]$lock) {
         if ((Get-FileHash package-lock.json -Algorithm SHA256).Hash -ne $lock) { throw 'Production pruning changed the locked dependency manifest.' }
     } finally { Pop-Location }
     & (Join-Path $stage 'Test-Runtime.ps1')
+}
+
+function Invoke-NodeBuild([string]$script) {
+    & node $script
+    if ($LASTEXITCODE -ne 0) { throw "Build failed: $script" }
 }
 
 function Build-Installer([string]$stage, [string]$outputDir, [string]$Version) {
@@ -51,9 +56,9 @@ try {
 } finally { Pop-Location }
 Write-Host ('Source staging and dependency restore: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
 $phase.Restart()
-& node (Join-Path $stage 'monitor-ui\build.mjs')
-if ($LASTEXITCODE -ne 0) { throw 'Monitor build failed.' }
-Write-Host ('Monitor assets: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
+Invoke-NodeBuild (Join-Path $stage 'monitor-ui\build.mjs')
+Invoke-NodeBuild (Join-Path $stage 'jev-use\build-server.mjs')
+Write-Host ('Monitor assets and compiled MCP server: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
 $phase.Restart()
 # The Windows CI baseline is also the redistributable Node runtime.
 $nodeVersion = 'v22.22.0'

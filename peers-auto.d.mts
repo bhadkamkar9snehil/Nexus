@@ -1,6 +1,7 @@
 export const PEER_PORT: number;
 type Run = () => Promise<unknown>;
 export function runTailscale(args?: string[]): Promise<unknown>;
+export function recentTailscale(maxAgeMs?: number): Promise<unknown>;
 export function tailnet(run?: Run): Promise<{ self: { name: string; ip: string }; devices: { name: string; ip: string; online: boolean; os?: string; mine: boolean }[] } | null>;
 export function localAddresses(run?: Run): Promise<string[]>;
 export function handleHello(root: string, remoteIp: string, body: unknown, run?: Run): Promise<{ status: number; json: Record<string, unknown> }>;

@@ -1,8 +1,6 @@
 // Runs this computer's Nexus tools for another of the owner's own computers (POST /peer/tools).
 // Access needs all three: the pairing token, a Tailscale address of the same account, and the "Remote tools" switch for that
 // computer (on for the owner's own computers unless turned off). LAN and relay requests are refused: plain HTTP must not carry remote control.
-import { Client } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { join } from 'node:path';
 import { tailnet } from '../peers-auto.mjs';
 import { toolsPeer } from '../peers.mjs';
@@ -27,6 +25,8 @@ function connect(name) {
   const drop = () => { clearTimeout(session.timer); if (sessions.get(name) === session) sessions.delete(name); };
   session.close = async () => { drop(); await (await session.client.catch(() => null))?.close(); };
   session.client = (async () => {
+    // Loaded on the first remote call: the monitor runs all day and most never receive one.
+    const [{ Client }, { StdioClientTransport }] = await Promise.all([import('@modelcontextprotocol/client'), import('@modelcontextprotocol/client/stdio')]);
     const client = new Client({ name: 'nexus-remote:' + name, version: '1.0.0' });
     client.onclose = drop;
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, 'start.mjs')], env: process.env, stderr: 'ignore' }));

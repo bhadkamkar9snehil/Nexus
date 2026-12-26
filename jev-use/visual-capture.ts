@@ -5,8 +5,6 @@ import { mkdir, mkdtemp, readFile, rmdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { Client } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import {traceMeta} from './trace-context.js';
 import { Driver } from './typescript/run.js';
 import { selectWindow } from './window-selection.js';
@@ -27,6 +25,7 @@ export async function captureDesktop(root:string,args:Record<string,any>){
   return withDesktopLock('visual_capture_desktop',async()=>{
     const bundled=join(root,'runtime','cua-driver.exe');
     const executable=existsSync(bundled)?bundled:join(process.env.LOCALAPPDATA??'','Programs','Cua','cua-driver','bin','cua-driver.exe');
+    const [{ Client }, { StdioClientTransport }] = await Promise.all([import('@modelcontextprotocol/client'), import('@modelcontextprotocol/client/stdio')]);
     const client=new Client({name:'shared-jev-visual-capture',version:'1.0.0'});
     const transport=new StdioClientTransport({command:executable,args:['mcp','--socket','\\\\.\\pipe\\cua-driver'],stderr:'ignore'});
     try{

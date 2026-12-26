@@ -18,9 +18,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Terminal worker syntax check failed.' }
     & node --check (Join-Path $PSScriptRoot 'jev-use\chatgpt-bridge.mjs')
     if ($LASTEXITCODE -ne 0) { throw 'ChatGPT MCP bridge syntax check failed.' }
-    foreach ($module in 'remote.mjs', 'remote-host.mjs') {
+    foreach ($module in 'remote.mjs', 'remote-host.mjs', 'start.mjs') {
         & node --check (Join-Path $PSScriptRoot "jev-use\$module")
-        if ($LASTEXITCODE -ne 0) { throw "Remote tools syntax check failed: $module" }
+        if ($LASTEXITCODE -ne 0) { throw "MCP launcher or remote tools syntax check failed: $module" }
     }
     # Add-Type's compiler resolves System.dll from the process working directory first, and an installed copy keeps a .NET Core System.dll in its root.
     [Environment]::CurrentDirectory = $env:TEMP

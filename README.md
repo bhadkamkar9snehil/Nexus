@@ -254,6 +254,8 @@ The shared Cua service uses `\\.\pipe\cua-driver` in the interactive Windows ses
 
 `shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`). Clients that implement it can list, verify and read `shared-harness` straight from the server. The native `skills` command copies the same skill into existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp).
 
+Each connected client has its own always-running `shared_jev` process. Installed copies run a compiled server from `jev-use\dist`, which loads image, HTML, document and MCP client libraries only when a tool needs them. Source checkouts run the TypeScript directly.
+
 ## Desktop app and background runtime
 
 Open **Nexus Harness** from the Windows Start menu. The installed interface opens only in the desktop app. From the harness folder, these commands check or start the background runtime:
@@ -262,6 +264,8 @@ Open **Nexus Harness** from the Windows Start menu. The installed interface open
 .\Nexus.Setup.exe monitor status "$PWD"
 .\Nexus.Setup.exe monitor start "$PWD"
 ```
+
+Closing or minimizing the window keeps Nexus in the notification area. After about 30 seconds hidden, the page is suspended in place and uses no CPU; opening it resumes the same page. Notifications, updates and the background runtime continue while it is hidden.
 
 The Command centre shows recorded calls, their traces, usage by tool and runtime checks. Agents & tools holds the capability catalog. The Command centre reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
 

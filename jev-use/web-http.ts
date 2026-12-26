@@ -3,8 +3,6 @@ import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { createHash } from 'node:crypto';
-import { parseHTML } from 'linkedom';
-import { NodeHtmlMarkdown } from 'node-html-markdown';
 import { browserReadPage } from './browser-read-page.js';
 
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
@@ -144,7 +142,10 @@ function safeLink(value: string, base: string): string {
   } catch { return ''; }
 }
 
-export function extractStaticHtml(html: string, baseUrl: string) {
+const htmlLibraries = () => Promise.all([import('linkedom'), import('node-html-markdown')]);
+
+export async function extractStaticHtml(html: string, baseUrl: string) {
+  const [{ parseHTML }, { NodeHtmlMarkdown }] = await htmlLibraries();
   const document = parseHTML(html).document;
   const root = document.querySelector('main, article, [role="main"]') ?? document.body;
   const fragment = root?.cloneNode(true) as Element | undefined;
@@ -184,6 +185,7 @@ export async function webScrape(input: WebScrapeInput): Promise<string> {
   if (input.browser_session !== undefined && !/^[a-zA-Z0-9_-]{1,40}$/.test(input.browser_session)) throw new Error('Invalid browser_session');
   if (input.browser !== undefined && !['chrome','edge'].includes(input.browser)) throw new Error('Invalid browser');
   let url = validatePublicUrl(input.url);
+  void htmlLibraries().catch(() => {}); // load while the page downloads; extractStaticHtml reports a failure
   let response: Awaited<ReturnType<typeof readHttp>> | undefined;
   let redirects = 0;
   for (;;) {
@@ -203,7 +205,7 @@ export async function webScrape(input: WebScrapeInput): Promise<string> {
   }
   const parsed = String(response.headers['content-type'] ?? '').startsWith('text/plain')
     ? { title: '', description: '', canonical: '', markdown: response.body, text: response.body, html: '', links: [] }
-    : extractStaticHtml(response.body, url.href);
+    : await extractStaticHtml(response.body, url.href);
   const content = format === 'metadata' ? '' : format === 'links' ? JSON.stringify(parsed.links) : parsed[format];
   const requiresBrowser = parsed.markdown.length < 80 && /<script\b/i.test(response.body) &&
     /id=["'](?:root|app|__next)["']|__NEXT_DATA__|window\.__/i.test(response.body);

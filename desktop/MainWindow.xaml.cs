@@ -5,6 +5,7 @@ using System.IO;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Windows;
+using System.Windows.Threading;
 using Microsoft.Web.WebView2.Core;
 
 namespace Nexus.Desktop;
@@ -20,6 +21,9 @@ public partial class MainWindow : Window
     private TrayIconHost? _tray;
     private string _route;
     private bool _messaging;
+    private int _pendingMessages;
+    // A hidden page still renders and polls the monitor. Suspending keeps it exactly as it was and showing it resumes at once.
+    private readonly DispatcherTimer _suspend = new() { Interval = TimeSpan.FromSeconds(30) };
     private bool _exiting;
 
     internal MainWindow(string route)
@@ -28,6 +32,8 @@ public partial class MainWindow : Window
         InitializeComponent();
         _tray = new TrayIconHost(this);
         Loaded += OnLoaded;
+        _suspend.Tick += async (_, _) => await SuspendHiddenPageAsync();
+        IsVisibleChanged += (_, _) => { if (IsVisible) ResumePage(); else _suspend.Start(); };
         StateChanged += (_, _) => { if (WindowState == WindowState.Minimized) Hide(); };
     }
 
@@ -46,6 +52,7 @@ public partial class MainWindow : Window
         if (!string.IsNullOrEmpty(clean))
         {
             _route = clean;
+            ResumePage();
             if (Browser.CoreWebView2 is not null)
                 _ = Browser.CoreWebView2.ExecuteScriptAsync($"window.location.hash = {JsonSerializer.Serialize("#/" + clean)};");
         }
@@ -85,20 +92,49 @@ public partial class MainWindow : Window
             !(origin.Host == "app.nexus.local" || (origin.Host == "127.0.0.1" && origin.Port == 8769))) return;
         using var request = JsonDocument.Parse(e.WebMessageAsJson);
         var type = request.RootElement.TryGetProperty("type", out var t) ? t.GetString() ?? "" : "";
+        _pendingMessages++;
+        try { await ReplyAsync(request.RootElement, type); }
+        finally { _pendingMessages--; }
+    }
+
+    private async Task ReplyAsync(JsonElement request, string type)
+    {
         JsonObject reply;
         if (type == "service.start" && _monitor is not null)
         {
-            var id = request.RootElement.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0;
+            var id = request.TryGetProperty("id", out var idEl) ? idEl.GetInt64() : 0;
             var ok = await _monitor.EnsureRunningAsync();
             reply = new JsonObject { ["id"] = id, ["ok"] = ok, ["message"] = ok ? "Service started." : "Could not start background service." };
         }
         else
         {
             reply = type.StartsWith("updates.", StringComparison.Ordinal) && _updates is not null
-                ? await _updates.HandleAsync(request.RootElement, progress => Browser.CoreWebView2?.PostWebMessageAsJson(progress.ToJsonString()))
-                : await _settings.HandleAsync(request.RootElement);
+                ? await _updates.HandleAsync(request, progress => Browser.CoreWebView2?.PostWebMessageAsJson(progress.ToJsonString()))
+                : await _settings!.HandleAsync(request);
         }
         Browser.CoreWebView2.PostWebMessageAsJson(reply.ToJsonString());
+    }
+
+    private async Task SuspendHiddenPageAsync()
+    {
+        if (IsVisible) { _suspend.Stop(); return; }
+        if (_pendingMessages > 0 || Browser.CoreWebView2 is not { IsSuspended: false } core) return;
+        try
+        {
+            if (!await core.TrySuspendAsync()) return; // for example while a download runs; the timer tries again
+            core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+            _suspend.Stop();
+            if (IsVisible) ResumePage();
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.COMException) { /* the page is closing or was just shown */ }
+    }
+
+    private void ResumePage()
+    {
+        _suspend.Stop();
+        if (Browser.CoreWebView2 is not { } core) return;
+        core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+        if (core.IsSuspended) core.Resume();
     }
 
     // Looks for a new release on start, every 30 minutes, and right away when GitLab pushes a release or main pipeline event.
@@ -127,6 +163,7 @@ public partial class MainWindow : Window
                 {
                     if (await updates.CheckAsync() is { } tag)
                     {
+                        if (Browser.CoreWebView2?.IsSuspended == true) { ResumePage(); _suspend.Start(); }
                         Browser.CoreWebView2?.PostWebMessageAsJson(new JsonObject { ["type"] = "updateAvailable", ["tag"] = tag }.ToJsonString());
                         NexusNotifications.Show("Nexus update available", $"Version {tag.TrimStart('v')} is ready to install.", NexusView.Updates, r => Dispatcher.InvokeAsync(() => OpenRoute(r)));
                     }

@@ -26,10 +26,19 @@ const deviceName = (n) => /^[\w.-]{1,40}$/.test(n.HostName) ? n.HostName.toLower
 export function runTailscale(args = ['status', '--json']) {
   return new Promise((resolve) => {
     execFile(tailscaleExe(), args, { windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
-      if (error) return resolve(null);
-      try { resolve(JSON.parse(stdout)); } catch { resolve(null); }
+      let status = null;
+      if (!error) try { status = JSON.parse(stdout); } catch { /* unreadable: treated as unavailable */ }
+      if (args[0] === 'status') recent = { at: Date.now(), status };
+      resolve(status);
     });
   });
+}
+let recent = { at: 0, status: null };
+let pending;
+/** Latest status for display polling only: each run starts a process, and peer discovery refreshes it every 30 seconds. Trust decisions use runTailscale. */
+export async function recentTailscale(maxAgeMs = 35_000) {
+  if (Date.now() - recent.at < maxAgeMs) return recent.status;
+  return pending ??= runTailscale().finally(() => { pending = undefined; });
 }
 
 /** Online devices of this tailnet, flagged with whether the same account owns them. */

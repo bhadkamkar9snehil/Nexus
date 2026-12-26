@@ -210,3 +210,18 @@ The first Codex desktop restart attempt requested a graceful window close. The w
 ## Consolidated dev branch — 2026-11-29
 
 All existing GitLab branch tips are integrated or explicitly reconciled against their newer implementations. The release gate stays manual. Shared atomic JSON persistence and reported-token accounting replace duplicate implementations; the CI reconciliation and dispatch boundaries remain separate. Complexity gate: zero new/worsened high-CC scopes and zero new cycles. JS/TS total CC 11869 -> 11849; maximum scope 74 -> 70; scopes above 50: 8 -> 7. Source LOC 21940 -> 21963; not a LOC reduction. Production package passed. Focused existing suites: 42 passed, 3 failed, 1 skipped. Both chat-batch failures and the catalog hash mismatch reproduced identically on pre-consolidation e55be4e. No expectations were weakened. These existing defects remain open for their issue scope.
+
+## Idle resource use — 2026-12-26
+
+Measured on one Windows 11 computer with the bundled Node runtime, one client connected and idle, before and after on the same day. The handshake and the 78-tool catalog are byte-identical apart from the version.
+
+| Measurement | Before | After |
+| --- | --- | --- |
+| `shared_jev` private memory per client | 169.5 MB | 36.4 MB |
+| `shared_jev` startup CPU | 2.55 s | 0.61 s |
+| `shared_jev` time to handshake | 1.57 s | 0.52 s |
+| Monitor modules loaded, private memory | 45.2 MB | 22.1 MB |
+
+The server stays running: no idle stop and no wake delay. A hidden desktop window is suspended and stops using CPU, but WebView2 keeps most of its memory. Reopening took about 0.25 seconds. The bundled Cua Driver is third-party and unchanged.
+
+Source tests: 348 run, 340 passed, 7 skipped, 1 failed. The failure (fleet profile persistence) also occurs on the unmodified base commit. The 51 tests that launch the server also passed against the compiled copy.

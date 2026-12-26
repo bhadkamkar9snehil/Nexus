@@ -3,8 +3,7 @@ import process from 'node:process';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-import { Client } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import type { Client as McpClient } from '@modelcontextprotocol/client';
 import {
   hasExecutableCandidate,
   parseVisualRegions,
@@ -107,7 +106,7 @@ export class DriverToolError extends Error {
 
 export class Driver {
   constructor(
-    private readonly client: Client,
+    private readonly client: McpClient,
     private readonly session: string
   ) {}
 
@@ -400,6 +399,7 @@ export function decisionTimingFields(args: {
 async function run(args: Arguments): Promise<Outcome> {
   const token = args.token ?? `jev-${randomUUID().replaceAll('-', '').slice(0, 10)}`;
   const task: Task = new FixtureFormTask(token, args.fixtureUrl, args.maxSteps);
+  const [{ Client }, { StdioClientTransport }] = await Promise.all([import('@modelcontextprotocol/client'), import('@modelcontextprotocol/client/stdio')]);
   const transport = new StdioClientTransport({
     command: process.env.CUA_DRIVER_BIN ?? 'cua-driver',
     args: ['mcp'],
