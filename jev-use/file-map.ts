@@ -12,7 +12,7 @@ import { uffsExecutable, usesEverything } from './find-files.js';
 import { everything, everythingPaths, folderFilter } from './everything.js';
 
 type Row = { path: string; size: number; modified: number };
-type Unit = { unit: string; n: number; bytes: number; ext: Record<string, number>; files: string[]; paths: string[]; loose: boolean };
+type Unit = { unit: string; n: number; bytes: number; ext: Record<string, number>; files: string[]; candidates: Row[]; loose: boolean };
 type Verdict = { project: string; confidence: number };
 
 const SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', '$RECYCLE.BIN', '.gradle', 'bin', 'obj']);
@@ -188,19 +188,18 @@ export async function mapFiles(opts: { action: 'build' | 'view'; roots: string[]
     const unitMap = new Map<string, Unit>();
     for (const f of files) {
       const { key, loose } = unitOf(f.path, home);
-      let u = unitMap.get(key); if (!u) { u = { unit: key, n: 0, bytes: 0, ext: {}, files: [], paths: [], loose }; unitMap.set(key, u); }
+      let u = unitMap.get(key); if (!u) { u = { unit: key, n: 0, bytes: 0, ext: {}, files: [], candidates: [], loose }; unitMap.set(key, u); }
       u.n++; u.bytes += f.size; const e = extname(f.path).toLowerCase(); u.ext[e] = (u.ext[e] ?? 0) + 1;
       if (u.files.length < 10) u.files.push(f.path.split('\\').pop()!);
-      if (u.paths.length < 40) u.paths.push(f.path);
+      if (u.candidates.length < 40) u.candidates.push(f);
     }
     let units = [...unitMap.values()];
     unitCount = units.length;
     if (opts.limitUnits) units = units.slice(0, opts.limitUnits);
-    const sizes = new Map(files.map(f => [f.path, f.size]));
     const samples = new Map<string, string[]>();
     for (const u of units) { // up to 5 content samples per unit, preferring readable types
-      const readable = u.paths.filter(p => TEXT.has(extname(p).toLowerCase()) || OOXML[extname(p).toLowerCase()]).slice(0, 5);
-      samples.set(u.unit, readable.map(p => sample(p, sizes.get(p) ?? 0)).filter(Boolean));
+      const readable = u.candidates.filter(({ path: p }) => TEXT.has(extname(p).toLowerCase()) || OOXML[extname(p).toLowerCase()]).slice(0, 5);
+      samples.set(u.unit, readable.map(f => sample(f.path, f.size)).filter(Boolean));
     }
     const projectsFile = join(opts.outDir, 'projects.json');
     const projects = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')) : DEFAULT_PROJECTS;
