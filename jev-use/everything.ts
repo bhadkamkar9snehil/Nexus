@@ -93,9 +93,11 @@ export async function scanFolder(root: string, pattern: string, kind: Kind, limi
   if (!/^[A-Za-z]:[\\/]+[^\\/]/.test(root)) throw new Error('Folder search needs a folder below the drive root');
   const deadline = Date.now() + budget.ms, wanted = globRegex(pattern), pending = [root], rows: FileRow[] = [];
   let seen = 0, complete = true;
-  while (pending.length) {
+  for (let cursor = 0; cursor < pending.length; cursor++) {
     signal?.throwIfAborted();
-    const folder = pending.shift()!;
+    if (Date.now() > deadline) return { rows, complete: false };
+    const folder = pending[cursor]!;
+    pending[cursor] = ''; // Release the path without moving the rest of the queue.
     const entries = await readdir(folder, { withFileTypes: true }).catch(() => { complete = false; return []; });
     for (const entry of entries) {
       if (++seen > budget.entries || Date.now() > deadline || rows.length > limit) return { rows, complete: false };
