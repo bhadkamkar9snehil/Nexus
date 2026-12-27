@@ -128,6 +128,9 @@ internal static class AutoUpdaterSelfTest
             await File.WriteAllBytesAsync(partial, bytes);
             await UpdateState.DownloadVerifiedAsync((offset, _) => Task.FromResult(Reply([], System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)), file, sha, CancellationToken.None);
             Require(File.ReadAllBytes(file).SequenceEqual(bytes), "already complete partial is verified");
+            UpdateState.DownloadMetrics Remaining(int seconds) => new(1, 2, 1, seconds);
+            Require(UpdateState.TooSlow(TimeSpan.FromSeconds(4), Remaining(60)) && !UpdateState.TooSlow(TimeSpan.FromSeconds(4), Remaining(10)) &&
+                !UpdateState.TooSlow(TimeSpan.FromSeconds(1), Remaining(60)), "only a slow peer is left for the internet source");
             File.Delete(file);
             await File.WriteAllBytesAsync(partial, bytes[..3]);
             try

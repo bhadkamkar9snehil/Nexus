@@ -2,6 +2,7 @@
 import {recentRuns} from './run-history.mjs';
 import {createPatternWatch,ERROR_FIX,PATTERNS,tokens} from './agent-advice.mjs';
 const HOUR=3600_000,STALE_MS=150_000,LARGE_BYTES=40_000,MIN_COMPARE=20;
+const FILE_BYTES=new Set(['nexus_transfer_file','nexus_upload_file','nexus_read_image']); // their size is the file's, not text for the model
 const FAILED_RUN=new Set(['failed','timed_out','lost']);
 const percentile=(sorted,p)=>sorted.length?sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))]:null;
 const rate=(n,all)=>all?Math.round(n/all*1000)/10:null;
@@ -38,7 +39,7 @@ function outcomes(rows,findings,now){
    findings.add('error:'+row.tool+':'+code,row,{calls:1,ms:row.ms??0},{title:row.tool+' failed'+(/^[a-z_]+$/.test(code)&&code!=='unknown'?': '+code.replaceAll('_',' '):''),fix:ERROR_FIX[code]??'The failed answer named the reason. Change the call to match it before repeating it.'});
   }
   if(row.tool==='nexus_run_script'&&FAILED_RUN.has(row.outcome))findings.add('failed_scripts',row,{calls:1,ms:row.ms??0});
-  if(row.responseBytes>LARGE_BYTES)findings.add('large_answers',row,{bytes:row.responseBytes-LARGE_BYTES});
+  if(row.responseBytes>LARGE_BYTES&&!FILE_BYTES.has(row.tool))findings.add('large_answers',row,{bytes:row.responseBytes-LARGE_BYTES});
   if(row.status==='running'&&now-row.started>STALE_MS)findings.add('unfinished',row,{calls:1});
  }
 }

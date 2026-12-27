@@ -1,3 +1,4 @@
+import { setTimeout } from 'node:timers/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
@@ -73,16 +74,28 @@ async function uffsNotReady(options: Options, drive: string): Promise<Found> {
     notice: 'The file index is still loading, so only this folder was searched.' + hint };
 }
 
-/** Starts the UFFS service if it is stopped. A service that loads its saved index never sees later changes (0.6.47), so it always reads the disk. */
-export async function startUffs(timeout = 5000) {
+let refresh: Promise<void> | undefined;
+/** Reads each drive again inside the running service, which keeps answering meanwhile. */
+async function rereadDrives(executable: string) {
+  const { drives = [] } = await readUffsStatus();
+  for (const { letter } of drives as IndexedDrive[]) await execute(executable, ['--daemon', 'load', '--drive', letter, '--no-cache'], { windowsHide: true, timeout: 60_000, cwd: dirname(executable) });
+}
+/**
+ * Starts the UFFS service if it is stopped. It wakes in about 3 seconds from its saved index, but never learns of files created between
+ * that save and the start (0.6.47), so the drives are read again behind the first answers. `refresh` ends when that is done.
+ */
+export async function startUffs() {
   const executable = uffsExecutable(), cold = !await uffsRunning();
-  if (cold) await execute(executable, ['--daemon', 'start', '--no-cache'], { windowsHide: true, timeout, cwd: dirname(executable) }).catch(() => {});
-  return cold;
+  if (cold) {
+    await execute(executable, ['--daemon', 'start'], { windowsHide: true, timeout: 5000, cwd: dirname(executable) }).catch(() => {});
+    refresh = rereadDrives(executable).catch(() => {}).finally(() => { refresh = undefined; });
+  }
+  return { cold, refresh };
 }
 
-async function findWithUffs(options: Options): Promise<Found> {
+async function findWithUffs(options: Options, retried = false): Promise<Found> {
   const executable = uffsExecutable();
-  const cold = await startUffs();
+  const { cold, refresh } = await startUffs();
   const args = ['--search', options.pattern, '--drive', options.drive, '--format', 'json', '--limit', String(options.limit + 1)];
   if (options.kind !== 'any') args.push(options.kind === 'file' ? '--files-only' : '--dirs-only');
   if (options.pathFilter) args.push('--in-path', options.pathFilter);
@@ -104,8 +117,13 @@ async function findWithUffs(options: Options): Promise<Found> {
     if (scanned.length) return { engine: 'folder_scan', rows: scanned, partial: !complete, coverage: { drive: options.drive.toUpperCase(), state: 'stale', folder: options.pathFilter, complete },
       notice: 'The file index does not have this folder yet, so the folder itself was searched.' };
   }
+  if (!rows.length && refresh && !retried && !scannable(options.pathFilter)) {
+    await Promise.race([refresh, setTimeout(options.waitMs ?? 40_000, undefined, { ref: false })]);
+    return findWithUffs(options, true);
+  }
   const index = await readUffsStatus().catch(() => undefined);
-  return { engine: 'uffs', rows, coverage: driveCoverage(options.drive, index?.running ? index.drives : undefined) };
+  return { engine: 'uffs', rows, coverage: driveCoverage(options.drive, index?.running ? index.drives : undefined),
+    ...(refresh ? { notice: 'The index was just started and is being brought up to date. Files created while it was stopped can be missing for about 30 seconds.' } : {}) };
 }
 
 async function findWithEverything(options: Options): Promise<Found> {

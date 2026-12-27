@@ -247,8 +247,8 @@ internal static partial class AutoUpdater
             PruneStaleDownloads(stagedDir, staged, DateTime.UtcNow.AddDays(-7));
             try
             {
-                await UpdateState.DownloadInstallerAsync(latest.Tag, latest.Source, latest.UrlOrPath, staged, latest.Sha256, token);
-                Log(logFile, $"Verified {latest.FileName}");
+                var from = await UpdateState.DownloadInstallerAsync(latest.Tag, latest.Source, latest.UrlOrPath, staged, latest.Sha256, token);
+                Log(logFile, $"Verified {latest.FileName} from {from}");
             }
             catch (Exception error)
             {

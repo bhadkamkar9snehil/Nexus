@@ -272,17 +272,49 @@ internal static class UpdateState
         }
     }
 
-    internal static async Task DownloadInstallerAsync(string tag, string source, string urlOrPath, string file, string checksum,
-        string? token, Action<string, int?, DownloadMetrics?>? progress = null)
+    /// <summary>A peer behind a slow line must not hold up an update that the internet would deliver sooner.</summary>
+    internal static bool TooSlow(TimeSpan elapsed, DownloadMetrics? metrics) => elapsed > TimeSpan.FromSeconds(3) && metrics?.EtaSeconds > 20;
+
+    // Another of the owner's computers may have this exact file. The published checksum decides, not the peer.
+    private static async Task<bool> DownloadFromPeerAsync(string file, string checksum, bool onlyIfFast, Action<string, int?, DownloadMetrics?>? progress)
     {
+        using var slow = new CancellationTokenSource();
+        var receiving = new Stopwatch();
+        void Watch(string stage, int? percent, DownloadMetrics? metrics)
+        {
+            progress?.Invoke(stage, percent, metrics);
+            if (metrics is not null) receiving.Start();
+            if (onlyIfFast && TooSlow(receiving.Elapsed, metrics)) slow.Cancel();
+        }
         try
         {
-            // Another of the owner's computers may already have this exact file. The published checksum decides, not the peer.
-            await DownloadVerifiedAsync((offset, ct) => RequestPeerAsync(Path.GetFileName(file), checksum, offset, ct),
-                file, checksum, CancellationToken.None, progress);
-            return;
+            await DownloadVerifiedAsync((offset, ct) => RequestPeerAsync(Path.GetFileName(file), checksum, offset, ct), file, checksum, slow.Token, Watch);
+            return true;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or OperationCanceledException) { }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or OperationCanceledException) { return false; }
+    }
+
+    /// <summary>Gets the installer from the quickest source and says which. Every source continues the same partial file.</summary>
+    internal static async Task<string> DownloadInstallerAsync(string tag, string source, string urlOrPath, string file, string checksum,
+        string? token, Action<string, int?, DownloadMetrics?>? progress = null)
+    {
+        const string peer = "another of your computers";
+        if (await DownloadFromPeerAsync(file, checksum, onlyIfFast: true, progress)) return peer;
+        try
+        {
+            await DownloadReleaseAsync(tag, source, urlOrPath, file, checksum, token, progress);
+            return "the release page";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or OperationCanceledException)
+        {
+            if (!await DownloadFromPeerAsync(file, checksum, onlyIfFast: false, progress)) throw;
+            return peer;
+        }
+    }
+
+    private static async Task DownloadReleaseAsync(string tag, string source, string urlOrPath, string file, string checksum,
+        string? token, Action<string, int?, DownloadMetrics?>? progress)
+    {
         var gitlabPath = source == "gitlab" ? urlOrPath :
             $"/api/v4/projects/{ProjectPath}/packages/generic/nexus-harness/{tag.TrimStart('v')}/{Path.GetFileName(file)}";
         if (source == "gitlab" || !string.IsNullOrEmpty(token))

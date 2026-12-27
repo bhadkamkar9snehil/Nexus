@@ -49,7 +49,7 @@ export const DEFAULT_PROJECTS: Record<string, string> = {
 };
 
 async function listCommand(root: string): Promise<[string, string[]]> {
-  if (!usesEverything()) await startUffs(60_000);
+  if (!usesEverything()) await (await startUffs()).refresh;
   if (!usesEverything()) return [uffsExecutable(), ['*', '--drive', root[0], '--files-only', '--in-path', root, '--format', 'json']];
   await everything(['-n', '1', ...folderFilter(root)], { waitMs: 120_000 });
   return [everythingPaths()!.cli, ['-json', '-cp', '65001', '-size', '-date-modified', '/a-d', ...folderFilter(root)]];
