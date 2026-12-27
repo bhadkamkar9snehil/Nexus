@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../installer/UpdateState.cs" Link="UpdateState.cs" />
+    <Compile Include="../installer/QuickConnect.cs" Link="QuickConnect.cs" />
     <Compile Include="../installer/MonitorHealth.cs" Link="MonitorHealth.cs" />
   </ItemGroup>
   <ItemGroup>

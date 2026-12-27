@@ -15,7 +15,7 @@ internal static partial class AutoUpdater
 {
     private const string GitHubReleasesUrl = "https://api.github.com/repos/bhadkamkar9snehil/Nexus/releases?per_page=10";
     private static readonly string[] GitLabHosts = [UpdateState.GitLab, UpdateState.GitLabTailnet];
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = true }) { Timeout = TimeSpan.FromSeconds(15) };
+    private static readonly HttpClient Http = new(QuickConnect.Handler(redirect: true)) { Timeout = TimeSpan.FromSeconds(15) };
 
     [StructLayout(LayoutKind.Sequential)]
     private struct LastInputInfo

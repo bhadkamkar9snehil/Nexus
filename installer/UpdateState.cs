@@ -16,7 +16,7 @@ namespace Nexus.Installation;
 // per-user files remain authoritative; no new database or background process.
 internal static class UpdateState
 {
-    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(15) };
+    private static readonly HttpClient Http = new(QuickConnect.Handler(redirect: false)) { Timeout = TimeSpan.FromMinutes(15) };
     internal const string GitLab = "http://10.2.6.112:8080";
     internal const string GitLabTailnet = "http://100.110.236.122:8080";
     internal const string GitHubDownloadPrefix = "https://github.com/bhadkamkar9snehil/Nexus/releases/download/";

@@ -11,9 +11,32 @@ internal static class AutoUpdaterSelfTest
         TestInstallVerificationAsync().GetAwaiter().GetResult();
         TestReceipt();
         TestDownloadAsync().GetAwaiter().GetResult();
+        TestQuickConnectAsync().GetAwaiter().GetResult();
         TestStaleDownloads();
         TestSecretsBackupAsync().GetAwaiter().GetResult();
         Console.WriteLine("Native update decision and receipt tests passed.");
+    }
+
+    private static async Task TestQuickConnectAsync()
+    {
+        System.Net.IPAddress dead = new([10, 0, 0, 1]), refused = new([10, 0, 0, 2]), good = new([10, 0, 0, 3]);
+        var cancelled = new TaskCompletionSource();
+        async Task<MemoryStream> Open(System.Net.IPAddress address, int port, CancellationToken ct)
+        {
+            if (address.Equals(refused)) throw new System.Net.Sockets.SocketException(10061);
+            if (address.Equals(good)) return new MemoryStream([3]);
+            try { await Task.Delay(Timeout.Infinite, ct); } finally { cancelled.TrySetResult(); }
+            return new MemoryStream();
+        }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        using var stream = await QuickConnect.FirstAsync([dead, refused, good], 443, Open, CancellationToken.None);
+        Require(stream.ReadByte() == 3 && clock.Elapsed < TimeSpan.FromSeconds(5), "a dead or refusing address does not hold up the next");
+        await cancelled.Task.WaitAsync(TimeSpan.FromSeconds(5)); // the dead one is given up, not left running
+        try { await QuickConnect.FirstAsync([refused], 443, Open, CancellationToken.None); Require(false, "no address answered"); }
+        catch (System.Net.Sockets.SocketException) { }
+        using var limit = new CancellationTokenSource(100);
+        try { await QuickConnect.FirstAsync([dead], 443, Open, limit.Token); Require(false, "a cancelled connection stops"); }
+        catch (OperationCanceledException) { }
     }
 
     private static void TestStaleDownloads()
