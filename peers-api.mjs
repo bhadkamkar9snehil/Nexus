@@ -18,6 +18,24 @@ import {fleetTiming} from './fleet-timing.mjs';
 import {reviewRuns} from './agent-review.mjs';
 
 const fail = (status, message) => ({ status, json: { error: message } });
+const reachable = new Map(); // address -> {at, online, pending}: computers outside Tailscale, asked behind the page
+async function probe(url, fetcher) {
+  try {
+    // A deliberately invalid pairing request identifies existing Nexus receivers without changing their state.
+    const response = await fetcher(url + '/peer/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(2000), redirect: 'error' });
+    return response.status === 403 && (await response.json().catch(() => null))?.error === 'Invalid or expired code' ? true : null;
+  } catch { return false; }
+}
+/** The last known answer, or null; asks again behind it. */
+function lastReachable(url, fetcher) {
+  const state = reachable.get(url) ?? { at: 0, online: null, pending: false };
+  reachable.set(url, state);
+  if (!state.pending && Date.now() - state.at > 10_000) {
+    state.pending = true;
+    void probe(url, fetcher).then(online => Object.assign(state, { online, at: Date.now(), pending: false }));
+  }
+  return state;
+}
 const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
 
 // Exact routes use one lookup. The four parameterized routes retain their original prefix semantics.
@@ -44,7 +62,7 @@ const routes = new Map([
   ['POST /api/workflows/preview', async ({ body }) => ({status:200,json:previewWorkflow(body,{depth:body.depth??0})})],
   ['POST /api/workflows/submit', async ({ root, body }) => ({status:200,json:await submitWorkflow(root,body,{depth:body.depth??0})})],
   ['GET /api/fleet', async ({ root, url, fetcher }) => {
-    const inventory=await fleetInventory(root,{localOnly:url.searchParams.has('local'),fetcher});
+    const inventory=await fleetInventory(root,{localOnly:url.searchParams.has('local'),knownOnly:true,refresh:url.searchParams.has('refresh'),fetcher});
     return {status:200,json:{...inventory,...(url.searchParams.has('public')?{}:{config:await loadFleet(root)})}};
   }],
   ['GET /api/fleet/jobs', async ({ root }) => ({status:200,json:{jobs:await listFleetJobs(root)}})],
@@ -60,24 +78,21 @@ const routes = new Map([
   ['GET /api/peers', async ({ root, url, body, run: live, fetcher }) => {
     const run = live === runTailscale ? recentTailscale : live;
     const net = await tailnet(run);
+    let checking = false;
     const peers = await Promise.all((await listPeers(root)).map(async p => {
       const ip = new URL(p.url).hostname;
       const device = net?.devices.find(d => d.ip === ip);
-      let online = device?.online ?? null;
-      if (!device && p.enabled && p.paired) {
-        try {
-          // A deliberately invalid pairing request identifies existing Nexus receivers without changing their state.
-          const response = await fetcher(p.url + '/peer/pair', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(2000), redirect: 'error' });
-          if (response.status === 403 && (await response.json().catch(() => null))?.error === 'Invalid or expired code') online = true;
-        } catch { online = false; }
-      }
+      // The relay address is masked here and the relay has no such test.
+      const known = !device && p.enabled && p.paired && p.route !== 'relay' ? lastReachable(p.url, fetcher) : null;
+      const online = device?.online ?? known?.online ?? null;
+      if (known?.pending && known.at === 0) checking = true;
       return { ...p, online, os: device?.os ?? null };
     }));
     if (url.searchParams.get('view') === 'inbox') {
       const responder = responderState(await loadResponderConfig(root));
-      return { status: 200, json: { peers, responder } };
+      return { status: 200, json: { peers, checking, responder } };
     }
-    return { status: 200, json: { self: { name: await selfName(root), addresses: await localAddresses(run), tailscale: Boolean(net) }, peers, responder: responderState(await loadResponderConfig(root)) } };
+    return { status: 200, json: { self: { name: await selfName(root), addresses: await localAddresses(run), tailscale: Boolean(net) }, peers, checking, responder: responderState(await loadResponderConfig(root)) } };
   }],
   ['GET /api/mail', async ({ root, url }) => {
     if (url.searchParams.has('summary')) return { status: 200, json: { threads: await mailboxSummary(root) } };

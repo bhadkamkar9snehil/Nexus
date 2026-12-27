@@ -58,6 +58,31 @@ test('paging retains a line completed after an earlier partial read', async () =
   }
 });
 
+test('a repeated read of a silent command waits for news, and another part of the output does not', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'nexus-hold-')), old = process.env.NEXUS_TERMINAL_DIR;
+  process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
+  let id: string | undefined;
+  try {
+    const script = join(workspace, 'slow.cjs');
+    await writeFile(script, "console.log('one'); console.log('two'); setTimeout(() => console.log('three'), 4000);");
+    const run = await startProcess({ command: '& "' + process.execPath + '" "' + script + '"', cwd: workspace });
+    id = run.session_id;
+    assert.match(run.content, /two/);
+    let began = Date.now();
+    assert.match((await readProcessOutput({ session_id: id, offset: 1, length: 1 })).content, /two/);
+    assert.ok(Date.now() - began < 1000, 'an earlier page is answered at once');
+    began = Date.now();
+    const next = await readProcessOutput({ session_id: id, offset: 1, length: 5 });
+    const more = /three/.test(next.content) ? next : await readProcessOutput({ session_id: id, offset: 1, length: 5 });
+    assert.match(more.content, /three/, 'the second read waited for the new line');
+    assert.ok(Date.now() - began < 5500);
+  } finally {
+    if (id) await forceTerminate({ session_id: id }).catch(() => {});
+    if (old === undefined) delete process.env.NEXUS_TERMINAL_DIR; else process.env.NEXUS_TERMINAL_DIR = old;
+    await rm(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  }
+});
+
 test('a full registry archives the oldest completed record and preserves active output', async () => {
   const registry = await mkdtemp(join(tmpdir(), 'nexus-retention-'));
   const old = process.env.NEXUS_TERMINAL_DIR;

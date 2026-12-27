@@ -1,0 +1,85 @@
+// Runs tools on one of the owner's other computers: over Tailscale when it answers, otherwise through the internet relay.
+// Every call has an id and the other side runs an id once, so it can move to the relay or be asked again without running twice.
+import { randomBytes } from 'node:crypto';
+import { connect } from 'node:net';
+import { setTimeout as pause } from 'node:timers/promises';
+import { candidates, cleanAddresses, routeOf } from './peer-routes.mjs';
+import { peerFetch } from './relay-client.mjs';
+import { toolPeers, updateRoutes } from './peers.mjs';
+
+const TOTAL_MS = 160_000, LIST_MS = 40_000, FIRST_HOLD_MS = 3000, HOLD_MS = 20_000, ANSWER_MS = 8000, RETRIES = 4;
+const PROBE_MS = 1500, REACHED_MS = 30_000;
+const reached = new Map(); // address -> {at, ok}: whether a direct connection worked lately
+
+/** The ways to run tools on this computer, best first. LAN is left out: plain HTTP must not carry remote control. */
+export const toolRoutes = peer => ['tailscale', 'relay'].map(kind => candidates(peer).find(url => routeOf(url) === kind)).filter(Boolean);
+
+function answers(url) {
+  const { hostname: host, port } = new URL(url);
+  return new Promise(resolve => {
+    const socket = connect({ host, port: Number(port) });
+    const end = ok => { socket.destroy(); clearTimeout(timer); resolve(ok); };
+    const timer = setTimeout(end, PROBE_MS, false);
+    socket.once('connect', () => end(true)).once('error', () => end(false));
+  });
+}
+async function direct(url, probe) {
+  const known = reached.get(url);
+  if (known && Date.now() - known.at < REACHED_MS) return known.ok;
+  const ok = await probe(url);
+  reached.set(url, { at: Date.now(), ok });
+  return ok;
+}
+async function firstRoute(routes, probe) {
+  if (routes.length === 1 || routeOf(routes[0]) === 'relay' || await direct(routes[0], probe)) return routes[0];
+  return routes[1];
+}
+const gone = (name, started) => Error(name + (started ? ' stopped answering. The call may still have run; check before repeating it.' : ' is offline, or its Nexus is older than 1.44 and cannot be reached without Tailscale.'));
+const broken = (name, error) => error.name === 'TimeoutError' ? gone(name, true)
+  : Error(`${name} connection failed (${error.cause?.code ?? error.message}). If this was a call, check whether it ran before repeating it.`);
+
+/** One request over one route. Returns {status, json}; throws when no answer came. */
+async function ask({ url, peer, body, started, left }, fetcher) {
+  const relay = routeOf(url) === 'relay', hold = Math.min(started ? HOLD_MS : FIRST_HOLD_MS, left);
+  // An older Nexus answers a direct request only when the tool has ended.
+  const limit = relay || started ? hold + ANSWER_MS : left;
+  const response = await peerFetch(url + '/peer/tools', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(limit),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound }, body: JSON.stringify({ ...body, hold_ms: hold, started }) }, fetcher);
+  return { status: response.status, json: await response.json().catch(() => null) };
+}
+/** After a failure: the relay instead of a direct route, or the relay again. Undefined when there is nothing left to try. */
+async function nextRoute(url, routes, failures) {
+  if (routeOf(url) !== 'relay') {
+    reached.set(url, { at: Date.now(), ok: false });
+    return routes.find(route => routeOf(route) === 'relay');
+  }
+  if (failures >= RETRIES) return undefined;
+  await pause(500 * failures);
+  return url;
+}
+async function remember(root, peer, address) {
+  if (address && !candidates(peer).includes(address)) await updateRoutes(root, peer.name, { addresses: [...candidates(peer), ...cleanAddresses([address])] });
+}
+
+export async function callPeerTools(root, name, request, fetcher = fetch, probe = answers) {
+  const peer = (await toolPeers(root)).find(p => p.name === name), routes = peer ? toolRoutes(peer) : [];
+  if (!routes.length) throw Error('Unknown device ' + name + '. Call list_devices.');
+  const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (request.action === 'list' ? LIST_MS : TOTAL_MS);
+  let url = await firstRoute(routes, probe), started = false, failures = 0, failure;
+  while (url && Date.now() < end) {
+    let answer;
+    try { answer = await ask({ url, peer, body, started, left: end - Date.now() }, fetcher); }
+    catch (error) { failure = broken(name, error); }
+    if (answer?.status === 202) { started = true; failures = 0; continue; }
+    // 503 and 504 with no JSON come from the relay itself: nobody is listening there, or no answer came back.
+    if (answer && (answer.json || ![503, 504].includes(answer.status))) {
+      const { relay, ...json } = answer.json ?? {};
+      await remember(root, peer, relay).catch(() => {});
+      return { status: answer.status, json, route: routeOf(url) };
+    }
+    if (answer) failure = gone(name, started);
+    if (answer?.status === 503 && !started && failures) break;
+    url = await nextRoute(url, routes, ++failures);
+  }
+  throw failure ?? gone(name, started);
+}

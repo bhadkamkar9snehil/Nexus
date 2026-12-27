@@ -101,11 +101,20 @@ export async function saveFleet(root, raw) {
 }
 async function executableFile(path) { try { return (await stat(path)).isFile()?path:null; } catch { return null; } }
 const where = name => new Promise(resolve=>execFile(process.platform==='win32'?'where.exe':'which',[name],{windowsHide:true,timeout:2500},(e,out)=>resolve(e?[]:out.trim().split(/\r?\n/).filter(Boolean))));
+const locating=new Map();
+/** The program behind a runtime, or null. One that was missing is answered from memory while it is looked for again. */
 export async function resolveRuntime(runtime, explicit) {
   if(!runtimes.includes(runtime)||runtimeSuspension(runtime))return null;
   if(explicit)return executableFile(explicit);
   const now=Date.now(), cached=cache.get(runtime);
-  if(cached && now-cached.at<15000)return cached.path;
+  // Finding a program starts where.exe. One that was found is used again while its file is there.
+  if(cached?.path && now-cached.at<600000 && await executableFile(cached.path))return cached.path;
+  if(cached && !cached.path && now-cached.at<15000)return null;
+  if(!locating.has(runtime))locating.set(runtime,locateRuntime(runtime).finally(()=>locating.delete(runtime)));
+  if(cached && !cached.path){locating.get(runtime).catch(()=>{});return null;}
+  return locating.get(runtime);
+}
+async function locateRuntime(runtime){
   const home=homedir(), local=process.env.LOCALAPPDATA||join(home,'AppData','Local');
   const choices=await where(runtimeNames[runtime][0]);
   if(runtime==='claude') choices.push(join(home,'.local','bin','claude.exe'),join(local,'Microsoft','WinGet','Links','claude.exe'));
@@ -119,7 +128,7 @@ export async function resolveRuntime(runtime, explicit) {
   if(runtime==='antigravity')choices.push(join(local,'agy','bin','agy.exe'),join(home,'.local','bin','agy.exe'),join(home,'.gemini','antigravity-cli','bin','agy.exe'));
   let path=null;
   for(const choice of choices)if((path=await executableFile(choice)))break;
-  cache.set(runtime,{at:now,path}); return path;
+  cache.set(runtime,{at:Date.now(),path}); return path;
 }
 export function hostCapabilities(runtime){return {contractVersion:1,headless:!runtimeSuspension(runtime)&&runtimes.includes(runtime),model:true,effort:runtime!=='hermes',resume:['claude','codex'].includes(runtime)?'managed-read-only':false,liveSteer:false,cancel:'process-timeout-only',usage:runtime==='hermes'?'unknown':'structured-result',wake:'new headless turn',safeMode:['claude','codex'].includes(runtime),verification:['claude','codex'].includes(runtime)?'native adapter':'contract implemented; live acceptance pending'};}
 export async function runtimeInventory(){

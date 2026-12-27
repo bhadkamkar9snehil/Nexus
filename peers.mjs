@@ -338,9 +338,11 @@ export async function peerFleetInventory(root,authorization){
   const full=(peer.responder?.autonomy??responder.autonomy)==='full';
   return {status:200,json:{schema:1,profiles:profiles.map(p=>({...p,enabled:enabled&&p.enabled,allowFull:full&&p.allowFull}))}};
 }
-export async function fetchPeerFleet(root,fetcher=fetch){
-  const peers=(await load(root)).peers.filter(p=>p.enabled&&fleetGranted(p)&&p.outbound&&p.allow.chat);
-  return Promise.all(peers.map(async peer=>{
+const fleetPeers=async root=>(await load(root)).peers.filter(p=>p.enabled&&fleetGranted(p)&&p.outbound&&p.allow.chat);
+export async function fleetPeerNames(root){return (await fleetPeers(root)).map(p=>p.name);}
+/** Asks every fleet computer for its agents. onAnswer gets each one as soon as it is known. */
+export async function fetchPeerFleet(root,fetcher=fetch,onAnswer=()=>{}){
+  const ask=async peer=>{
     let unsupported=false;
     for(const url of candidates(peer)){
       try{
@@ -353,7 +355,8 @@ export async function fetchPeerFleet(root,fetcher=fetch){
       }catch{}
     }
     return {peer:peer.name,status:unsupported?'unsupported':'unreachable',profiles:[]};
-  }));
+  };
+  return Promise.all((await fleetPeers(root)).map(async peer=>{const answer=await ask(peer);onAnswer(answer);return answer;}));
 }
 
 /** Who is asking to run our tools: 401 unknown, 403 not the owner's own computer, or switched off. */
@@ -362,20 +365,11 @@ export async function toolsPeer(root,authorization){
   if(!peer)return {status:401};
   return {status:peer.enabled&&peer.own&&peer.allow.tools!==false?200:403,peer:{name:peer.name}};
 }
+/** The owner's own computers that may run tools for each other; peer-tools.mjs calls them. */
+export async function toolPeers(root){return (await load(root)).peers.filter(p=>p.own&&p.enabled&&p.outbound);}
 const tailscaleRoute=peer=>peer?.own&&peer.enabled&&peer.outbound?candidates(peer).find(u=>routeOf(u)==='tailscale'):undefined;
 /** The owner's other computers that can be reached over Tailscale, with the token each expects. */
 export async function ownRoutes(root){return (await load(root)).peers.map(p=>({name:p.name,token:p.outbound,url:tailscaleRoute(p)})).filter(p=>p.url);}
-/** Runs or lists tools on one of the owner's computers. One attempt over Tailscale only: a call may have side effects. */
-export async function callPeerTools(root,name,body,fetcher=fetch){
-  const peer=(await load(root)).peers.find(p=>p.name===name);
-  const url=tailscaleRoute(peer);
-  if(!url)throw Error('Unknown device '+name+'. Call list_devices.');
-  try{
-    const response=await fetcher(url+'/peer/tools',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='list'?30_000:160_000)});
-    return {status:response.status,json:await response.json().catch(()=>null)};
-  }catch(error){throw Error(error.name==='TimeoutError'?name+' did not answer in time. The call may still have run; check before repeating it.':name+' connection failed ('+(error.cause?.code??error.message)+'). If this was a call, check whether it ran before repeating it.');}
-}
-
 const senderProfileField = (payload) => (validAgentId(payload.senderProfile) ? { senderProfile: payload.senderProfile } : {});
 const threadFields = (payload) => { const thread = cleanTag(payload.thread), project = cleanTag(payload.project); return { ...(thread ? { thread } : {}), ...(project ? { project } : {}) }; };
 

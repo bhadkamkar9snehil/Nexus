@@ -226,6 +226,39 @@ export async function outputTail(session: SessionState, lines: number, maxChars:
   const total = all.length + (file === 'output.log' ? session.evicted_lines : 0);
   return { output: kept.join('\n'), total_lines: total, omitted_lines: total - kept.length };
 }
+// Agents ask for output again and again. What each running session's log looked like at the last read, and how often it had not changed.
+type LastRead = { log: string; asked: string; total: number; repeats: number };
+const lastRead = new Map<string, LastRead>();
+const HOLDS_MS = [5_000, 15_000, 25_000];
+const logState = (id: string) => stat(join(workDir(id), 'output.log')).then(info => info.ino + ':' + info.size + ':' + info.mtimeMs, () => '');
+/** Delays an answer that would only repeat the last one. Returns the moment there is output or the command ends. */
+async function holdRepeat(session: SessionState, asked: string, offset: number) {
+  const id = session.session_id, last = lastRead.get(id);
+  if (!last || (last.asked !== asked && offset < last.total)) return stateById(id); // another part of the output
+  const until = Date.now() + HOLDS_MS[Math.min(last.repeats, HOLDS_MS.length - 1)]!;
+  let state = await stateById(id);
+  while (live(state) && Date.now() < until && await logState(id) === last.log) { await delay(80); state = await stateById(id); }
+  return state;
+}
+function noteRead(session: SessionState, read: Omit<LastRead, 'repeats'>) {
+  const id = session.session_id, last = lastRead.get(id);
+  if (!live(session)) { lastRead.delete(id); return; }
+  lastRead.set(id, { ...read, repeats: last?.log === read.log ? last.repeats + 1 : 0 });
+  if (lastRead.size > 200) lastRead.delete(lastRead.keys().next().value!);
+}
+/** Gives a short command the chance to end within this call: until its first output has been quiet for a moment, or 1.5 s. */
+async function settle(id: string) {
+  const until = Date.now() + 1500;
+  let session = await stateById(id), total = 0, quietSince = Date.now();
+  while (live(session) && Date.now() < until) {
+    const now = (await snapshot(session, 0, 1)).total_lines;
+    if (now !== total) { total = now; quietSince = Date.now(); }
+    else if (total && Date.now() - quietSince > 300) break;
+    await delay(50);
+    session = await stateById(id);
+  }
+  return session;
+}
 export async function startProcess(args: {
   command: string; shell?: string; cwd?: string; timeout_ms?: number; until_exit?: boolean; task?: {key:string;client:string;traceId?:string};
 }) {
@@ -246,15 +279,11 @@ export async function startProcess(args: {
   let session = await stateById(id);
   if (session.status === 'error' && !args.task) throw new Error(session.error || 'Terminal worker failed');
   if (args.until_exit) await waitForEnd(id, wait);
-  else {
-    const until = Date.now() + wait;
-    while (Date.now() < until && live(session) && !(await snapshot(session, 0, 1)).lines_read) {
-      await delay(70);
-      session = await stateById(id);
-    }
-  }
+  else if (args.timeout_ms === undefined) await settle(id);
+  else await waitForUpdate(id, 0, wait);
   session = await stateById(id);
-  const page = await snapshot(session, 0, 40);
+  const log = await logState(id), page = await snapshot(session, 0, 40);
+  noteRead(session, { log, asked: '0:40', total: page.total_lines });
   return { status: 'done', session_id: id, pid: session.pid, shell, state: session.status,
     exit_code: session.exit_code, ...page, ...(args.task?{task_id:id}:{}), decisions: 0 };
 }
@@ -268,10 +297,13 @@ export async function readProcessOutput(args: SessionSelector & {
   let session = await resolveSession(args);
   if (args.until_exit) session = await waitForEnd(session.session_id, wait);
   else if (wait && offset >= 0) session = await waitForUpdate(session.session_id, offset, wait);
+  else if (args.timeout_ms === undefined && charOffset === 0) session = await holdRepeat(session, offset + ':' + length, offset);
   else session = await stateById(session.session_id);
+  const log = await logState(session.session_id), page = await snapshot(session, offset, length, charOffset);
+  noteRead(session, { log, asked: offset + ':' + length, total: page.total_lines });
   return { status: 'done', session_id: session.session_id, pid: session.pid,
     state: session.status, exit_code: session.exit_code, error: session.error,
-    ...await snapshot(session, offset, length, charOffset), decisions: 0 };
+    ...page, decisions: 0 };
 }
 export async function interactWithProcess(args: SessionSelector & {
   input: string; timeout_ms?: number; append_newline?: boolean;

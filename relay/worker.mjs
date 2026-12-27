@@ -2,8 +2,8 @@
 // sender's HTTPS request and the receiver's outbound WebSocket; it holds no keys and stores nothing.
 import { DurableObject } from 'cloudflare:workers';
 
-const MAX_BYTES = 200 * 1024;
-const WAIT_MS = 8000;
+const MAX_BYTES = 16 * 1024 * 1024; // tool answers can carry a file or a picture
+const WAIT_MS = 30_000; // callers stop earlier when they want to; a long tool call asks again with the same id
 
 export default {
   async fetch(request, env) {
@@ -37,21 +37,31 @@ export class Mailbox extends DurableObject {
       this.ctx.acceptWebSocket(server);
       return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': 'nexus' } });
     }
-    const socket = this.ctx.getWebSockets().at(-1);
+    // A replaced or lost connection can still be listed while it closes.
+    const socket = this.ctx.getWebSockets().filter(s => s.readyState === WebSocket.OPEN).at(-1);
     if (!socket) return new Response('Peer offline', { status: 503 });
     const id = crypto.randomUUID();
     const sealed = await request.text();
+    let timer;
     const reply = new Promise((resolve) => {
-      this.waiting.set(id, resolve);
-      setTimeout(() => resolve(null), WAIT_MS);
+      this.waiting.set(id, { socket, resolve });
+      timer = setTimeout(() => resolve(null), WAIT_MS);
     });
     socket.send(JSON.stringify({ id, sealed }));
     const answer = await reply;
+    clearTimeout(timer);
     this.waiting.delete(id);
     return answer === null ? new Response('Peer did not answer', { status: 504 }) : new Response(answer);
   }
 
   webSocketMessage(_socket, data) {
-    try { const { id, sealed } = JSON.parse(data); this.waiting.get(id)?.(String(sealed)); } catch { /* ignore */ }
+    try { const { id, sealed } = JSON.parse(data); this.waiting.get(id)?.resolve(String(sealed)); } catch { /* ignore */ }
   }
+
+  // Senders learn at once that the computer went away instead of waiting for the timeout.
+  webSocketClose(socket) {
+    for (const waiting of this.waiting.values()) if (waiting.socket === socket) waiting.resolve(null);
+  }
+
+  webSocketError(socket) { this.webSocketClose(socket); }
 }

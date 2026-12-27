@@ -28,7 +28,7 @@ export const everythingInstalled = (env = process.env) => appFolders(env).some(f
 export function everythingPaths(env = process.env): Paths | undefined {
   const locate = (file: string, folders: string[]) => folders.filter(isAbsolute).map(folder => join(folder, file)).find(existsSync);
   const local = env.LOCALAPPDATA ?? '', path = (env.PATH ?? env.Path ?? '').split(';');
-  const cli = locate('es.exe', [join(import.meta.dirname, '..', 'runtime'), join(local, 'Microsoft', 'WindowsApps'), join(local, 'Microsoft', 'WinGet', 'Links'), ...path]);
+  const cli = locate('es.exe', [join(import.meta.dirname, '..', 'runtime'), join(local, 'Microsoft', 'WindowsApps'), join(local, 'Microsoft', 'WinGet', 'Links'), ...appFolders(env), ...path]);
   const app = locate('Everything.exe', [...appFolders(env), ...path]);
   return cli && app ? { cli, app } : undefined;
 }
@@ -79,11 +79,18 @@ export function parseRows(stdout: string): FileRow[] {
 }
 
 export async function searchEverything(o: { pattern: string; drive: string; kind: Kind; limit: number; pathFilter?: string }, control: Control) {
-  const inFolder = o.pathFilter !== undefined && win32.isAbsolute(o.pathFilter);
-  const args = ['-json', '-cp', '65001', '-size', '-n', String(o.limit + 1), ...folderFilter(inFolder ? o.pathFilter! : o.drive + ':')];
-  if (o.kind !== 'any') args.push(o.kind === 'file' ? '/a-d' : '/ad');
-  if (o.pathFilter && !inFolder) args.push('path:' + literal(o.pathFilter.replaceAll('/', '\\')));
-  return parseRows(await everything([...args, searchTerm(o.pattern)], control));
+  const inFolder = o.pathFilter !== undefined && win32.isAbsolute(o.pathFilter), wanted = o.limit + 1;
+  const terms = [searchTerm(o.pattern)];
+  if (o.pathFilter && !inFolder) terms.unshift('path:' + literal(o.pathFilter.replaceAll('/', '\\')));
+  if (o.kind !== 'any') terms.unshift(o.kind === 'file' ? '/a-d' : '/ad');
+  const search = async (count: number, folder: string[]) => parseRows(await everything(['-json', '-cp', '65001', '-size', '-n', String(count), ...folder, ...terms], control));
+  if (!inFolder) {
+    // A folder filter makes Everything compare every path, which doubles the time. For a whole drive, ask for more names and keep that drive's.
+    const count = Math.max(500, wanted * 4), rows = await search(count, []), drive = o.drive.toUpperCase() + ':\\';
+    const here = rows.filter(row => row.path.toUpperCase().startsWith(drive));
+    if (here.length >= wanted || rows.length < count) return here.slice(0, wanted);
+  }
+  return search(wanted, folderFilter(inFolder ? o.pathFilter! : o.drive + ':'));
 }
 
 const globRegex = (pattern: string) => {

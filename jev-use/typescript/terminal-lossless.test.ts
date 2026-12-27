@@ -83,7 +83,7 @@ test('a live worker keeps its session running past the stale window and cross-ag
   await registry(async dir => {
     const run = await startProcess({ command: 'Start-Sleep -Seconds 13; Write-Output done', cwd: tmpdir(), timeout_ms: 300 });
     await sleep(12_000);
-    const second = await readProcessOutput({ session_id: run.session_id });
+    const second = await readProcessOutput({ session_id: run.session_id, timeout_ms: 0 });
     assert.equal(second.state, 'running');
     await forceTerminate({ session_id: run.session_id });
     assert.ok(dir);

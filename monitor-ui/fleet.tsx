@@ -4,7 +4,7 @@ import {Bot,Network,Activity} from 'lucide-react';
 import {Panel} from './upstream/viz';
 import {Button} from './upstream/button';
 import {RichMessage} from './rich-message';
-import {api,field,useLastAnswers} from './mail';
+import {api,field,useLastAnswers,usePoll} from './mail';
 import {ChipSet,Labeled,Segmented,Toggle} from './pickers';
 import {WorkspaceRecords} from './workspaces';
 import {TriggerControls} from './fleet-triggers';
@@ -25,7 +25,7 @@ const defaultResources:ProfileResources={ramMiB:0,gpuMiB:0,gpuIndex:0,exclusive:
 type Profile={id:string;resources?:ProfileResources;chatMode?:'off'|'batch'|'resume';roles?:string[];skills?:string[];projects?:string[];aliases?:string[];provider?:string|null;adapterOptIn?:boolean;runtime:string;model:string|null;effort:string|null;workspace:string|null;workspaceMode?:'exclusive'|'worktree';accountBucket?:string|null;executable:string|null;enabled:boolean;allowFull:boolean;capabilities:string[];priority:number;maxPromptChars:number;maxReportedTokensPerHour?:number|null};
 type Config={schema:1;revision:number;defaultAgent:string|null;autoRoute:boolean;profiles:Profile[];resources?:HostPolicy;accounts?:AccountConfig[];routingPolicy?:{rules:RoutingRule[]}};
 type Agent={address:string;id:string;peer:string;runtime:string;model:string|null;enabled:boolean;available:boolean;busy:boolean;adapter:string;recentTurns:number;maxTurnsPerHour:number|null;allowFull?:boolean};
-type Inventory={self:string;agents:Agent[];peers:{peer:string;status:string}[];runtimes:{runtime:string;available:boolean;adapter:string;modelCatalog?:{models:{id:string;contextTokens:number|null}[]}|string}[];config:Config;accounts?:AccountSummary[]};
+type Inventory={self:string;checking?:boolean;agents:Agent[];peers:{peer:string;status:string}[];runtimes:{runtime:string;available:boolean;adapter:string;modelCatalog?:{models:{id:string;contextTokens:number|null}[]}|string}[];config:Config;accounts?:AccountSummary[]};
 type Decision={disposition?:string;routeReason?:string;preferredTarget?:string|null;semantic?:{status:string;reason?:string;selected?:string};chosen:{address:string;timeLimitMs:number}|null;candidates:{address:string;eligible:boolean;reasons:string[];timeLimitMs:number}[];estimatedInputTokens:number;estimateBasis:string;policyDecision?:{revision:number;strategy:string;matchedScopes:{project:string|null;kind:string|null}[]}};
 type Job={id:string;state:string;target:string;direction:string;createdAt:number;request?:{goal:string;kind:string;project?:string};context?:{version:string;text:string;chars?:number;budget?:number;compaction?:{superseded:number;duplicates:number;excluded:number;pointers:number;taskLinked:number}};result?:{answer:string;runtime?:string;model?:string;executionMs?:number;usage?:{status:string;inputTokens:number|null;outputTokens:number|null}}};
 const blank=():Profile=>({id:'',runtime:'claude',model:null,effort:null,workspace:null,executable:null,enabled:false,allowFull:false,capabilities:[...kinds],priority:50,maxPromptChars:12000});
@@ -69,6 +69,7 @@ const Field=({label,children}:{label:string;children:React.ReactNode})=><label c
 
 function PackStats({pack}:{pack:Job['context']}){return <>{pack&&<p className="text-xs">{pack.chars??pack.text.length} / {pack.budget??'Unknown'} characters; {pack.compaction?.pointers??0} references, {pack.compaction?.duplicates??0} duplicates, {pack.compaction?.superseded??0} superseded, {pack.compaction?.excluded??0} restricted records omitted</p>}</>}
 function ContextSnapshot({pack}:{pack:Job['context']}){return <>{pack&&<details className='mt-2'><summary>Persisted context snapshot</summary><p className='text-xs break-all'>{pack.version}</p><pre className='whitespace-pre-wrap break-words text-xs max-h-64 overflow-auto'>{pack.text}</pre></details>}</>}
+const RefreshFleet=({checking,onClick}:{checking?:boolean;onClick:()=>void})=><Button size="sm" variant="outline" disabled={checking} onClick={onClick}>{checking?'Checking computers…':'Refresh fleet'}</Button>;
 export function FleetView(){
  const [section,Section]=useState<(typeof sections)[number]>('Overview'),[profile,ProfileIndex]=useState(0);
  const [inv,Inv]=useState<Inventory|null>(null),[config,ConfigState]=useState<Config|null>(null),[jobs,Jobs]=useState<Job[]>([]);
@@ -76,16 +77,20 @@ export function FleetView(){
  const [goal,Goal]=useState(''),[project,Project]=useState(''),[acceptance,Acceptance]=useState(''),[kind,Kind]=useState('research'),[target,Target]=useState(''),[deadline,Deadline]=useState(''),[full,Full]=useState(false),[known,Known]=useState(false),[strategy,Strategy]=useState('priority'),[decision,DecisionState]=useState<Decision|null>(null),[key,Key]=useState(''),[selected,Selected]=useState('');
  const [role,Role]=useState(''),[skill,Skill]=useState(''),[hint,Hint]=useState(''),[outbound,Outbound]=useState(false),[contextVersion,ContextVersion]=useState<string|undefined>(),[prompt,Prompt]=useState(''),[contextFrom,ContextFrom]=useState(''),[pack,Pack]=useState<Job['context']>();
  const fail=(e:unknown)=>ErrorState(e instanceof Error?e.message:'Request failed');
- async function refresh(remote=true,reset=false){const result:Inventory=await api('/api/fleet'+(remote?'':'?local=1'));Inv(result);if(reset||!dirty)ConfigState(result.config);}
+ const [asked,Asked]=useState(0),[unread,Unread]=useState('');
+ function show(result:Inventory,reset=false){Inv(result);if(reset||!dirty)ConfigState(result.config);}
+ // The monitor answers at once with what it knows and asks the other computers behind it.
+ usePoll('/api/fleet',30000,(r:Inventory)=>show(r),e=>Unread((e as Error).message),asked);
+ async function refresh(reset=false){show(await api('/api/fleet?refresh'),reset);Asked(n=>n+1);}
  async function loadJobs(){const r=await api('/api/fleet/jobs');Jobs(r.jobs??[]);}
- useLastAnswers({'/api/fleet?local=1':(r:Inventory)=>{Inv(r);ConfigState(r.config);},'/api/fleet/jobs':r=>Jobs(r.jobs??[])});
- useEffect(()=>{let stop=false;api('/api/fleet?local=1').then((r:Inventory)=>{if(!stop){Inv(r);ConfigState(r.config);}}).catch(fail);loadJobs().catch(fail);const t=setInterval(()=>loadJobs().catch(()=>{}),5000);return()=>{stop=true;clearInterval(t)};},[]);
+ useLastAnswers({'/api/fleet/jobs':r=>Jobs(r.jobs??[])});
+ useEffect(()=>{loadJobs().catch(fail);const t=setInterval(()=>loadJobs().catch(()=>{}),5000);return()=>clearInterval(t);},[]);
  async function act(fn:()=>Promise<unknown>){Busy(true);ErrorState('');try{await fn();}catch(e){fail(e)}finally{Busy(false)}}
  function change(next:Config){ConfigState(next);Dirty(true)}
  function edit(index:number,changeValue:Partial<Profile>){if(!config)return;const profiles=config.profiles.map((p,i)=>i===index?{...p,...changeValue}:p);const defaultAgent=profiles.some(p=>p.enabled&&p.id===config.defaultAgent)?config.defaultAgent:null;change({...config,profiles,defaultAgent});}
  function task(){return {goal:goal.trim(),acceptance:acceptance.trim(),kind,project:project.trim()||undefined,contextFrom:contextFrom.trim()||undefined,strategy,target:target||undefined,deadline:deadline?new Date(deadline).toISOString():null,full,requireKnownQuota:known,role:role||undefined,requiredSkills:skill.split(',').map(v=>v.trim()).filter(Boolean),semanticHint:hint.trim()||undefined,confirmSemanticUpload:outbound};}
  function invalidate(){DecisionState(null);Key('');ContextVersion(undefined);Prompt('');Pack(undefined);}
- if(!inv||!config)return <p role="status" className="text-sm">{error||'Loading fleet...'}</p>;
+ if(!inv||!config)return <p role="status" className="text-sm">{[error,unread,'Loading fleet...'].find(Boolean)}</p>;
  const chosenJob=jobs.find(j=>j.id===selected);
  const profileIndex=Math.min(profile,config.profiles.length-1);
  const {skillOptions,projectOptions}=fleetOptions(config.profiles,jobs);
@@ -96,7 +101,7 @@ export function FleetView(){
   <section aria-label={section} className="min-w-0 space-y-3">
   {error&&<p role="alert" className="border p-3 text-sm text-destructive">{error}</p>}
   <FleetSection active={section} name="Overview">
-  <Panel icon={Network} title="Agent fleet" meta="Owner-paired computers and configured agent profiles" actions={<Button size="sm" variant="outline" disabled={busy} onClick={()=>act(()=>refresh())}>Refresh fleet</Button>} pad="none">
+  <Panel icon={Network} title="Agent fleet" meta="Owner-paired computers and configured agent profiles" actions={<RefreshFleet checking={inv.checking} onClick={()=>void refresh().catch(fail)}/>} pad="none">
    <MetricStrip aria-label="Agent runtime availability">{inv.runtimes.map(r=><div key={r.runtime} className="nexus-kpi"><p className="font-medium text-sm capitalize">{r.runtime}</p><p className="text-xs text-muted-foreground">{r.available?'Runtime available':'Runtime unavailable'} / {r.adapter==='supported'?'Adapter available':'Not verified'}</p></div>)}</MetricStrip>
    <ScrollRegion aria-label="Agent inventory"><table className="w-full min-w-[550px] text-left text-xs"><thead className="text-muted-foreground"><tr>{['Agent','Runtime','Model','State','Nexus turns / hour'].map(h=><th scope="col" className={cell} key={h}>{h}</th>)}</tr></thead><tbody>{inv.agents.map(a=><tr key={a.address}><th scope="row" className={cell+' font-medium'}>{a.address}</th><td className={cell}>{a.runtime}</td><td className={cell}>{a.model||'Runtime default'}</td><td className={cell}>{status(a)}</td><td className={cell}>{a.recentTurns}{a.maxTurnsPerHour!=null&&` / ${a.maxTurnsPerHour}`}</td></tr>)}</tbody></table></ScrollRegion>
    {!inv.agents.length&&<p className="p-3 text-sm text-muted-foreground">No agent profiles configured.</p>}
@@ -106,7 +111,7 @@ export function FleetView(){
   </FleetSection>
   <div hidden={!dirty}><div className="flex items-center justify-between gap-3 rounded-md border bg-card px-3 py-2">
    <p role="status" className="text-sm">Unsaved fleet settings</p>
-   <Button size="sm" disabled={busy} onClick={()=>act(async()=>{const saved=await api('/api/fleet/config',{...config,profiles:config.profiles.map(p=>({...p,aliases:p.aliases?.map(a=>a.trim()).filter(Boolean),roles:p.roles??[],resources:p.resources?{...p.resources,exclusive:p.resources.exclusive.map(x=>x.trim()).filter(Boolean)}:undefined,skills:p.skills?.map(a=>a.trim()).filter(Boolean),projects:p.projects?.map(a=>a.trim()).filter(Boolean)})),routingPolicy:{rules:(config.routingPolicy?.rules??[]).map(r=>({...r,allowedPeers:r.allowedPeers===null?null:r.allowedPeers.map(v=>v.trim()).filter(Boolean),allowedModels:r.allowedModels==null?null:r.allowedModels.map(v=>v.trim()).filter(Boolean),preferredTarget:r.preferredTarget?.trim()||null}))}});ConfigState(saved);Dirty(false);invalidate();await refresh(false,true);})}>Save fleet settings</Button>
+   <Button size="sm" disabled={busy} onClick={()=>act(async()=>{const saved=await api('/api/fleet/config',{...config,profiles:config.profiles.map(p=>({...p,aliases:p.aliases?.map(a=>a.trim()).filter(Boolean),roles:p.roles??[],resources:p.resources?{...p.resources,exclusive:p.resources.exclusive.map(x=>x.trim()).filter(Boolean)}:undefined,skills:p.skills?.map(a=>a.trim()).filter(Boolean),projects:p.projects?.map(a=>a.trim()).filter(Boolean)})),routingPolicy:{rules:(config.routingPolicy?.rules??[]).map(r=>({...r,allowedPeers:r.allowedPeers===null?null:r.allowedPeers.map(v=>v.trim()).filter(Boolean),allowedModels:r.allowedModels==null?null:r.allowedModels.map(v=>v.trim()).filter(Boolean),preferredTarget:r.preferredTarget?.trim()||null}))}});ConfigState(saved);Dirty(false);invalidate();await refresh(true);})}>Save fleet settings</Button>
   </div></div>
   <FleetSection active={section} name="Profiles"><Panel icon={Bot} title="Local profiles" meta={inv.self+' · policy revision '+config.revision} actions={<><Button size="sm" variant="outline" disabled={busy||config.profiles.length>=24} onClick={()=>{ProfileIndex(config.profiles.length);change({...config,profiles:[...config.profiles,blank()]});}}>Add agent</Button></>}>
    <div className="grid gap-3 sm:grid-cols-2"><Field label="Default reply agent"><select className={field} value={config.defaultAgent??''} onChange={e=>change({...config,defaultAgent:e.target.value||null})}><option value="">Legacy / automatic</option>{config.profiles.some(p=>p.id===config.defaultAgent&&p.runtime==='antigravity')&&<option value={config.defaultAgent??''} disabled>Antigravity default (suspended)</option>}{config.profiles.filter(p=>p.enabled&&p.id&&p.runtime!=='antigravity').map(p=><option key={p.id}>{p.id}</option>)}</select></Field><Toggle checked={config.autoRoute} label="Auto-route owner chat" hint="Used when no default agent is selected" onChange={autoRoute=>change({...config,autoRoute})}/></div>
@@ -180,7 +185,7 @@ export function FleetView(){
   <FleetSection active={section} name="Routing policy">
   <PolicyControls rules={config.routingPolicy?.rules??[]} change={rules=>change({...config,routingPolicy:{rules}})} revision={config.revision}/>
   <OutcomesPanel/>
-  <ReplayPanel dirty={dirty} onChange={()=>refresh(false,true)}/>
+  <ReplayPanel dirty={dirty} onChange={()=>refresh(true)}/>
   </FleetSection>
   <FleetSection active={section} name="Automation"><Automation agents={inv.agents.filter(a=>a.runtime!=='antigravity')}/></FleetSection>
   <FleetSection active={section} name="Workspaces"><WorkspaceRecords/></FleetSection>

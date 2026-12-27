@@ -126,6 +126,11 @@ async function findWithUffs(options: Options, retried = false): Promise<Found> {
     ...(refresh ? { notice: 'The index was just started and is being brought up to date. Files created while it was stopped can be missing for about 30 seconds.' } : {}) };
 }
 
+const indexedDrives = new Set<string>(); // drives that Everything has shown files of; asked once, because it costs a second query
+async function driveIndexed(drive: string, signal?: AbortSignal) {
+  if (!indexedDrives.has(drive) && Number(await everything(['-get-result-count', ...folderFilter(drive + ':')], { signal })) > 0) indexedDrives.add(drive);
+  return indexedDrives.has(drive);
+}
 async function findWithEverything(options: Options): Promise<Found> {
   const { pattern, kind, limit, pathFilter = '', signal, waitMs: requestedWait } = options;
   const canScan = scannable(pathFilter);
@@ -134,7 +139,7 @@ async function findWithEverything(options: Options): Promise<Found> {
   const drive = (/^([A-Za-z]):/.exec(pathFilter)?.[1] ?? options.drive).toUpperCase();
   try {
     const rows = await searchEverything(options, { waitMs, signal });
-    const indexed = rows.length > 0 || Number(await everything(['-get-result-count', ...folderFilter(drive + ':')], { signal })) > 0;
+    const indexed = rows.length > 0 || await driveIndexed(drive, signal);
     return { engine: 'everything', rows, coverage: { drive, state: indexed ? 'indexed' : 'uncovered' } };
   } catch (error) {
     if (!(error instanceof IndexNotReady)) throw error;

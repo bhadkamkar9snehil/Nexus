@@ -23,7 +23,7 @@ const safe=<T,>(fn:()=>T,fallback:T):T=>{try{return fn();}catch{return fallback;
 const segment=(n:number)=>location.hash.slice(2).split('/')[n]??'';
 const parse=()=>routes.some(r=>r.id===segment(0))?segment(0):'overview';
 // What each page reads first. Pointing at a menu item fetches it, so the page is filled when the click arrives.
-const firstReads:Record<string,string[]>={tasks:['/tasks'],fleet:['/api/fleet?local=1','/api/fleet/jobs'],workflows:['/api/workflows'],inbox:['/api/mail?summary','/api/peers?view=inbox'],workboard:['/api/workflows','/api/fleet/jobs','/api/fleet?public=1'],tools:['/tools'],peers:['/api/peers','/api/fleet?local=1'],updates:['/webhook-events'],settings:['/api/mail/settings']};
+const firstReads:Record<string,string[]>={tasks:['/tasks'],fleet:['/api/fleet','/api/fleet/jobs'],workflows:['/api/workflows'],inbox:['/api/mail?summary','/api/peers?view=inbox'],workboard:['/api/workflows','/api/fleet/jobs','/api/fleet?public=1'],tools:['/tools'],peers:['/api/peers','/api/fleet?local=1'],updates:['/webhook-events'],settings:['/api/mail/settings']};
 const warm=(id:string)=>{for(const path of firstReads[id]??[])if(!lastAnswer(path))void api(path).catch(()=>{});};
 const consoleTab=():ConsoleTab=>segment(1)==='review'?'review':segment(0)==='health'||segment(1)==='health'?'health':segment(0)==='usage'||segment(1)==='usage'?'usage':'activity';
 const consoleQuery=()=>{try{return decodeURIComponent(segment(0)==='observability'?segment(1):segment(1)==='activity'?segment(2):'')}catch{return ''}};

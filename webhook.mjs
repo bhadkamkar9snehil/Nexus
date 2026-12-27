@@ -6,7 +6,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { receive, sendMessage, peerFleetInventory, deliveryCapability, peerProcessingReceipt } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
-import { handleRemoteTools } from './jev-use/remote-host.mjs';
+import { handleRemoteTools, VIA_RELAY } from './jev-use/remote-host.mjs';
+import { relayProof } from './relay-client.mjs';
 import { handlePeerInstaller } from './peer-install.mjs';
 import { createReadStream } from 'node:fs';
 import { emit } from './events.mjs';
@@ -74,7 +75,7 @@ function jsonRoute(root, req, res, { limit, handle }) {
   req.on('data', (c) => { size += c.length; if (size > limit) req.destroy(); else chunks.push(c); });
   req.on('end', async () => {
     try {
-      const remote = String(req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
+      const remote = req.headers['x-nexus-relay'] === relayProof ? VIA_RELAY : String(req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
       const result = await handle(root, remote, JSON.parse(Buffer.concat(chunks).toString('utf8')), req.headers.authorization);
       if (result.file) return sendFile(res, result.file);
       res.writeHead(result.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(result.json));

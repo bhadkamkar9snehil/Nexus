@@ -10,7 +10,9 @@ const root = join(import.meta.dirname, '..');
 if (process.platform === 'darwin') process.env.NEXUS_PEERS_DIR ??= join(homedir(), 'Library', 'Application Support', 'Nexus');
 const folder = process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
 process.umask(0o077); // pairing tokens are written here
-const { callPeerTools, listPeers, removePeer } = await import('../peers.mjs');
+const { listPeers, removePeer, toolPeers } = await import('../peers.mjs');
+const { callPeerTools, toolRoutes } = await import('../peer-tools.mjs');
+const { routeOf } = await import('../peer-routes.mjs');
 const { discoverAndPair, tailnet } = await import('../peers-auto.mjs');
 
 const catalogFile = join(folder, 'remote-catalog.json');
@@ -24,9 +26,16 @@ let devices = [];
 let catalog = await readFile(catalogFile, 'utf8').then(JSON.parse).catch(() => []);
 let refreshing;
 
+/** Whether Tailscale shows this computer as online now. */
+async function reachable(device) {
+  const peer = (await listPeers(root)).find(p => p.name === device), net = await tailnet();
+  return Boolean(peer && net?.devices.some(d => d.mine && d.online && d.ip === new URL(peer.url).hostname));
+}
+
 async function request(device, body) {
   let result = await callPeerTools(root, device, body);
-  if (result.status === 401) { // The other side forgot this pairing. Nothing ran, so pair again and repeat once.
+  // Pairing again needs Tailscale; without it the pairing must be kept.
+  if (result.status === 401 && await reachable(device)) { // The other side forgot this pairing. Nothing ran, so pair again and repeat once.
     await removePeer(root, device);
     await discoverAndPair(root);
     result = await callPeerTools(root, device, body);
@@ -34,22 +43,23 @@ async function request(device, body) {
   return result;
 }
 
-async function inspect(peer, online) {
-  const base = { device: peer.name, online };
-  if (!online) return { ...base, remote_tools: false };
+async function inspect(peer, onTailscale) {
+  const base = { device: peer.name, online: onTailscale };
+  if (!onTailscale && !toolRoutes(peer).some(url => routeOf(url) === 'relay')) return { ...base, remote_tools: false };
   try {
-    const { status, json } = await request(peer.name, { action: 'list' });
-    if (status === 200) return { ...base, remote_tools: true, tools: json.tools };
+    const { status, json, route } = await request(peer.name, { action: 'list' });
+    base.online = true;
+    if (status === 200) return { ...base, remote_tools: true, route, tools: json.tools };
     return { ...base, remote_tools: false, reason: status === 404 ? 'Nexus on that computer is too old for remote tools; update it.' : json?.error ?? 'HTTP ' + status };
   } catch (error) { return { ...base, remote_tools: false, reason: error.message }; }
 }
 
 async function scan() {
   const net = await tailnet();
-  if (!net) throw new Error('Tailscale is not running on this computer');
-  await discoverAndPair(root);
-  const online = new Map(net.devices.filter(d => d.mine).map(d => [d.ip, d.online]));
-  const peers = (await listPeers(root)).filter(p => p.own && p.enabled && p.paired);
+  if (net) await discoverAndPair(root);
+  const online = new Map((net?.devices ?? []).filter(d => d.mine).map(d => [d.ip, d.online]));
+  const peers = await toolPeers(root);
+  if (!net && !peers.length) throw new Error('Tailscale is not running on this computer. It is needed once, to pair your computers.');
   devices = await Promise.all(peers.map(p => inspect(p, online.get(new URL(p.url).hostname) === true)));
   const tools = new Map(devices.flatMap(d => d.tools ?? []).map(t => [t.name, t]));
   if (tools.size) {

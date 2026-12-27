@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { everything, everythingPaths, folderFilter, IndexNotReady, parseRows, scanFolder, searchTerm } from '../everything.js';
+import { searchEverything, everything, everythingPaths, folderFilter, IndexNotReady, parseRows, scanFolder, searchTerm } from '../everything.js';
 
 const paths = { cli: 'es.exe', app: 'Everything.exe' };
 const stopped = () => Object.assign(new Error('stopped'), { code: 8 });
@@ -71,4 +71,17 @@ test('folder search stays bounded, skips protected folders and refuses a drive r
 
 test('detects a missing installation so UFFS can serve the search', () => {
   assert.equal(everythingPaths({ PATH: '', LOCALAPPDATA: '', ProgramFiles: '' }), undefined);
+});
+
+test('a whole-drive search asks without a folder filter first and keeps only that drive', async () => {
+  const seen: string[][] = [], row = (filename: string) => ({ filename, size: 1 });
+  const answer = (rows: unknown[], full: unknown[] = []) => ({ paths: { cli: 'es', app: 'app' }, run: async (_cli: string, args: string[]) => { seen.push(args); return JSON.stringify(args.includes('-path') ? full : rows); } });
+  const options = { pattern: 'x', drive: 'c', kind: 'any' as const, limit: 2 };
+  const few = await searchEverything(options, answer([row('D:\\x'), row('C:\\x')]));
+  assert.deepEqual(few.map(found => found.path), ['C:\\x']);
+  assert.equal(seen.length, 1);
+  // Other drives fill the first answer: only then is the slower folder filter needed.
+  const other = await searchEverything(options, answer(Array.from({ length: 500 }, (_, i) => row('D:\\x' + i)), [row('C:\\late\\x')]));
+  assert.deepEqual(other.map(found => found.path), ['C:\\late\\x']);
+  assert.equal(seen.length, 3);
 });

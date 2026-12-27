@@ -18,6 +18,7 @@ import { startVisualWatches } from './visual-watch.mjs';
 import { startConsumption } from './agent-responder.mjs';
 import { firewall } from './firewall.mjs';
 import { handleApi } from './peers-api.mjs';
+import { runtimeInventory } from './fleet.mjs';
 import { startWorkflows } from './fleet-workflows.mjs';
 import {startTriggers} from './fleet-triggers.mjs';
 import {runFleetProfile,loadResponderConfig} from './agent-responder.mjs';
@@ -48,6 +49,7 @@ async function inspect(tool) {
   return JSON.parse(stdout);
 }
 let catalog;
+const toolCatalog = () => catalog ??= inspect('tools').catch(error => { catalog = undefined; throw error; });
 let healthCheck;
 let runtimeCheck;
 let runtimeAt=0;
@@ -80,7 +82,11 @@ async function sendPeerInstaller(req,res,send){
 }
 /** Which Nexus this is, and installer bytes for its updater. True when the request was one of these. */
 async function installationReads(req,res,send){
-  if (req.url === '/version') send(200, 'application/json', JSON.stringify(await versionInfo(import.meta.dirname)));
+  if (req.url === '/version') {
+    // The window asks this first. Load the slow lists now, so their pages do not wait for them later.
+    if (req.headers.origin === 'https://app.nexus.local') { toolCatalog().catch(() => {}); runtimeInventory().catch(() => {}); }
+    send(200, 'application/json', JSON.stringify(await versionInfo(import.meta.dirname)));
+  }
   else if (req.url.startsWith('/peer-installer?')) await sendPeerInstaller(req,res,send).catch(()=>res.destroy());
   else return false;
   return true;
@@ -170,8 +176,7 @@ createServer(async (req, res) => {
   if (req.url === '/tools' || req.url === '/health') {
     try {
       if (req.url === '/tools') {
-        catalog ??= inspect('tools').catch(error => { catalog = undefined; throw error; });
-        return send(200, 'application/json', JSON.stringify(await catalog));
+        return send(200, 'application/json', JSON.stringify(await toolCatalog()));
       }
       healthCheck ??= inspect('search_status').finally(() => { healthCheck = undefined; });
       return send(200, 'application/json', JSON.stringify(await healthCheck));

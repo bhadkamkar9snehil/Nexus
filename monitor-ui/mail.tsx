@@ -38,11 +38,12 @@ export function Chip({ children, active = false }: { children: string; active?: 
 
 // Read-only polling never overlaps requests or publishes a response after the view changes.
 export function usePoll(path:string,ms:number,onData:(value:any)=>void,onError:(error:unknown)=>void=()=>{},revision?:unknown){
-  const show=useRef(onData);show.current=onData;
+  const show=useRef(onData),failed=useRef(onError);show.current=onData;failed.current=onError;
   useLayoutEffect(()=>{if(lastAnswers.has(path))show.current(lastAnswers.get(path));},[path]);
   useEffect(()=>{
     let stopped=false,timer:ReturnType<typeof setTimeout>;
-    const poll=async()=>{try{const value=await api(path);if(!stopped)onData(value);}catch(e){if(!stopped)onError(e);}finally{if(!stopped)timer=setTimeout(poll,ms);}};
+    // While the monitor still asks other computers, the page shows what is known and looks again soon.
+    const poll=async()=>{let next=ms;try{const value=await api(path);if(value?.checking)next=Math.min(ms,700);if(!stopped)show.current(value);}catch(e){if(!stopped)failed.current(e);}finally{if(!stopped)timer=setTimeout(poll,next);}};
     void poll();return()=>{stopped=true;clearTimeout(timer);};
   },[path,ms,revision]);
 }

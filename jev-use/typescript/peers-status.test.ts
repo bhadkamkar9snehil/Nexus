@@ -16,8 +16,14 @@ test('LAN peers report reachable Nexus, unreachable and unknown responses withou
     if (String(url).includes('unknown')) return new Response('other service', { status: 403 });
     return Response.json({ error: 'Invalid or expired code' }, { status: 403 });
   }) as typeof fetch;
-  const result = await handleApi(root, 'GET', new URL('http://localhost/api/peers?view=inbox'), {}, { run: async () => null, fetcher });
-  const peers = (result.json as { peers: { name: string; online: boolean | null; paired: boolean }[] }).peers;
+  // The first answer does not wait for the network; the next one has what the computers said.
+  const read = async () => (await handleApi(root, 'GET', new URL('http://localhost/api/peers?view=inbox'), {}, { run: async () => null, fetcher })).json as { checking: boolean; peers: { name: string; online: boolean | null; paired: boolean }[] };
+  const first = await read();
+  assert.equal(first.checking, true);
+  assert.deepEqual(first.peers.map(p => p.online), [null, null, null]);
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const { peers, checking } = await read();
+  assert.equal(checking, false);
   assert.deepEqual(peers.map(p => [p.name, p.online, p.paired]), [['online', true, true], ['offline', false, true], ['unknown', null, true]]);
 });
 

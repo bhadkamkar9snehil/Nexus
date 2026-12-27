@@ -1,11 +1,15 @@
 // Runs this computer's Nexus tools for another of the owner's own computers (POST /peer/tools).
-// Access needs all three: the pairing token, a Tailscale address of the same account, and the "Remote tools" switch for that
-// computer (on for the owner's own computers unless turned off). LAN and relay requests are refused: plain HTTP must not carry remote control.
+// Access needs the pairing token, a computer Tailscale has confirmed as the owner's own, and the "Remote tools" switch for it (on for
+// those computers unless turned off). The request itself must come from a Tailscale address of the same account, or sealed through the
+// internet relay. LAN requests are refused: plain HTTP must not carry remote control.
 import { join } from 'node:path';
 import { tailnet } from '../peers-auto.mjs';
 import { toolsPeer } from '../peers.mjs';
+import { relayAddress } from '../relay-client.mjs';
 
-const IDLE_MS = 10 * 60_000, CALL_MS = 150_000, OWNER_MS = 30_000;
+const IDLE_MS = 10 * 60_000, CALL_MS = 150_000, OWNER_MS = 30_000, HOLD_MS = 25_000, KEEP_MS = 5 * 60_000;
+/** Stands in for the sender's address when a request came sealed through the internet relay. */
+export const VIA_RELAY = 'relay';
 // One MCP connection per calling computer, so Activity shows who made each call. Terminal sessions outlive it.
 const sessions = new Map();
 let owners = { at: 0, ips: new Set() };
@@ -49,17 +53,43 @@ async function withSession(name, action) {
 
 export async function closeRemoteSessions() { await Promise.all([...sessions.values()].map(s => s.close())); }
 
-/** Handles POST /peer/tools: {action:'list'} or {action:'call', name, arguments}. */
-export async function handleRemoteTools(root, remoteIp, authorization, body, run) {
-  const { status, peer } = await toolsPeer(root, authorization);
-  if (status === 401) return { status, json: { error: 'Not paired with this computer' } };
-  if (!await ownDevice(remoteIp, run)) return { status: 403, json: { error: 'Remote tools work only between your own computers over Tailscale' } };
-  if (status !== 200) return { status, json: { error: `Remote tools are off for ${peer.name}. Turn them on there in Nexus > Devices.` } };
-  const { action, name, arguments: args = {} } = body ?? {};
-  if (action !== 'list' && (action !== 'call' || typeof name !== 'string' || typeof args !== 'object' || !args)) return { status: 400, json: { error: 'action list or call required' } };
+// Calls by sender and id. A sender that lost the answer, or waits for a long call, asks again with the same id: the tool never runs twice.
+const calls = new Map();
+const LOST = { status: 410, json: { error: 'Nexus restarted there during this call. Check whether it ran before repeating it.' } };
+
+async function run(peerName, { action, name, arguments: args = {} }) {
   try {
-    return { status: 200, json: await withSession(peer.name, client => action === 'list' ? client.listTools() : client.callTool({ name, arguments: args }, { timeout: CALL_MS })) };
+    return { status: 200, json: await withSession(peerName, client => action === 'list' ? client.listTools() : client.callTool({ name, arguments: args }, { timeout: CALL_MS })) };
   } catch (error) {
     return { status: 502, json: { error: String(error?.message ?? error).slice(0, 500) } };
   }
+}
+
+/** Starts a call or joins the one with this id. Answers 202 when it is still running after hold_ms. */
+async function once(peerName, body) {
+  if (!/^[0-9a-f]{32}$/.test(body.id ?? '')) return run(peerName, body); // Nexus before 1.44
+  const key = peerName + ':' + body.id;
+  if (!calls.has(key)) {
+    if (body.started) return LOST;
+    const call = run(peerName, body);
+    calls.set(key, call);
+    void call.then(() => setTimeout(() => calls.delete(key), KEEP_MS).unref());
+  }
+  const hold = Number.isInteger(body.hold_ms) ? Math.min(Math.max(body.hold_ms, 0), HOLD_MS) : HOLD_MS;
+  let timer;
+  const waiting = new Promise(resolve => { timer = setTimeout(resolve, hold, { status: 202, json: { pending: true } }); });
+  try { return await Promise.race([calls.get(key), waiting]); } finally { clearTimeout(timer); }
+}
+const validRequest = ({ action, name, arguments: args = {} } = {}) => action === 'list' || (action === 'call' && typeof name === 'string' && typeof args === 'object' && Boolean(args));
+
+/** Handles POST /peer/tools: {action:'list'} or {action:'call', name, arguments}, with id, hold_ms and started from newer senders. */
+export async function handleRemoteTools(root, remoteIp, authorization, body, tailscale) {
+  const { status, peer } = await toolsPeer(root, authorization);
+  if (status === 401) return { status, json: { error: 'Not paired with this computer' } };
+  if (remoteIp !== VIA_RELAY && !await ownDevice(remoteIp, tailscale)) return { status: 403, json: { error: 'Remote tools work only between your own computers, over Tailscale or the internet relay' } };
+  if (status !== 200) return { status, json: { error: `Remote tools are off for ${peer.name}. Turn them on there in Nexus > Devices.` } };
+  if (!validRequest(body ?? {})) return { status: 400, json: { error: 'action list or call required' } };
+  const result = await once(peer.name, body);
+  // The sender keeps this address, so it can still reach this computer when Tailscale is down.
+  return body.action === 'list' && result.status === 200 ? { ...result, json: { ...result.json, relay: await relayAddress(root) } } : result;
 }
