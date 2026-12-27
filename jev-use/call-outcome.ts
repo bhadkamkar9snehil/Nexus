@@ -1,5 +1,6 @@
 // Turns a tool result or failure into the words the run log keeps. Messages can hold paths and content, so only a fixed code is logged.
 const CODES:[RegExp,string][]=[
+  [/_OUTBOUND|opt-in|disabled|not enabled|turned off/i,'switched_off'],
   [/ENOENT|not found|does not exist|must be an existing/i,'not_found'],
   [/outside allowed roots|Protected (?:file path|search root)/i,'path_not_allowed'],
   [/EACCES|EPERM|access is denied/i,'access_denied'],

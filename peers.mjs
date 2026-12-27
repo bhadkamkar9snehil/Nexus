@@ -362,10 +362,13 @@ export async function toolsPeer(root,authorization){
   if(!peer)return {status:401};
   return {status:peer.enabled&&peer.own&&peer.allow.tools!==false?200:403,peer:{name:peer.name}};
 }
+const tailscaleRoute=peer=>peer?.own&&peer.enabled&&peer.outbound?candidates(peer).find(u=>routeOf(u)==='tailscale'):undefined;
+/** The owner's other computers that can be reached over Tailscale, with the token each expects. */
+export async function ownRoutes(root){return (await load(root)).peers.map(p=>({name:p.name,token:p.outbound,url:tailscaleRoute(p)})).filter(p=>p.url);}
 /** Runs or lists tools on one of the owner's computers. One attempt over Tailscale only: a call may have side effects. */
 export async function callPeerTools(root,name,body,fetcher=fetch){
   const peer=(await load(root)).peers.find(p=>p.name===name);
-  const url=peer?.own&&peer.enabled&&peer.outbound&&candidates(peer).find(u=>routeOf(u)==='tailscale');
+  const url=tailscaleRoute(peer);
   if(!url)throw Error('Unknown device '+name+'. Call list_devices.');
   try{
     const response=await fetcher(url+'/peer/tools',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound},body:JSON.stringify(body),signal:AbortSignal.timeout(body.action==='list'?30_000:160_000)});

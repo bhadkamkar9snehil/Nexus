@@ -4,11 +4,12 @@ import {Button} from './upstream/button';
 import {Panel} from './upstream/viz';
 import {Metrics,State,Workload} from './widgets';
 import {ObservabilityView} from './observability';
+import {ReviewView} from './review';
 import {Run,Runtime,number,money,names} from './data';
 
 const control='h-8 min-w-0 border bg-surface px-2 text-xs';
-export type ConsoleTab='activity'|'usage'|'health';
-export const consoleTabs=[['activity','Activity & traces'],['usage','Usage & cost'],['health','Runtime health']] as const;
+export type ConsoleTab='activity'|'review'|'usage'|'health';
+export const consoleTabs=[['activity','Activity & traces'],['review','Agent review'],['usage','Usage & cost'],['health','Runtime health']] as const;
 const tabHref=(tab:ConsoleTab)=>'#/overview/'+tab;
 type Props={tab:ConsoleTab;query:string;runs:Run[];runtime:Runtime|null;runtimeError:string;checking:boolean;refresh:()=>void;loading:boolean;disconnected:boolean};
 export function CommandCentre({tab,query,runs,runtime,runtimeError,checking,refresh,loading,disconnected}:Props){
@@ -32,6 +33,7 @@ export function CommandCentre({tab,query,runs,runtime,runtimeError,checking,refr
    <a href={tabHref('health')} className="ml-auto text-signal hover:underline">Health details</a><Button size="sm" variant="ghost" disabled={checking} onClick={refresh}>{checking?'Checking…':'Check now'}</Button>
   </div>
   <div hidden={tab!=='activity'} className="min-w-0"><ObservabilityView runs={scoped} now={at} loading={loading} disconnected={disconnected} initialQuery={query}/><details className="border mt-2"><summary className="ops-summary">Execution mix & duration distribution</summary><Workload runs={mcp}/></details></div>
+  {tab==='review'&&<ReviewView age={age}/>}
   {tab==='usage'&&<UsageView runs={mcp}/>}
   {tab==='health'&&<HealthView runtime={runtime} error={runtimeError}/>}
  </div>;

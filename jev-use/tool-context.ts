@@ -1,6 +1,7 @@
 export type ToolInvocation = {
   traceId?: string;
   client?: string;
+  connection?: string;
   spanId?: string;
   name: string;
   args: Record<string, any>;

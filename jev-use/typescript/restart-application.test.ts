@@ -64,7 +64,9 @@ test('independent supervisor closes and restarts an exact interactive process', 
   }
 });
 
-test('quit shortcut restarts an app that refuses window close and preserves arguments', { timeout: 80000, skip: process.platform !== 'win32' }, async () => {
+const screenLocked = async () => /LogonUI/i.test((await promisify(execFile)('tasklist.exe', ['/fi', 'imagename eq LogonUI.exe'])).stdout);
+test('quit shortcut restarts an app that refuses window close and preserves arguments', { timeout: 80000, skip: process.platform !== 'win32' }, async t => {
+  if (await screenLocked()) return t.skip('Windows accepts no shortcut while the screen is locked');
   const fixture = join(import.meta.dirname, 'fixtures/restart-shortcut.ps1');
   const target = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', fixture, '-Marker', 'nexus-restart-check']);
   let errors = '';

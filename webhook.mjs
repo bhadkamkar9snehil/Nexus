@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { receive, sendMessage, peerFleetInventory, deliveryCapability, peerProcessingReceipt } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
 import { handleRemoteTools } from './jev-use/remote-host.mjs';
+import { handlePeerInstaller } from './peer-install.mjs';
+import { createReadStream } from 'node:fs';
 import { emit } from './events.mjs';
 import {sharedEventStore} from './peer-message-store.mjs';
 import { accepts, loadWebhookConfig } from './webhook-config.mjs';
@@ -61,7 +63,12 @@ const peerRoutes = {
   '/peer/hello': { limit: 16 * 1024, handle: (root, ip, body) => handleHello(root, ip, body) },
   '/peer/pair': { limit: 16 * 1024, handle: (root, ip, body) => handlePair(root, ip, body) },
   '/peer/tools': { limit: 2 * 1024 * 1024, handle: (root, ip, body, authorization) => handleRemoteTools(root, ip, authorization, body) },
+  '/peer/installer': { limit: 16 * 1024, handle: (root, ip, body, authorization) => handlePeerInstaller(root, ip, authorization, body) },
 };
+function sendFile(res, { path, size, from }) {
+  res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': size - from });
+  createReadStream(path, { start: from }).on('error', () => res.destroy()).pipe(res);
+}
 function jsonRoute(root, req, res, { limit, handle }) {
   let size = 0; const chunks = [];
   req.on('data', (c) => { size += c.length; if (size > limit) req.destroy(); else chunks.push(c); });
@@ -69,6 +76,7 @@ function jsonRoute(root, req, res, { limit, handle }) {
     try {
       const remote = String(req.socket.remoteAddress ?? '').replace(/^::ffff:/, '');
       const result = await handle(root, remote, JSON.parse(Buffer.concat(chunks).toString('utf8')), req.headers.authorization);
+      if (result.file) return sendFile(res, result.file);
       res.writeHead(result.status, { 'Content-Type': 'application/json' }).end(JSON.stringify(result.json));
     } catch { res.writeHead(400).end(); }
   });

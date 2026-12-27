@@ -819,7 +819,7 @@ async function helperJson(systemPrompt, context, requireKey, reason, modelOverri
         "TYPE_TEXT needs TEXT_MODEL_API_KEY; no text is hardcoded or guessed by the executor."
       );
     }
-    throw new Error("Text helper is not configured.");
+    throw new Error(NO_TEXT_HELPER);
   }
   const base = (process.env.TEXT_MODEL_BASE_URL ?? "https://api.deepseek.com/v1").replace(/\/+$/, "");
   const model = modelOverride ?? process.env.TEXT_MODEL ?? "deepseek-chat";
@@ -978,6 +978,7 @@ async function reviewAnswer(context, client) {
 function answerReviewContext(goal, answer, current, observedProgress, elements = "") {
   return { ...clockContext(), user_goal: goal, proposed_answer: answer, current: { ...current, elements }, observed_progress: compactObservations(observedProgress, current.tables) };
 }
+var NO_TEXT_HELPER = "Text helper is not configured.";
 async function prepareAnswer(agent) {
   if (!await requiresAnswer(agent.client, agent.goal)) return { status: "not_requested" };
   let feedback;
@@ -990,6 +991,8 @@ async function prepareAnswer(agent) {
     } catch (error) {
       generationError = String(error);
     }
+    // Writing the answer is a convenience. The caller gets final_text and can read the answer there.
+    if (generationError?.includes(NO_TEXT_HELPER)) return { status: "unwritten", reason: "Goal met. Read the answer in final_text; no model is configured here to write it." };
     if (generationError) return { status: "unverified", reason: generationError };
     const context = answerReviewContext(agent.goal, answer, outcomeObservation(agent.page), agent.progressObservations, answerElements(agent.page));
     trace("answer_review_request", context);
@@ -1174,6 +1177,8 @@ async function checkCompletion(agent, lastKind) {
     if (prepared.status === "supported" || prepared.status === "not_requested") {
       agent.preparedAnswer = prepared;
       agent.answerNote = void 0;
+    } else if (prepared.status === "unwritten") {
+      agent.answerNote = prepared.reason;
     } else if (prepared.status === "missing_evidence") {
       complete = false;
       assessment = { ...assessment, status: "INCOMPLETE", basis: "NONE" };
@@ -1287,7 +1292,7 @@ async function decideStep(a) {
   }
   const repair = a.repairHint;
   a.repairHint = null;
-  const conditions = Object.keys(a.expectation).length ? `Required completion evidence (all patterns must match the current observation): ${JSON.stringify(a.expectation)}. Continue toward this evidence; a setup screen is not a completed result.` : "";
+  const conditions = Object.keys(a.expectation).length ? `Required completion evidence (all patterns must match the current observation): ${JSON.stringify(a.expectation)}. Continue toward this evidence; a setup screen is not a completed result.${evidenceMet(a) ? " The current observation already matches all of it: choose DONE unless the goal names an action that has not been performed yet." : ""}` : "";
   rememberObservation(a.progressObservations, a.page, a.history.length);
   const goal = [a.goal, conditions, progressHint(a.goalAssessment), repair].filter(Boolean).join("\n\n");
   const dead = new Set(
@@ -1329,6 +1334,10 @@ function reportDecision(a, page, repaired) {
     url: page.url
   });
 }
+function evidenceMet(a) {
+  const checks = completionEvidence(a.page, a.expectation);
+  return checks.length > 0 && checks.every((check) => check.matched);
+}
 async function actStep(a) {
   const decision = a.decision;
   const page = a.page;
@@ -1341,6 +1350,11 @@ async function actStep(a) {
   const selected = decision.choice;
   if (selected !== "DONE" && decision.goal_status === "SATISFIED" && (decision.goal_confidence ?? 1) >= 0.6) {
     if (await a.confirmDone(a.history.at(-1)?.kind)) a.phase = "done";
+    return;
+  }
+  // Waiting or giving up is pointless once all requested evidence is in view.
+  if ((selected === "BLOCKED" || decision.operation === "WAIT") && evidenceMet(a) && await a.confirmDone(a.history.at(-1)?.kind)) {
+    a.phase = "done";
     return;
   }
   if (selected === "DONE" || selected === "BLOCKED") {

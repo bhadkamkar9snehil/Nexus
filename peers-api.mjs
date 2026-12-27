@@ -15,6 +15,7 @@ import {listProjects,configureProject,appendKnowledge,searchKnowledge,exportKnow
 import {chatView} from './fleet-chat.mjs';
 import {policyReport,changePolicy} from './fleet-policy-replay.mjs';
 import {fleetTiming} from './fleet-timing.mjs';
+import {reviewRuns} from './agent-review.mjs';
 
 const fail = (status, message) => ({ status, json: { error: message } });
 const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
@@ -51,6 +52,11 @@ const routes = new Map([
   ['POST /api/fleet/config', async ({ root, body }) => ({status:200,json:await saveFleet(root,body)})],
   ['POST /api/fleet/preview', async ({ root, body, fetcher }) => ({status:200,json:await previewFleetJob(root,body,{fetcher})})],
   ['POST /api/fleet/dispatch', async ({ root, body, fetcher }) => ({status:200,json:await dispatchFleetJob(root,body,{execute:runFleetProfile,fetcher})})],
+  ['GET /api/review', async ({ root, url }) => {
+    const hours=Number(url.searchParams.get('hours')??168);
+    if(!Number.isInteger(hours)||hours<1||hours>720)return fail(400,'hours must be 1-720');
+    return {status:200,json:await reviewRuns(root,{hours,limit:30,client:url.searchParams.get('client')||undefined})};
+  }],
   ['GET /api/peers', async ({ root, url, body, run: live, fetcher }) => {
     const run = live === runTailscale ? recentTailscale : live;
     const net = await tailnet(run);

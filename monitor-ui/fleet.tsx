@@ -4,7 +4,7 @@ import {Bot,Network,Activity} from 'lucide-react';
 import {Panel} from './upstream/viz';
 import {Button} from './upstream/button';
 import {RichMessage} from './rich-message';
-import {api,field} from './mail';
+import {api,field,useLastAnswers} from './mail';
 import {ChipSet,Labeled,Segmented,Toggle} from './pickers';
 import {WorkspaceRecords} from './workspaces';
 import {TriggerControls} from './fleet-triggers';
@@ -78,6 +78,7 @@ export function FleetView(){
  const fail=(e:unknown)=>ErrorState(e instanceof Error?e.message:'Request failed');
  async function refresh(remote=true,reset=false){const result:Inventory=await api('/api/fleet'+(remote?'':'?local=1'));Inv(result);if(reset||!dirty)ConfigState(result.config);}
  async function loadJobs(){const r=await api('/api/fleet/jobs');Jobs(r.jobs??[]);}
+ useLastAnswers({'/api/fleet?local=1':(r:Inventory)=>{Inv(r);ConfigState(r.config);},'/api/fleet/jobs':r=>Jobs(r.jobs??[])});
  useEffect(()=>{let stop=false;api('/api/fleet?local=1').then((r:Inventory)=>{if(!stop){Inv(r);ConfigState(r.config);}}).catch(fail);loadJobs().catch(fail);const t=setInterval(()=>loadJobs().catch(()=>{}),5000);return()=>{stop=true;clearInterval(t)};},[]);
  async function act(fn:()=>Promise<unknown>){Busy(true);ErrorState('');try{await fn();}catch(e){fail(e)}finally{Busy(false)}}
  function change(next:Config){ConfigState(next);Dirty(true)}

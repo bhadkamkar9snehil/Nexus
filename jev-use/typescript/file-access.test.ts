@@ -80,5 +80,6 @@ test('call outcomes: answers without a status are not errors; failures carry a r
   assert.equal(callStatus('x',{status:'error'}),'error');assert.equal(callStatus('x',{status:'partial'}),'blocked');
   assert.equal(errorCode(Object.assign(new Error('ENOENT: C:\\private\\name'),{code:'ENOENT'})),'not_found');
   assert.equal(errorCode(new Error('Path outside allowed roots: C:\\x')),'path_not_allowed');
+  assert.equal(errorCode(new Error('Set NEXUS_VISUAL_OUTBOUND=1 to allow image upload')),'switched_off');
   assert.equal(errorCode(new TypeError('odd')),'TypeError');
 });

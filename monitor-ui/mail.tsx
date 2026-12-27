@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { apiUrl } from './data';
 import { cn } from './utils';
 
@@ -15,12 +15,20 @@ export const field = 'w-full min-w-0 rounded-none border bg-surface px-2 py-1.5 
 export const time = (at: number) => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 export const peerStatus = (p: Peer) => !p.enabled ? 'Disabled' : !p.paired ? 'Pairing' : p.online === null ? 'Paired' : p.online ? 'Online' : 'Offline';
 
+// The last answer of every read. A page that is opened again shows it at once and refreshes behind it.
+const lastAnswers = new Map<string, unknown>();
+export const lastAnswer = (path: string) => lastAnswers.get(path) as any;
+/** Shows the last answer to these reads before the first paint of a page. */
+export function useLastAnswers(shown: Record<string, (value: any) => void>) {
+  useLayoutEffect(() => { for (const [path, show] of Object.entries(shown)) if (lastAnswers.has(path)) show(lastAnswers.get(path)); }, []);
+}
 export async function api(path: string, body?: object) {
   const response = await fetch(apiUrl(path), body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Nexus': '1' }, body: JSON.stringify(body),
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Request failed');
+  if (body === undefined) lastAnswers.set(path, result);
   return result;
 }
 
@@ -30,6 +38,8 @@ export function Chip({ children, active = false }: { children: string; active?: 
 
 // Read-only polling never overlaps requests or publishes a response after the view changes.
 export function usePoll(path:string,ms:number,onData:(value:any)=>void,onError:(error:unknown)=>void=()=>{},revision?:unknown){
+  const show=useRef(onData);show.current=onData;
+  useLayoutEffect(()=>{if(lastAnswers.has(path))show.current(lastAnswers.get(path));},[path]);
   useEffect(()=>{
     let stopped=false,timer:ReturnType<typeof setTimeout>;
     const poll=async()=>{try{const value=await api(path);if(!stopped)onData(value);}catch(e){if(!stopped)onError(e);}finally{if(!stopped)timer=setTimeout(poll,ms);}};

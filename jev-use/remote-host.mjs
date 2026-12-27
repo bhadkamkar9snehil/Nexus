@@ -10,7 +10,7 @@ const IDLE_MS = 10 * 60_000, CALL_MS = 150_000, OWNER_MS = 30_000;
 const sessions = new Map();
 let owners = { at: 0, ips: new Set() };
 
-async function ownDevice(ip, run) {
+export async function ownDevice(ip, run) {
   if (Date.now() - owners.at > OWNER_MS || !owners.ips.has(ip)) {
     const net = await tailnet(run);
     owners = { at: Date.now(), ips: new Set((net?.devices ?? []).filter(d => d.mine).map(d => d.ip)) };

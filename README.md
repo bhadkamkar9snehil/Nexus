@@ -191,6 +191,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `start_search`, `get_more_search_results`, `stop_search`, `list_searches` | Bounded process-local search sessions using the file-name index or ripgrep. |
 | `nexus_read_image` | Local bounded raster preview. |
 | `nexus_get_recent_calls`, `nexus_get_trace` | Read bounded local execution metadata and correlated task references. No payload content. |
+| `nexus_review` | Show an agent its own failed and avoidable calls, the fix for each, and whether it does better than before. |
 | `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
 | `nexus_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
 | `list_processes` | Inspect Windows PID, process name, cumulative CPU seconds and working-set memory. |
@@ -270,7 +271,7 @@ Open **Nexus Harness** from the Windows Start menu. The installed interface open
 
 Closing or minimizing the window keeps Nexus in the notification area. After about 30 seconds hidden, the page is suspended in place and uses no CPU; opening it resumes the same page. Notifications, updates and the background runtime continue while it is hidden.
 
-The Command centre shows recorded calls, their traces, usage by tool and runtime checks. Agents & tools holds the capability catalog. The Command centre reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
+The Command centre shows recorded calls, their traces, an agent review with what to change, usage by tool and runtime checks. Ctrl+1 to Ctrl+0 open the pages in menu order. Agents & tools holds the capability catalog. The Command centre reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
 
 Incoming peer messages, configured GitLab events, and available updates use native Windows notifications under **Nexus**. The **Open Inbox** and **Open Updates** actions bring the desktop app to the relevant view. Windows notification settings control how Nexus alerts are displayed.
 
@@ -343,6 +344,8 @@ Jev-backed requests can send task descriptions, selected control state and excer
 ## Updates and rollback
 
 In the desktop app, open **Updates** and select **Update now**. Nexus displays download progress, verifies the release checksum, and hands the update to the same background helper used for automatic updates. Windows may ask for administrator approval. Setup keeps the existing installation directory and reopens Nexus after verifying that its monitor is running. If the old monitor stops responding, Setup checks the Windows scheduled task, process owner, executable and command line before replacing it. Manual and automatic updates share a verified installer cache. Interrupted downloads resume when the server supports HTTP Range. If the update fails, check `%LOCALAPPDATA%\Nexus\last-install-receipt.json` and the installer log named there.
+
+Your own computers pass updates to each other. The updater first asks your other computers over Tailscale for the installer and uses GitLab or GitHub when none has it. The file must match the SHA-256 of the published release, whichever computer sent it. After an update a computer tells the others, so they check at once instead of at their next 10-minute check. Each computer keeps the installer of its current version for this. Only computers you own can ask; a teammate's computer cannot. A computer without Nexus still needs the installer from the release page.
 
 To roll back, choose an older release in **Versions**. A rollback turns off automatic updates so the newer release is not immediately reinstalled. Reconnect agents after the upgrade or rollback to use the updated tools. Source and ZIP deployments are updated separately from the installer-managed app.
 

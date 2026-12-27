@@ -31,7 +31,8 @@ test('profiles persist with revision and no executable or workspace in public in
   const slot=await acquireFleetRun(root,saved.profiles[0]);
   await assert.rejects(acquireFleetRun(root,saved.profiles[0]),/busy/);
   await slot.finish('completed',{status:'reported',inputTokens:20,outputTokens:5});
-  await assert.rejects(acquireFleetRun(root,saved.profiles[0]),/limit/);
+  assert.equal(saved.profiles[0].maxTurnsPerHour,null); // there is no hourly limit: a finished run frees the agent
+  await (await acquireFleetRun(root,saved.profiles[0])).finish('completed',{status:'reported'});
 });
 test('routing filters permissions, capability, time, availability and quota, then ranks deterministically',()=>{
   const c={address:'pc/a',runtime:'claude',model:'sonnet',enabled:true,available:true,adapter:'supported',allowFull:false,capabilities:['review'],busy:false,recentTurns:0,maxTurnsPerHour:2,maxPromptChars:500,maxDurationMs:30000,priority:50,quota:{status:'unknown'}};

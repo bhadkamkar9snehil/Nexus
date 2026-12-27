@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/client';
@@ -18,6 +18,7 @@ import { attachClaudeChannel, eventInstructions } from './channel.js';
 import { traceContext, traceMeta, withTrace } from './trace-context.js';
 import { appendRun } from '../run-history.mjs';
 import { currentVersion } from '../version.mjs';
+import { createPatternWatch, PATTERNS, withFix } from '../agent-advice.mjs';
 import { jevClient, requireJevKey, withToolKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 import { parseWindowState } from './typescript/native.js';
@@ -174,6 +175,8 @@ const skills = await SkillsExtension.load(skillFiles(join(root, 'skills')), { ca
   .catch((error: unknown) => { console.error('WARNING: Skills over MCP is unavailable: ' + String(error)); return undefined; });
 const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://shared-harness/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool.';
 
+/** Adds tips to an ordinary answer; a task handle or another protocol result stays as it is. */
+const withTips = <T extends { content?: unknown[] }>(result: T, tips: unknown[]): T => tips.length && Array.isArray(result.content) ? { ...result, content: [...result.content, ...tips] } : result;
 async function formatToolResult(name:string,output:string,metrics:any,id:string,envelope:unknown,meta:unknown){
     if(name==='nexus_start_task'&&metrics.task_id&&supportsTasks(envelope,meta))return await taskHandle(metrics.task_id) as any;
     if(name==='nexus_read_image'&&typeof metrics.blob==='string'){
@@ -189,9 +192,32 @@ async function formatToolResult(name:string,output:string,metrics:any,id:string,
 
 const { version } = await currentVersion(root, { readText: async path => readFileSync(path, 'utf8') });
 
+// Claude Code hides MCP tools behind a search by default. These few stay visible, because an agent that never sees them never uses them.
+const ALWAYS_VISIBLE = new Set(['nexus_run_script', 'read_process_output', 'find_files', 'nexus_read_document', 'nexus_review']);
+const NEXUS_INSTRUCTIONS = 'Nexus: tools for this Windows computer and the owner\'s other computers. Use them for: finding any file on the PC at once (find_files), searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ' +
+  'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), Windows apps (jev_desktop), work on or messages to other computers and agents (nexus_peers, nexus_mail, nexus_fleet), long tasks that survive this session (nexus_start_task). ' +
+  'If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
+
+/** Remembers this connection's calls: a keyed fingerprint tells repeated calls apart without logging arguments, and each kind of tip is given once. */
+function callWatch() {
+  const salt = randomBytes(16), id = randomBytes(6).toString('hex'), watch = createPatternWatch(), told = new Set<string>();
+  return {
+    id,
+    key: (tool: string, args: unknown) => createHmac('sha256', salt).update(tool + JSON.stringify(args ?? {})).digest('hex').slice(0, 12),
+    /** The tip this finished call earns, as extra answer text: none or one. An offset reads the next page of output, so it is not polling. */
+    tips(call: { tool: string; at: number; key: string; failed: boolean; session?: string }, args: Record<string, unknown> = {}) {
+      const pattern = watch({ ...call, waited: args.until_exit === true || args.offset !== undefined }).find(found => !told.has(found.id))?.id;
+      if (!pattern) return [];
+      told.add(pattern);
+      return [{ type: 'text' as const, text: `Nexus tip: ${PATTERNS[pattern].title.toLowerCase()}. ${PATTERNS[pattern].fix}` }];
+    },
+  };
+}
+
 function createServer(era: 'legacy' | 'modern') {
+const calls = callWatch();
 const registry = createCoreRegistry();
-const mcp = new McpServer({ name: 'shared-jev', version }, { capabilities: { tools: {} }, extensions: skills ? [skills] : [], instructions: eventInstructions(era) + (skills ? ' ' + SKILL_INSTRUCTIONS : '') });
+const mcp = new McpServer({ name: 'shared-jev', version }, { capabilities: { tools: {} }, extensions: skills ? [skills] : [], instructions: NEXUS_INSTRUCTIONS + (skills ? SKILL_INSTRUCTIONS + ' ' : '') + eventInstructions(era) });
 const server = mcp.server;
 const files=createFiles();
 server.registerCapabilities({extensions:{[FILES]:files.capabilities}});
@@ -202,7 +228,7 @@ attachTasks(server);
 if (era === 'legacy') attachClaudeChannel(server, root);
 server.setRequestHandler('tools/list', async (request,ctx) => {
  const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
- return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension)};
+ return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension).map(t=>ALWAYS_VISIBLE.has(t.name)?{...t,_meta:{'anthropic/alwaysLoad':true}}:t)};
 });
 server.setRequestHandler('tools/call', async ({ params },ctx) => {
  setFlagsFromString('--semi-space-growth-factor=2'); // start.mjs holds it at 1 while loading
@@ -212,6 +238,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   const toolUse=(params._meta as Record<string,unknown>|undefined)?.['claudecode/toolUseId'];
   const toolCallId=typeof toolUse==='string'&&/^[\w-]{1,128}$/.test(toolUse)?toolUse:undefined;
   const id = randomUUID();
+  const argKey=calls.key(params.name,params.arguments);
   const started = Date.now();
   const monotonicStart=performance.now();
   const envelope=ctx.mcpReq.envelope as Record<string,any>|undefined;
@@ -245,7 +272,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   const assignment={fleetJobId:scopedId(process.env.NEXUS_FLEET_JOB_ID),agentId:scopedId(process.env.NEXUS_FLEET_AGENT),workflowId:scopedId(process.env.NEXUS_WORKFLOW_ID),workflowStepId:scopedId(process.env.NEXUS_WORKFLOW_STEP_ID)};
   const record = (details: object) => {
     if (!monitored) return;
-    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',...assignment,spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,requestBytes, requestFields, ...details });
+    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',...assignment,spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,conn:calls.id,argKey,requestBytes, requestFields, ...details });
   };
   record({ status: 'running' });
   try {
@@ -263,7 +290,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     const goal = ['jev_browse','jev_desktop'].includes(params.name) ? required('goal') : '';
     preparationMs=Math.round(performance.now()-monotonicStart);
     const executionStart=performance.now();
-    const output = fileResult?.content[0]?.text ?? await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity });
+    const output = fileResult?.content[0]?.text ?? await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity,connection:calls.id });
     executionMs=Math.round(performance.now()-executionStart);
     let metrics;
     try { metrics = JSON.parse(output); } catch { metrics = {}; }
@@ -272,12 +299,15 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     // Only bounded non-content visual telemetry. No image, prompt, label, path or criteria values.
     const visual = params.name.startsWith('visual_') ? { model: metrics.model==='jev-1.14.0'?metrics.model:undefined, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
     record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, visual, ...usageMetrics(decisions) });
+    const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id},params.arguments);
     if(fileResult)return fileResult as any;
-    return await formatToolResult(params.name,output,metrics,id,envelope,params._meta);
+    const result=await formatToolResult(params.name,output,metrics,id,envelope,params._meta);
+    return withTips(result,tips);
   } catch (error) {
     record({ status: 'error', ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, errorType:errorCode(error), ...usageMetrics() });
     if(error instanceof ProtocolError)throw error;
-    return { isError: true, content: [{ type: 'text', text: String(error) }] };
+    const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:true},params.arguments);
+    return { isError: true, content: [{ type: 'text', text: withFix(String(error),errorCode(error)) }, ...tips] };
   }
 }));
 });

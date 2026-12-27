@@ -73,10 +73,16 @@ async function uffsNotReady(options: Options, drive: string): Promise<Found> {
     notice: 'The file index is still loading, so only this folder was searched.' + hint };
 }
 
+/** Starts the UFFS service if it is stopped. A service that loads its saved index never sees later changes (0.6.47), so it always reads the disk. */
+export async function startUffs(timeout = 5000) {
+  const executable = uffsExecutable(), cold = !await uffsRunning();
+  if (cold) await execute(executable, ['--daemon', 'start', '--no-cache'], { windowsHide: true, timeout, cwd: dirname(executable) }).catch(() => {});
+  return cold;
+}
+
 async function findWithUffs(options: Options): Promise<Found> {
   const executable = uffsExecutable();
-  const cold = !await uffsRunning();
-  if (cold) await execute(executable, ['--daemon', 'start'], { windowsHide: true, timeout: 5000, cwd: dirname(executable) }).catch(() => {});
+  const cold = await startUffs();
   const args = ['--search', options.pattern, '--drive', options.drive, '--format', 'json', '--limit', String(options.limit + 1)];
   if (options.kind !== 'any') args.push(options.kind === 'file' ? '--files-only' : '--dirs-only');
   if (options.pathFilter) args.push('--in-path', options.pathFilter);
@@ -93,6 +99,11 @@ async function findWithUffs(options: Options): Promise<Found> {
     if (typeof row.path !== 'string' || typeof row.name !== 'string' || typeof row.is_directory !== 'boolean') throw new Error('Unexpected UFFS output');
     return { path: row.path, name: row.name, size: row.size, isDirectory: row.is_directory, treeSize: row.treesize };
   });
+  if (!rows.length && scannable(options.pathFilter)) {
+    const { rows: scanned, complete } = await scanFolder(options.pathFilter!, options.pattern, options.kind, options.limit, options.signal);
+    if (scanned.length) return { engine: 'folder_scan', rows: scanned, partial: !complete, coverage: { drive: options.drive.toUpperCase(), state: 'stale', folder: options.pathFilter, complete },
+      notice: 'The file index does not have this folder yet, so the folder itself was searched.' };
+  }
   const index = await readUffsStatus().catch(() => undefined);
   return { engine: 'uffs', rows, coverage: driveCoverage(options.drive, index?.running ? index.drives : undefined) };
 }

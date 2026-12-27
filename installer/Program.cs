@@ -171,6 +171,12 @@ internal static partial class Program
             throw new InvalidDataException("Bundled Node dependencies are missing. Download a fresh installer.");
     }
 
+    private static string InstalledVersion(string root)
+    {
+        try { return File.ReadAllText(Path.Combine(root, "VERSION")).Trim().TrimStart('v'); }
+        catch { return "none"; }
+    }
+
     private static void CleanupUpdateArtifacts(string root)
     {
         try
@@ -181,11 +187,13 @@ internal static partial class Program
             }
         }
         catch { }
+        var keep = $"-{InstalledVersion(root)}-";
         foreach (var dir in new[] { Path.Combine(Path.GetTempPath(), "Nexus-update"), Path.Combine(Logs, "staged") })
         {
             if (!Directory.Exists(dir)) continue;
             foreach (var file in Directory.GetFiles(dir, "Nexus-Harness-Setup-*.exe"))
             {
+                if (file.Contains(keep, StringComparison.OrdinalIgnoreCase)) continue; // other computers of the owner can fetch it
                 try { File.Delete(file); } catch { }
             }
         }

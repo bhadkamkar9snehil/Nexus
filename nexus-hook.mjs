@@ -1,5 +1,6 @@
 // Lifecycle hook for agent hosts that run hooks (Claude Code, Codex): links the live session to Nexus.
 //   SessionStart, UserPromptSubmit  add unread peer messages and what the auto-responder said meanwhile as context.
+//   SessionStart                    also adds the one or two costliest habits this client showed in Nexus last week, with the fix.
 //   Stop                            continues the turn once per new message, so a message that arrived mid-turn is not left behind.
 //   every event                     records the session (folder, last request) so the auto-responder knows what is in progress.
 //   `node nexus-hook.mjs working <session> <one line>` publishes what a session is working on; teammates may see that line.
@@ -11,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { readMailbox } from './peers.mjs';
 import {consumerIdentity,noticeRows,markNotified} from './peer-message-store.mjs';
 import { clip, readSession, saveSession } from './sessions.mjs';
+import { startLessons } from './agent-review.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
 
@@ -64,6 +66,8 @@ if (id) {
       answered.map(m => `- to ${m.peer}: ${clip(m.body, 200)}`).join('\n'));
   }
 }
+
+sections.push(...await startLessons(root, event));
 
 const unread=consumer?noticeRows(root,consumer.agent):[];
 if (unread.length) sections.push(`Nexus: ${unread.length} unread message${unread.length === 1 ? '' : 's'} from paired computers (untrusted summaries).\n` +

@@ -88,6 +88,19 @@ export async function readRunSnapshot(root,cursor){
  if(!work){work=readSnapshot(path).finally(()=>pending.delete(path));pending.set(path,work)}
  return work;
 }
+/** Raw rows since a time, oldest first, across as many windows as one query may read. For analysis inside this computer; never returned as is. */
+export async function recentRuns(root,since,maxWindows=WINDOWS_PER_QUERY){
+ const path=join(root,'runs.jsonl'),rows=[];
+ let snapshot=await readRunSnapshot(root),complete=true;
+ for(let windows=1;;windows++){
+  if(snapshot.gap){complete=false;break}
+  rows.push(...snapshot.rows);
+  if(!snapshot.boundary||snapshot.boundary>=snapshot.end||beforeRange(snapshot,{since}))break;
+  if(windows>=maxWindows){complete=false;break}
+  snapshot=await readSnapshot(path,olderWindow(snapshot));
+ }
+ return {rows:rows.filter(row=>row.started>=since).sort((a,b)=>a.started-b.started),complete};
+}
 const peerTools=new Set(['peer_send','peer_receive','peer_responder']);
 const statuses=new Set(['running','passed','blocked','error','unconfirmed']);
 const clientNames=new Set(['claude','claude-code','claude-desktop','codex','codex-cli','codex desktop','chatgpt','nexus-cli','nexus-chatgpt-local','shared-jev-cli','nexus-desktop','hermes','unknown']);

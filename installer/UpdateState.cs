@@ -258,9 +258,31 @@ internal static class UpdateState
         return string.IsNullOrEmpty(sha) ? null : sha.ToLowerInvariant();
     }
 
+    // The monitor on this computer holds the pairing tokens and answers 404 when no computer has the file.
+    private static async Task<HttpResponseMessage> RequestPeerAsync(string file, string checksum, long offset, CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:8769/peer-installer?file={file}&sha256={checksum.ToLowerInvariant()}");
+        if (offset > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, null);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(10));
+        try { return await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token); }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException && !ct.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("The Nexus monitor is not answering.", ex); // not retried: the internet source is next
+        }
+    }
+
     internal static async Task DownloadInstallerAsync(string tag, string source, string urlOrPath, string file, string checksum,
         string? token, Action<string, int?, DownloadMetrics?>? progress = null)
     {
+        try
+        {
+            // Another of the owner's computers may already have this exact file. The published checksum decides, not the peer.
+            await DownloadVerifiedAsync((offset, ct) => RequestPeerAsync(Path.GetFileName(file), checksum, offset, ct),
+                file, checksum, CancellationToken.None, progress);
+            return;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or OperationCanceledException) { }
         var gitlabPath = source == "gitlab" ? urlOrPath :
             $"/api/v4/projects/{ProjectPath}/packages/generic/nexus-harness/{tag.TrimStart('v')}/{Path.GetFileName(file)}";
         if (source == "gitlab" || !string.IsNullOrEmpty(token))

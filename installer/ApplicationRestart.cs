@@ -73,19 +73,21 @@ internal static class ApplicationRestart
         if (!File.Exists(driver))
             driver = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Cua\cua-driver\bin\cua-driver.exe");
         if (!File.Exists(driver)) throw new FileNotFoundException("Cua Driver is unavailable for the requested quit shortcut.");
+        var problem = "";
         var (exit, response) = await InvokeAsync(foreground: false);
         var unverifiable = (string?)response?["effect"] == "unverifiable";
         if (unverifiable) target.WaitForExit(3000);
         if (!target.HasExited && (unverifiable || (string?)response?["code"] == "background_unavailable"))
             (exit, _) = await InvokeAsync(foreground: true);
-        if (exit != 0 && !target.HasExited) throw new InvalidOperationException("Quit shortcut failed.");
+        if (exit != 0 && !target.HasExited) throw new InvalidOperationException($"Quit shortcut failed. {problem}".Trim());
 
         async Task<(int Exit, JsonNode? Response)> InvokeAsync(bool foreground)
         {
             var info = new ProcessStartInfo(driver, "call hotkey")
-                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true };
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
+            var problems = child.StandardError.ReadToEndAsync();
             var request = new Dictionary<string, object> { ["pid"] = target.Id, ["window_id"] = target.MainWindowHandle.ToInt64(),
                 ["keys"] = new[] { "ctrl", "q" }, ["session"] = $"nexus-restart-{id:D}" };
             if (foreground) request["delivery_mode"] = "foreground";
@@ -93,7 +95,11 @@ internal static class ApplicationRestart
             child.StandardInput.Close();
             try { await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(15)); }
             catch (TimeoutException) { if (!child.HasExited) child.Kill(); throw; }
-            return (child.ExitCode, JsonNode.Parse(await output));
+            var text = (await output).Trim();
+            // Some refusals are plain text, and a driver that cannot reach its service writes only to stderr.
+            if (text.StartsWith('{')) return (child.ExitCode, JsonNode.Parse(text));
+            problem = text.Length > 0 ? text : (await problems).Trim();
+            return (child.ExitCode, null);
         }
     }
 }

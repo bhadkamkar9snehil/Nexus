@@ -9,8 +9,8 @@ import { homedir } from 'node:os';
 import { join, extname } from 'node:path';
 import { choice } from '@typesafe-ai/sdk';
 import { jevClient } from './key-routing.js';
-import { uffsExecutable, usesEverything } from './find-files.js';
-import { everything, everythingPaths, folderFilter } from './everything.js';
+import { startUffs, uffsExecutable, usesEverything } from './find-files.js';
+import { everything, everythingPaths, folderFilter, scanFolder } from './everything.js';
 
 type Row = { path: string; size: number; modified: number };
 type Unit = { unit: string; n: number; bytes: number; ext: Record<string, number>; files: string[]; candidates: Row[]; loose: boolean };
@@ -49,12 +49,21 @@ export const DEFAULT_PROJECTS: Record<string, string> = {
 };
 
 async function listCommand(root: string): Promise<[string, string[]]> {
+  if (!usesEverything()) await startUffs(60_000);
   if (!usesEverything()) return [uffsExecutable(), ['*', '--drive', root[0], '--files-only', '--in-path', root, '--format', 'json']];
   await everything(['-n', '1', ...folderFilter(root)], { waitMs: 120_000 });
   return [everythingPaths()!.cli, ['-json', '-cp', '65001', '-size', '-date-modified', '/a-d', ...folderFilter(root)]];
 }
 
+/** The indexed files below root. An index can miss a new folder, so an empty answer is checked on disk. */
 async function listFiles(root: string): Promise<Row[]> {
+  const indexed = await listIndexed(root);
+  if (indexed.length || !/^[A-Za-z]:[\\/]+[^\\/]/.test(root)) return indexed;
+  const { rows } = await scanFolder(root, '*', 'file', 50_000);
+  return rows.map(r => ({ path: r.path, size: r.size ?? 0, modified: Math.round(statSync(r.path, { throwIfNoEntry: false })?.mtimeMs ?? 0) }));
+}
+
+async function listIndexed(root: string): Promise<Row[]> {
   const [cli, args] = await listCommand(root);
   return new Promise((resolve, reject) => {
     const child = spawn(cli, args, { windowsHide: true });

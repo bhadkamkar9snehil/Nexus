@@ -12,6 +12,8 @@ import { startPeerDiscovery } from './peers-auto.mjs';
 import {startOutbox,wakePairedOutbox} from './peers.mjs';
 import { startRelay } from './relay-client.mjs';
 import { startAutoUpdate } from './auto-update.mjs';
+import { announceVersion, installerFromPeer } from './peer-install.mjs';
+import { Readable } from 'node:stream';
 import { startVisualWatches } from './visual-watch.mjs';
 import { startConsumption } from './agent-responder.mjs';
 import { firewall } from './firewall.mjs';
@@ -67,6 +69,22 @@ async function recentRuns(){
   }
   return runCache.rows;
 }
+/** For the updater on this computer: the installer from another of the owner's computers, resumable, or 404. */
+async function sendPeerInstaller(req,res,send){
+  const query=new URL(req.url,origin).searchParams,offset=Number(/^bytes=(\d+)-$/.exec(req.headers.range??'')?.[1]??0);
+  const found=await installerFromPeer(import.meta.dirname,{file:query.get('file'),sha256:query.get('sha256'),offset});
+  if(!found)return send(404,'text/plain','No other computer has this installer');
+  res.writeHead(offset?206:200,{'Content-Type':'application/octet-stream','Content-Length':found.size-offset,'X-Nexus-Peer':found.peer,
+    ...(offset?{'Content-Range':`bytes ${offset}-${found.size-1}/${found.size}`}:{})});
+  Readable.fromWeb(found.response.body).on('error',()=>res.destroy()).pipe(res);
+}
+/** Which Nexus this is, and installer bytes for its updater. True when the request was one of these. */
+async function installationReads(req,res,send){
+  if (req.url === '/version') send(200, 'application/json', JSON.stringify(await versionInfo(import.meta.dirname)));
+  else if (req.url.startsWith('/peer-installer?')) await sendPeerInstaller(req,res,send).catch(()=>res.destroy());
+  else return false;
+  return true;
+}
 function desktopApprovalRequired(url, body) {
   if (new URL(url, origin).pathname === '/api/workflows/submit') return body?.preapproveFull === true;
   if (new URL(url, origin).pathname === '/api/peers/set') return body?.allow?.tools === true;
@@ -108,7 +126,7 @@ createServer(async (req, res) => {
     return send(result.status, 'application/json', JSON.stringify(result.json));
   }
   if (req.method !== 'GET') return send(403, 'text/plain', 'Forbidden');
-  if (req.url === '/version') return send(200, 'application/json', JSON.stringify(await versionInfo(import.meta.dirname)));
+  if (await installationReads(req,res,send)) return;
   if (req.url === '/monitor-status') return send(200, 'application/json', JSON.stringify({ application: 'shared-computer-use-monitor', root: import.meta.dirname, pid: process.pid, managed }));
   if (req.url === '/runtime') {
     try {
@@ -173,4 +191,5 @@ createServer(async (req, res) => {
   if(managed){startOutbox(import.meta.dirname,{log:console.error});startConsumption(import.meta.dirname,{log:console.error});}
   startRelay(import.meta.dirname, { port: Number(process.env.NEXUS_WEBHOOK_PORT || 8770), log: console.log,onConnected:()=>wakePairedOutbox(import.meta.dirname) });
   startAutoUpdate(import.meta.dirname, { log: console.error });
+  if(managed)setTimeout(()=>void announceVersion(import.meta.dirname).catch(()=>{}),5000).unref();
 });

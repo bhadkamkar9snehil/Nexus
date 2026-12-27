@@ -464,17 +464,7 @@ internal static partial class AutoUpdater
         finally
         {
             await recovery.CompleteAsync(resultCode == 0, installerStarted);
-            if (resultCode == 0)
-            {
-                try
-                {
-                    var stagedDir = Path.Combine(logsFolder, "staged");
-                    if (!string.IsNullOrEmpty(file) && File.Exists(file) &&
-                        SetupPath.Normalize(Path.GetDirectoryName(file)!).Equals(SetupPath.Normalize(stagedDir), StringComparison.OrdinalIgnoreCase))
-                        File.Delete(file);
-                }
-                catch { }
-            }
+            // The verified installer stays in staged, so the owner's other computers can take it from here. The next version replaces it.
             if (!SaveReceipt(logsFolder, logFile, version ?? "unknown", resultCode, monitorReady, installerLog, installerExitCode, recovery.Receipt)) resultCode = 1;
             try
             {
