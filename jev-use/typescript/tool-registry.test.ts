@@ -16,9 +16,9 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   const registry = new ToolRegistry<object>(tools);
   assert.equal(registry.list().length, 0);
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.equal(tools.length, 79);
+  assert.equal(tools.length, 81);
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
-  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['nexus_build_diagram','jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow','nexus_get_recent_calls','nexus_get_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_append_file','start_search','get_more_search_results','stop_search','list_searches','nexus_read_image','jev_ask'].includes(tool.name));
+  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['nexus_build_diagram','jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow','nexus_get_recent_calls','nexus_get_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_append_file','start_search','get_more_search_results','stop_search','list_searches','nexus_read_image','jev_ask','nexus_run_script','nexus_runs'].includes(tool.name));
   // #38 adds one optional request key; every pre-existing field and tool order remains unchanged.
   const mail = originalCatalog.find(tool => tool.name === 'nexus_mail')!;
   assert.deepEqual(mail.inputSchema.properties.request_key,{type:'string',minLength:16,maxLength:128,description:'Stable idempotency key; reuse only for the same logical message'});
@@ -28,8 +28,9 @@ test('core catalog has stable unique names and valid tool schemas', () => {
     const {request_key,...properties}=tool.inputSchema.properties;
     return {...tool,inputSchema:{...tool.inputSchema,properties}};
   });
-  // Verified byte-for-byte against released main 94c10bd and dev f405cf1; preserve the released contract.
-  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '3601f46df68c7dbfd61b7f4bcca76ca4cf07d928654e265c2e3215930c8de769');
+  // Owner-approved contract change of 2026-12-27: waits up to 50 s with until_exit, and file tools that reach any path.
+  // Every argument accepted before is still accepted.
+  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), 'ee9d4e89f57349d9322fee68c49cd00b1735495b38d9b9f5e9df5dd7bef01c60');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);

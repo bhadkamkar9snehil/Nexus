@@ -76,7 +76,7 @@ async function pick(requested) {
 function createServer() {
   const mcp = new McpServer({ name: 'nexus-remote', version: '1.0.0' }, {
     capabilities: { tools: { listChanged: true } },
-    instructions: 'Nexus tools on the owner\'s other computers. Every tool runs on the computer named in device, never on this one, so paths and commands are for that computer (Windows, PowerShell 5.1). Long commands: start_process, then read_process_output.',
+    instructions: 'Nexus tools on the owner\'s other computers. Every tool runs on the computer named in device, never on this one, so paths and commands are for that computer (Windows, PowerShell 5.1). Scripts: nexus_run_script. If something is still running, wait with read_process_output and until_exit=true.',
   });
   const { server } = mcp;
   server.setRequestHandler('tools/list', async () => {

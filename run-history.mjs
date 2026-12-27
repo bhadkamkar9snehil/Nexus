@@ -92,13 +92,14 @@ const peerTools=new Set(['peer_send','peer_receive','peer_responder']);
 const statuses=new Set(['running','passed','blocked','error','unconfirmed']);
 const clientNames=new Set(['claude','claude-code','claude-desktop','codex','codex-cli','codex desktop','chatgpt','nexus-cli','nexus-chatgpt-local','shared-jev-cli','nexus-desktop','hermes','unknown']);
 const clientKey=v=>typeof v==='string'?hash(v):null;
+const word=v=>typeof v==='string'&&/^[A-Za-z_]{1,40}$/.test(v)?v:null;
 function safeRun(row,toolNames){
  const source=row.source??(toolNames.has(row.tool)?'mcp':'unknown');
  if(!uuid(row.id)||!finite(row.started)||!['mcp','peer'].includes(source))return null;
  const tools=source==='peer'?peerTools:toolNames;
  if(!tools.has(row.tool))return null;
  const client=typeof row.client==='string'&&clientNames.has(row.client.toLowerCase())?row.client.toLowerCase():null;
- const out={id:row.id,source,sourceInferred:row.source===undefined,startEstimated:row.startEstimated===true,tool:row.tool,status:statuses.has(row.status)?row.status:'unknown',started:row.started,client,clientId:clientKey(row.client)};
+ const out={id:row.id,source,sourceInferred:row.source===undefined,startEstimated:row.startEstimated===true,tool:row.tool,status:statuses.has(row.status)?row.status:'unknown',started:row.started,client,clientId:clientKey(row.client),outcome:word(row.outcome),errorType:word(row.errorType)};
  for(const key of ['ms','queueMs','executionMs','preparationMs','requestBytes','responseBytes','inputTokens','outputTokens','estimatedJevUsd','usageResponses','httpStatus']){
   out[key]=finite(row[key])?row[key]:null;
  }

@@ -12,7 +12,7 @@ const permitted = new Set([...metadataTools, ...(allowFiles ? [...fileTools] : [
 const transport = new StdioClientTransport({
   command: process.execPath,
   args: [join(import.meta.dirname, 'start.mjs')],
-  env: process.env,
+  env: { ...process.env, NEXUS_FILE_ACCESS: 'limited' }, // its results leave this computer
   stderr: 'pipe',
 });
 transport.stderr?.on('data', chunk => {

@@ -3,6 +3,8 @@ import {readFile,readdir,stat,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {homedir,userInfo,hostname} from 'node:os';
 export const taskBase=()=>process.env.NEXUS_TERMINAL_DIR??join(process.env.LOCALAPPDATA??join(homedir(),'AppData','Local'),'Nexus','terminal-sessions');
+/** One line per finished managed run. Workers append to it; nexus_runs reads it. */
+export const ledgerPath=()=>join(taskBase(),'runs-ledger.jsonl');
 export const principal=()=>userInfo().username.toLowerCase();
 export const HEARTBEAT_STALE_MS=10000;
 export const liveSession=s=>['starting','running'].includes(s.status);
@@ -42,7 +44,7 @@ export async function listTaskViews(){
    const live=!s||liveSession(s);
    const state=taskStatus(s?.status,live&&await staleSession(dir,s?.started_at??m.createdAt));
    const cancelPending=live&&await stat(join(dir,'stop')).then(()=>true,()=>false);
-   return {taskId:m.taskId,owner:m.owner,client:m.client,device:hostname(),type:'Terminal command',traceId:m.traceId,createdAt:m.createdAt,updatedAt:s?.ended_at??s?.started_at??m.createdAt,state,exitCode:s?.exit_code??null,pid:s?.pid??null,cancelPending,outputLimited:s?.output_limited??false};
+   return {taskId:m.taskId,owner:m.owner,client:m.client,device:hostname(),type:typeof m.title==='string'?m.title:'Terminal command',traceId:m.traceId,createdAt:m.createdAt,updatedAt:s?.ended_at??s?.started_at??m.createdAt,state,exitCode:s?.exit_code??null,pid:s?.pid??null,cancelPending,outputLimited:s?.output_limited??false};
   }catch{return null;}
  }));
  return rows.filter(Boolean).sort((a,b)=>b.createdAt-a.createdAt);

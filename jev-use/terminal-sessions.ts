@@ -11,21 +11,24 @@ type SessionState = {
   shell: string; status: string; started_at: number; ended_at: number | null;
   exit_code: number | null; signal?: string | null;
   evicted_lines: number; output_limited: boolean; error: string | null;
+  timed_out?: boolean; background_children?: boolean;
 };
 type SessionSelector = { session_id?: string; pid?: number };
 const MAX_SESSIONS = 64;
 const MAX_LINE_COUNT = 200;
 const MAX_RESPONSE_CHARS = 64 * 1024;
-const WAIT_CAP = 3000;
+// Below the 60 s after which MCP clients usually give up on a call. Every wait ends as soon as its condition is met.
+export const WAIT_CAP = 50_000;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const base = taskBase;
 const workDir = (id: string) => join(base(), id);
+export const sessionFolder = workDir;
 const validId = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(v);
 const whole = (n: unknown, min: number, max: number): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max;
 const live = liveSession;
 
-async function stateById(id: string): Promise<SessionState> {
+export async function stateById(id: string): Promise<SessionState> {
   if (!validId(id)) throw new Error('Invalid session_id');
   return await reconcileSession(workDir(id)) as SessionState;
 }
@@ -40,6 +43,7 @@ async function allStates(): Promise<SessionState[]> {
     throw error;
   }
 }
+export const listStates = allStates;
 async function resolveSession(selector: SessionSelector): Promise<SessionState> {
   if (selector.session_id !== undefined) {
     const result = await stateById(selector.session_id);
@@ -146,61 +150,107 @@ function validateSelector(args: SessionSelector) {
   if (args.session_id !== undefined && !validId(args.session_id)) throw new Error('Invalid session_id');
   if (args.pid !== undefined && !whole(args.pid, 1, 2147483647)) throw new Error('Invalid PID');
 }
+type Launch = {
+  command?: string; shell: string; cwd: string; program?: { file: string; args: string[]; verbatim: boolean };
+  env?: Record<string, string>; stdin?: string; timeout_ms?: number;
+};
+type NewSession = {
+  fingerprint: string; launch: (folder: string) => Launch; run?: object; files?: Record<string, string | Buffer>;
+  task?: { key?: string; client: string; traceId?: string; title?: string };
+};
+const withoutSecrets = () => Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+  !/(TOKEN|PASSWORD|API_KEY|SECRET|AUTHORIZATION|CREDENTIAL)/i.test(k)));
+function keyedId(key: string) {
+  const hex = createHash('sha256').update(principal() + '\0' + key).digest('hex');
+  return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20,32);
+}
+async function sameTask(id: string, fingerprint: string) {
+  let meta;
+  for (let i = 0; i < 20 && !meta; i++) { meta = await taskMeta(id).catch(() => null); if (!meta) await delay(50); }
+  if (!meta || meta.fingerprint !== fingerprint) throw new Error('Task key already used or launch not confirmed; inspect before retry');
+  await firstState(id, false);
+  return { id, existing: true };
+}
+/** Waits until the worker has reported its first state. */
+async function firstState(id: string, required: boolean) {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const state = await stateById(id).catch(() => undefined);
+    if (state && state.status !== 'starting') return;
+    if (Date.now() > deadline) { if (!required) return; throw new Error('Terminal worker did not start within 10 s (session ' + id + '). This computer may be overloaded; check list_sessions before trying again.'); }
+    await delay(40);
+  }
+}
+/** Starts one detached worker. The same task key starts it only once. Returns after the worker has reported its first state. */
+export async function launchSession({ fingerprint, launch, run, files = {}, task }: NewSession) {
+  await mkdir(base(), { recursive: true });
+  const key = task?.key, id = key ? keyedId(key) : randomUUID(), folder = workDir(id);
+  if (key && existsSync(folder)) return sameTask(id, fingerprint);
+  // Capacity reclaim moves finished records to archive/: their keys are still used, and a retry must not run the command again.
+  if (key && existsSync(join(base(), 'archive', id))) throw new Error('Task key already used by an archived task; inspect archive/' + id + ' before starting it again under a new key');
+  await prune();
+  try { await mkdir(folder); }
+  catch (error) { if (key && (error as NodeJS.ErrnoException).code === 'EEXIST') return sameTask(id, fingerprint); throw error; }
+  if (task) await writeFile(join(folder, 'task.json'), JSON.stringify({ version: 1, taskId: id, owner: principal(), client: task.client.slice(0, 100), title: task.title, createdAt: Date.now(), traceId: task.traceId, fingerprint }), { flag: 'wx' });
+  if (run) await writeFile(join(folder, 'run.json'), JSON.stringify({ ...run, client: task?.client, trace_id: task?.traceId }), { flag: 'wx' });
+  for (const [name, content] of Object.entries(files)) await writeFile(join(folder, name), content, { flag: 'wx' });
+  await writeFile(join(folder, 'launch.json'), JSON.stringify(launch(folder)), { flag: 'wx' });
+  const child = spawn(process.execPath, [join(import.meta.dirname, 'terminal-worker.mjs'), folder], {
+    detached: true, windowsHide: true, stdio: 'ignore', env: withoutSecrets(),
+  });
+  child.on('error', () => {});
+  if (!child.pid) throw new Error('Terminal worker failed to start');
+  child.unref();
+  await firstState(id, !key);
+  return { id, existing: false };
+}
+/** Returns when the session has ended or after timeout ms, whichever is first. */
+export async function waitForEnd(id: string, timeout: number) {
+  const started = Date.now();
+  let session = await stateById(id);
+  while (live(session) && Date.now() - started < timeout) {
+    await delay(Math.min(Date.now() - started < 3000 ? 40 : 150, Math.max(1, timeout - (Date.now() - started))));
+    session = await stateById(id);
+  }
+  return session;
+}
+/** The end of a log, whole lines, with the count of what was left out. */
+export async function outputTail(session: SessionState, lines: number, maxChars: number, file = 'output.log') {
+  const raw = await readFile(join(workDir(session.session_id), file), 'utf8').catch(() => '');
+  const all = raw ? raw.replace(/\r?\n$/, '').split(/\r\n|\n|\r/) : [], kept: string[] = [];
+  let room = maxChars;
+  for (let i = all.length - 1; i >= 0 && kept.length < lines && room > 0; i--) {
+    kept.unshift(all[i]!.length > room ? '…' + all[i]!.slice(-room) : all[i]!);
+    room -= all[i]!.length + 1;
+  }
+  const total = all.length + (file === 'output.log' ? session.evicted_lines : 0);
+  return { output: kept.join('\n'), total_lines: total, omitted_lines: total - kept.length };
+}
 export async function startProcess(args: {
-  command: string; shell?: string; cwd?: string; timeout_ms?: number; task?: {key:string;client:string;traceId?:string};
+  command: string; shell?: string; cwd?: string; timeout_ms?: number; until_exit?: boolean; task?: {key:string;client:string;traceId?:string};
 }) {
   if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 16384)
     throw new Error('command must contain 1–16384 characters');
   const shell = args.shell ?? 'powershell';
   if (!['powershell', 'cmd', 'pwsh'].includes(shell)) throw new Error('Unsupported shell');
-  const wait = args.timeout_ms ?? 350;
-  if (!whole(wait, 0, WAIT_CAP)) throw new Error('timeout_ms must be 0–3000');
+  const wait = args.timeout_ms ?? (args.until_exit ? 25_000 : 350);
+  if (!whole(wait, 0, WAIT_CAP)) throw new Error('timeout_ms must be 0–' + WAIT_CAP);
   const cwd = args.cwd ?? homedir();
   if (!isAbsolute(cwd) || !(await stat(cwd).catch(() => null))?.isDirectory()) throw new Error('cwd must be an existing absolute directory');
-  await mkdir(base(), { recursive: true });
-  const fingerprint=createHash('sha256').update(JSON.stringify([args.command,shell,cwd])).digest('hex');
-  const hex=args.task?createHash('sha256').update(principal()+'\0'+args.task.key).digest('hex'):'';
-  const id=args.task?hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20,32):randomUUID();
-  const folder=workDir(id);
-  const existing=async()=>{
-   let meta;
-   for(let i=0;i<20;i++){meta=await taskMeta(id).catch(()=>null);if(meta)break;await delay(50);}
-   if(!meta||meta.fingerprint!==fingerprint)throw new Error('Task key already used or launch not confirmed; inspect before retry');
-   const state=await stateById(id).catch(()=>null);
-   return {status:'done',session_id:id,pid:state?.pid??null,shell,state:state?.status??'starting',exit_code:state?.exit_code??null,task_id:id,decisions:0};
-  };
-  if(args.task&&existsSync(folder))return existing();
-  // Capacity reclaim moves finished records to archive/: their keys are still used, and a retry must not run the command again.
-  if(args.task&&existsSync(join(base(),'archive',id)))throw new Error('Task key already used by an archived task; inspect archive/'+id+' before starting it again under a new key');
-  await prune();
-  try{await mkdir(folder);}catch(e){if(args.task&&(e as NodeJS.ErrnoException).code==='EEXIST')return existing();throw e;}
-  if(args.task)await writeFile(join(folder,'task.json'),JSON.stringify({version:1,taskId:id,owner:principal(),client:args.task.client.slice(0,100),createdAt:Date.now(),traceId:args.task.traceId,fingerprint}),{flag:'wx'});
-  await writeFile(join(folder, 'launch.json'), JSON.stringify({ command: args.command, shell, cwd }), { flag: 'wx' });
-  const child = spawn(process.execPath, [join(import.meta.dirname, 'terminal-worker.mjs'), folder], {
-    detached: true, windowsHide: true, stdio: 'ignore',
-    env: Object.fromEntries(Object.entries(process.env).filter(([k]) =>
-      !/(TOKEN|PASSWORD|API_KEY|SECRET|AUTHORIZATION|CREDENTIAL)/i.test(k))),
-  });
-  child.on('error',()=>{});
-  if (!child.pid) throw new Error('Terminal worker failed to start');
-  child.unref();
-  let session: SessionState | undefined;
-  const deadline = Date.now() + Math.max(wait, 1200);
-  while (Date.now() < deadline) {
-    session = await stateById(id).catch(() => undefined);
-    if (session && session.status !== 'starting') break;
-    await delay(60);
+  const fingerprint = createHash('sha256').update(JSON.stringify([args.command, shell, cwd])).digest('hex');
+  const { id, existing } = await launchSession({ fingerprint, task: args.task, launch: () => ({ command: args.command, shell, cwd }) });
+  if (args.task) {
+    const state = await stateById(id).catch(() => null);
+    if (existing || !state) return { status: 'done', session_id: id, pid: state?.pid ?? null, shell, state: state?.status ?? 'starting', exit_code: state?.exit_code ?? null, task_id: id, decisions: 0 };
   }
-  if (!session&&args.task)return {status:'done',session_id:id,pid:null,shell,state:'starting',exit_code:null,task_id:id,decisions:0};
-  if (!session) throw new Error('Terminal worker did not publish a session');
-  if (session.status === 'error'&&!args.task) throw new Error(session.error || 'Terminal worker failed');
-  if (wait > 0 && live(session)) {
+  let session = await stateById(id);
+  if (session.status === 'error' && !args.task) throw new Error(session.error || 'Terminal worker failed');
+  if (args.until_exit) await waitForEnd(id, wait);
+  else {
     const until = Date.now() + wait;
-    while (Date.now() < until) {
-      session = await stateById(id);
-      const page = await snapshot(session, 0, 20);
-      if (page.lines_read || !live(session)) break;
+    while (Date.now() < until && live(session) && !(await snapshot(session, 0, 1)).lines_read) {
       await delay(70);
+      session = await stateById(id);
     }
   }
   session = await stateById(id);
@@ -209,14 +259,15 @@ export async function startProcess(args: {
     exit_code: session.exit_code, ...page, ...(args.task?{task_id:id}:{}), decisions: 0 };
 }
 export async function readProcessOutput(args: SessionSelector & {
-  offset?: number; length?: number; timeout_ms?: number; char_offset?: number;
+  offset?: number; length?: number; timeout_ms?: number; char_offset?: number; until_exit?: boolean;
 }) {
   validateSelector(args);
-  const offset = args.offset ?? 0, length = args.length ?? 50, wait = args.timeout_ms ?? 0, charOffset = args.char_offset ?? 0;
+  const offset = args.offset ?? 0, length = args.length ?? 50, wait = args.timeout_ms ?? (args.until_exit ? 25_000 : 0), charOffset = args.char_offset ?? 0;
   if (!whole(offset, -1000000000, 1000000000) || !whole(length, 1, MAX_LINE_COUNT) || !whole(wait, 0, WAIT_CAP) || !whole(charOffset, 0, 1000000000))
     throw new Error('Invalid offset, length, timeout_ms or char_offset');
   let session = await resolveSession(args);
-  if (wait && offset >= 0) session = await waitForUpdate(session.session_id, offset, wait);
+  if (args.until_exit) session = await waitForEnd(session.session_id, wait);
+  else if (wait && offset >= 0) session = await waitForUpdate(session.session_id, offset, wait);
   else session = await stateById(session.session_id);
   return { status: 'done', session_id: session.session_id, pid: session.pid,
     state: session.status, exit_code: session.exit_code, error: session.error,

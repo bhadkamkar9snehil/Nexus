@@ -1,9 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {constants} from 'node:fs';
-import {copyFile,link,lstat,mkdir,readdir,stat,unlink} from 'node:fs/promises';
+import {copyFile,link,mkdir,readdir,stat,unlink} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
-import {guardPath,protectedPath,readTextFile} from './read-text-file.js';
-import {sha256,fileDigest,checkDigest,regularFile,checkUnchanged} from './file-io.js';
+import {guardPath,hiddenPath,readTextFile} from './read-text-file.js';
+import {sha256,fileDigest,checkDigest,publishNew,regularFile,checkUnchanged} from './file-io.js';
 
 type PathOptions={path:string;allowedRoots?:string[]};
 const readPath=(o:PathOptions)=>guardPath(o.path,o.allowedRoots,'NEXUS_READ_ROOTS');
@@ -17,7 +17,7 @@ export async function listDirectory(o:PathOptions&{offset?:number;limit?:number;
   const offset=bounded(o.offset??0,0,1_000_000,'offset'),limit=bounded(o.limit??100,1,200,'limit');
   const path=await readPath(o);
   const entries=(await readdir(path,{withFileTypes:true}))
-    .filter(entry=>!protectedPath(join(path,entry.name)))
+    .filter(entry=>!hiddenPath(join(path,entry.name)))
     .map(entry=>({name:entry.name,kind:entry.isSymbolicLink()?'link':entry.isDirectory()?'directory':entry.isFile()?'file':'other'}))
     .sort((a,b)=>a.name<b.name?-1:a.name>b.name?1:0);
   const snapshot=sha256(JSON.stringify(entries));
@@ -49,11 +49,7 @@ export async function readMultipleFiles(o:{paths:string[];offset?:number;length?
 
 export async function createDirectory(o:PathOptions){
   const path=await writePath(o,true);
-  try{await mkdir(path);}catch(error){
-    if((error as NodeJS.ErrnoException).code!=='EEXIST'||!(await lstat(path)).isDirectory())throw error;
-    return {...done,path,created:false};
-  }
-  return {...done,path,created:true};
+  return {...done,path,created:await mkdir(path,{recursive:true})!==undefined};
 }
 
 type CopyOptions={source:string;destination:string;expected_sha256?:string;allowedRoots?:string[]};
@@ -67,7 +63,7 @@ async function copyNew(source:string,destination:string,original:Awaited<ReturnT
     // Compare the bytes, not just names and lengths, before publishing.
     if(await fileDigest(source)!==digest)throw new Error('Source changed or copy digest mismatch');
     await checkUnchanged(source,original);
-    await link(temp,destination);
+    await publishNew(temp,destination);
     return digest;
   }finally{await unlink(temp).catch(()=>{});}
 }
@@ -75,7 +71,8 @@ async function moveLinked(source:string,destination:string,original:Awaited<Retu
   const digest=await fileDigest(source);
   checkDigest(digest,expected);
   await checkUnchanged(source,original);
-  await link(source,destination);
+  try{await link(source,destination);}
+  catch(error){if((error as NodeJS.ErrnoException).code==='EEXIST')throw error;return undefined;} // This drive has no hard links: copy instead.
   return digest;
 }
 export async function copyOrMoveFile(o:CopyOptions,move=false){
@@ -85,8 +82,9 @@ export async function copyOrMoveFile(o:CopyOptions,move=false){
   if(move)await writePath({path:source,allowedRoots:o.allowedRoots});
   const destination=await writePath({path:o.destination,allowedRoots:o.allowedRoots},true);
   const original=await regularFile(source);
-  const linked=move&&original.dev===(await stat(dirname(destination))).dev;
-  const digest=linked?await moveLinked(source,destination,original,o.expected_sha256):await copyNew(source,destination,original,o.expected_sha256);
+  await mkdir(dirname(destination),{recursive:true});
+  const linkedDigest=move&&original.dev===(await stat(dirname(destination))).dev?await moveLinked(source,destination,original,o.expected_sha256):undefined;
+  const linked=linkedDigest!==undefined,digest=linkedDigest??await copyNew(source,destination,original,o.expected_sha256);
   if(move){
     // A failed source removal leaves a verified copy. Never delete that copy automatically.
     try{

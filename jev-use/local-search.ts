@@ -4,12 +4,18 @@ import {realpath,stat} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {relative,isAbsolute,sep} from 'node:path';
 import {findFiles} from './find-files.js';
-import {protectedPath,guardPath} from './read-text-file.js';
+import {protectedPath,hiddenPath,noisyPath,fullAccess,guardPath} from './read-text-file.js';
 
 type Match={path:string;line:number;text:string};
 type Options={root:string;pattern:string;limit?:number;glob?:string;regex?:boolean};
 type SearchControl={semantic?:boolean;signal?:AbortSignal;matches?:Match[];maxMatches?:number};
 const exclusions=['.env*','secrets/**','.git/**','.claude/**','.codex/**','ChromeProfile/**','EdgeProfile/**','node_modules/**','.nexus-transfer-*/**','*.pem','*.p12','*.pfx','*.key','runs.jsonl'];
+const noise=['.git/**','ChromeProfile/**','EdgeProfile/**','node_modules/**','.nexus-transfer-*/**'];
+/** What ripgrep skips. Excerpts for Jev leave this computer, so those searches always leave out secrets. */
+function skipped(root:string,semantic:boolean){
+ if(semantic||!fullAccess())return exclusions;
+ return noisyPath(root)?[]:noise;
+}
 function validate(o:Options,max:number){
  const limit=o.limit??50;
  if(typeof o.pattern!=='string'||!o.pattern||o.pattern.length>2000||!Number.isInteger(limit)||limit<1||limit>max)throw new Error('Invalid search arguments');
@@ -22,20 +28,21 @@ function rgArgs(o:Options,root:string,semantic:boolean){
  args.push(...(semantic?['--max-filesize=4M']:['--hidden']));
  if(!o.regex)args.push('--fixed-strings');
  if(o.glob)args.push('--glob',o.glob);
- for(const glob of exclusions)args.push('--iglob','!'+glob);
+ for(const glob of skipped(root,semantic))args.push('--iglob','!'+glob);
  return [...args,'--',o.pattern,root];
 }
-function readMatch(line:string):Match|null{
+function readMatch(line:string,semantic:boolean):Match|null{
  try{
   const {type,data}=JSON.parse(line);
-  if(type!=='match'||!data.path.text||!data.lines.text||protectedPath(data.path.text))return null;
+  if(type!=='match'||!data.path.text||!data.lines.text||(semantic?protectedPath:hiddenPath)(data.path.text))return null;
   return {path:data.path.text,line:data.line_number,text:data.lines.text.trim().slice(0,600)};
  }catch{return null}
 }
 export async function runSearch(o:Options,c:SearchControl={}){
  const limit=validate(o,c.maxMatches??200);
  const root=await realpath(o.root);
- if(protectedPath(o.root)||protectedPath(root))throw new Error('Protected search root');
+ const hidden=c.semantic===true?protectedPath:hiddenPath;
+ if(hidden(o.root)||hidden(root))throw new Error('Protected search root');
  if(!(await stat(root)).isDirectory())throw new Error('Search root must be a folder');
  const matches=c.matches??[],semantic=c.semantic===true;
  let truncated=false,timed_out=false,cancelled=false,warnings='',bytes=0;
@@ -51,7 +58,7 @@ export async function runSearch(o:Options,c:SearchControl={}){
   child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>(semantic?1024*1024:8*1024*1024)){truncated=true;child.kill()}});
   createInterface({input:child.stdout}).on('line',line=>{
    if(cancelled)return;
-   const match=readMatch(line);
+   const match=readMatch(line,semantic);
    if(!match)return;
    if(matches.length>=limit){truncated=true;child.kill();return}
    matches.push(match);
@@ -62,7 +69,7 @@ export async function runSearch(o:Options,c:SearchControl={}){
    else reject(new Error('ripgrep failed: '+warnings));
   });
  });
- return {status:'done',root,matches,truncated,timed_out,cancelled,warnings,decisions:0,steps:0};
+ return {status:'done',root,matches,truncated,timed_out,cancelled,warnings,skipped:skipped(root,semantic),decisions:0,steps:0};
 }
 export async function searchLocal(o:Options){
  const {root,cancelled,...result}=await runSearch(o);
@@ -84,7 +91,7 @@ async function runNameSearch(o:Options,s:Search){
  s.coverage=result.coverage;
  s.matches=result.matches.filter((r:{path:string})=>{
   const part=relative(o.root,r.path);
-  return part!==''&&part!=='..'&&!part.startsWith('..'+sep)&&!isAbsolute(part)&&!protectedPath(r.path);
+  return part!==''&&part!=='..'&&!part.startsWith('..'+sep)&&!isAbsolute(part)&&!hiddenPath(r.path);
  });
  s.truncated=result.limited||result.coverage?.state!=='indexed';
 }

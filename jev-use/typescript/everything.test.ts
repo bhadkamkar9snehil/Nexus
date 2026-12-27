@@ -55,7 +55,9 @@ test('reads files, folders and an empty result', () => {
     { path: 'C:\\a\\c.txt', name: 'c.txt', size: 3, isDirectory: false, treeSize: 3 }]);
 });
 
-test('folder search stays bounded, skips protected folders and refuses a drive root', async () => {
+test('folder search stays bounded, skips protected folders and refuses a drive root', async t => {
+  process.env.NEXUS_FILE_ACCESS = 'limited'; // the owner's own sessions also see protected names
+  t.after(() => { delete process.env.NEXUS_FILE_ACCESS; });
   const root = mkdtempSync(join(tmpdir(), 'nexus-scan-'));
   try {
     for (const folder of ['sub', 'secrets']) { mkdirSync(join(root, folder)); writeFileSync(join(root, folder, 'plan.txt'), 'x'); }

@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {rankSearch} from './search-ranking.js';
-import {protectedPath} from './read-text-file.js';
-import { everything, everythingPaths, folderFilter, IndexNotReady, scanFolder, searchEverything, type FileRow, type Kind } from './everything.js';
+import {protectedPath,hiddenPath,noisyPath} from './read-text-file.js';
+import { everything, everythingInstalled, everythingPaths, folderFilter, IndexNotReady, scanFolder, searchEverything, type FileRow, type Kind } from './everything.js';
 
 const execute = promisify(execFile);
 type Options = { pattern: string; drive: string; kind: Kind; limit: number; pathFilter?: string; query?: string; signal?: AbortSignal; waitMs?: number };
@@ -45,6 +45,8 @@ async function readEverythingStatus() {
   }
 }
 
+const scannable = (folder = '') => /^[A-Za-z]:[\\/]+[^\\/]/.test(folder);
+
 export async function searchStatus() {
   return JSON.stringify(await (usesEverything() ? readEverythingStatus() : readUffsStatus()));
 }
@@ -60,15 +62,30 @@ export function driveCoverage(drive: string, drives: IndexedDrive[] | undefined)
     source: indexed.source, tier: indexed.tier, records: indexed.records };
 }
 
+const uffsRunning = () => readUffsStatus().then(state => state.running === true, () => false);
+/** The UFFS service stops when idle and needs up to a minute to load again. A query cut off while it loads used to fail every time. */
+async function uffsNotReady(options: Options, drive: string): Promise<Found> {
+  const hint = everythingInstalled() ? ' Everything is installed but its es.exe client is not; add es.exe for immediate results.' : '';
+  if (!scannable(options.pathFilter)) return { engine: 'uffs', status: 'warming_up', rows: [], coverage: { drive, state: 'loading' },
+    notice: 'The file index was started and is still loading. Nothing was searched. Repeat this search shortly, or set path_filter to one folder.' + hint };
+  const { rows, complete } = await scanFolder(options.pathFilter!, options.pattern, options.kind, options.limit, options.signal);
+  return { engine: 'folder_scan', rows, partial: !complete, coverage: { drive, state: 'loading', folder: options.pathFilter, complete },
+    notice: 'The file index is still loading, so only this folder was searched.' + hint };
+}
+
 async function findWithUffs(options: Options): Promise<Found> {
   const executable = uffsExecutable();
+  const cold = !await uffsRunning();
+  if (cold) await execute(executable, ['--daemon', 'start'], { windowsHide: true, timeout: 5000, cwd: dirname(executable) }).catch(() => {});
   const args = ['--search', options.pattern, '--drive', options.drive, '--format', 'json', '--limit', String(options.limit + 1)];
   if (options.kind !== 'any') args.push(options.kind === 'file' ? '--files-only' : '--dirs-only');
   if (options.pathFilter) args.push('--in-path', options.pathFilter);
   let output;
   try {
-    output = await execute(executable, args, { windowsHide: true, timeout: 30_000, maxBuffer: Math.min(8,Math.max(1,Math.ceil(options.limit/100)))*1024*1024,signal:options.signal });
-  } catch {
+    output = await execute(executable, args, { windowsHide: true, timeout: options.waitMs ?? (scannable(options.pathFilter) ? 8000 : 25_000), maxBuffer: Math.min(8,Math.max(1,Math.ceil(options.limit/100)))*1024*1024,signal:options.signal });
+  } catch (error) {
+    options.signal?.throwIfAborted();
+    if (cold || (error as { killed?: boolean }).killed) return uffsNotReady(options, options.drive.toUpperCase());
     throw new Error('UFFS search unavailable. Check installation and uffs-broker --status / uffs --daemon status. No recursive fallback was run.');
   }
   const rows: FileRow[] = output.stdout.split(/\r?\n/).filter(Boolean).map(line => {
@@ -82,7 +99,7 @@ async function findWithUffs(options: Options): Promise<Found> {
 
 async function findWithEverything(options: Options): Promise<Found> {
   const { pattern, kind, limit, pathFilter = '', signal, waitMs: requestedWait } = options;
-  const canScan = /^[A-Za-z]:[\\/]+[^\\/]/.test(pathFilter);
+  const canScan = scannable(pathFilter);
   // Allow one normal 2 s retry before the bounded folder fallback. Keep explicit background budgets.
   const waitMs = requestedWait ?? (canScan ? 2500 : 40_000);
   const drive = (/^([A-Za-z]):/.exec(pathFilter)?.[1] ?? options.drive).toUpperCase();
@@ -104,7 +121,9 @@ export async function findFiles(options: Options, addUsage: (usage: unknown) => 
   const started = Date.now();
   const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (usesEverything() ? findWithEverything(options) : findWithUffs(options));
   const limited = partial || rows.length > options.limit;
-  const matches = rows.filter(r=>!protectedPath(r.path)).slice(0, options.limit);
+  // Names ranked by Jev leave this computer. Otherwise generated folders only move to the end.
+  const visible = rows.filter(r=>!(options.query ? protectedPath : hiddenPath)(r.path));
+  const matches = [...visible.filter(r=>!noisyPath(r.path)), ...visible.filter(r=>noisyPath(r.path))].slice(0, options.limit);
   const searchMs = Date.now() - started;
   const ranked=options.query&&matches.length?await rankSearch(matches,options.query,'NTFS metadata, content not inspected',addUsage):
     {best:null,semantic:{status:'not_requested'},decisions:0};

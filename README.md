@@ -8,6 +8,7 @@ Nexus Harness is the shared Windows tool layer for Codex and Claude Code. It exp
 |---|---|
 | Find files or inspect source on this machine | `find_files` for indexed names and `search_local` for bounded content search |
 | Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or Cua's fast tools directly through `shared_cua` |
+| Run a script, or see how earlier runs ended | `nexus_run_script` and `nexus_runs` |
 | Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
 | Use another of your computers, including from a Mac | Register `jev-use/remote.mjs` once, then pass `device`; see [USAGE.md](USAGE.md) |
 | Coordinate with an agent on another device | Pair under **Devices**, then use `nexus_mail` and inspect delivery and processing status |
@@ -19,7 +20,7 @@ The Command centre consolidates Activity & traces, Usage & cost and Runtime heal
 
 ![Usage & cost, light theme](docs/screenshots/usage-light.png)
 
-The desktop **Tasks** page shows durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
+The desktop **Tasks** page shows script runs and durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
 
 MCP clients that support the Skills extension can discover and read the bundled skill from `shared_jev`. The experimental Files extension exposes bounded uploads through `nexus_upload_file`. Inline transfers are limited to 256 KiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
 
@@ -166,15 +167,17 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `find_files` | Find file and folder names through the Everything index, or UFFS where Everything is not installed. |
 | `search_status` | Inspect index readiness, drive coverage and memory. |
 | `search_local` | Search file contents locally, including large files, with bounded results. |
-| `nexus_read_file` | Read UTF-8 text files with line pagination, restricted roots and a 48 KiB output cap; does not parse PDF or Office files. |
+| `nexus_read_file` | Read any text file by line (UTF-8, UTF-16 or ANSI, any size) with a 48 KiB output cap; does not parse PDF or Office files. |
 | `nexus_read_document` | Read text from Word, Excel and PDF files, paged by line, row (per sheet) or page. |
-| `nexus_write_file` | Create or (with `overwrite` and an optional content hash) replace a UTF-8 text file atomically inside the write roots. |
+| `nexus_write_file` | Create or (with `overwrite` and an optional content hash) replace a text file atomically at any path, creating missing folders. |
 | `nexus_edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
 | `jev_search_content` | Find scoped text and send selected excerpts to Jev for ranking. |
 | `network_probe` | Inspect local network information or explicitly requested hosts, ports, URLs or IPv4 subnet. |
+| `nexus_run_script` | Run a PowerShell, Python, Node, cmd or Bash script in one call and get its outcome, exit code and output. |
+| `nexus_runs` | List, summarise and inspect script and command runs from every client. |
 | `nexus_start_task` | Start a durable local command with an idempotency key and a task ID. |
 | `start_process` | Start a Windows command in a managed terminal session with a session ID and PID. |
-| `read_process_output` | Read bounded output by absolute line offset, including the tail of a session. |
+| `read_process_output` | Read bounded output by absolute line offset, or wait up to 50 seconds for a session to finish. |
 | `interact_with_process` | Queue input for an active terminal session. |
 | `list_sessions` | Inspect terminal sessions across Codex, Claude and CLI processes. |
 | `force_terminate` | Stop a managed terminal session and its process tree. |

@@ -1,5 +1,6 @@
-export type TaskMeta={version:1;taskId:string;owner:string;client:string;createdAt:number;traceId?:string;fingerprint:string};
+export type TaskMeta={version:1;taskId:string;owner:string;client:string;createdAt:number;traceId?:string;title?:string;fingerprint:string};
 export function taskBase():string;
+export function ledgerPath():string;
 export function principal():string;
 export function validTaskId(id:unknown):id is string;
 export function taskMeta(id:string):Promise<TaskMeta>;

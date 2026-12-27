@@ -50,7 +50,7 @@ test('nexus_read_file rejects protected paths, binary files and outside roots', 
       }
     }
     await assert.rejects(readTextFile({ path: root, allowedRoots: [root] }), /not a regular file/);
-    await assert.rejects(readTextFile({ path: outside, length: 251, allowedRoots: [root] }), /Invalid length/);
+    await assert.rejects(readTextFile({ path: outside, length: 2001, allowedRoots: [root] }), /Invalid length/);
   } finally {
     await rm(root, { recursive: true, force: true });
     await rm(other, { recursive: true, force: true });

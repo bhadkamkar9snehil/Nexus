@@ -25,6 +25,7 @@ import { Driver } from './typescript/run.js';
 import { NativeAccessibilitySource } from './typescript/sources.js';
 import { selectWindow } from './window-selection.js';
 import { restoreWindow } from './restore-window.js';
+import { callStatus, errorCode, runOutcome } from './call-outcome.js';
 import { createCoreRegistry } from './tool-handlers/index.js';
 
 const root = join(import.meta.dirname, '..');
@@ -266,16 +267,15 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     executionMs=Math.round(performance.now()-executionStart);
     let metrics;
     try { metrics = JSON.parse(output); } catch { metrics = {}; }
-    const status = metrics.status === 'done' || metrics.status === 'verified' || (params.name === 'search_status' && metrics.status === 'idle') ? 'passed'
-      : metrics.status && metrics.status !== 'error' ? 'blocked' : 'error';
+    const status = callStatus(params.name, metrics);
     const decisions = metrics.decisions ?? metrics.calls;
     // Only bounded non-content visual telemetry. No image, prompt, label, path or criteria values.
     const visual = params.name.startsWith('visual_') ? { model: metrics.model==='jev-1.14.0'?metrics.model:undefined, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
-    record({ status, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, visual, ...usageMetrics(decisions) });
+    record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, visual, ...usageMetrics(decisions) });
     if(fileResult)return fileResult as any;
     return await formatToolResult(params.name,output,metrics,id,envelope,params._meta);
   } catch (error) {
-    record({ status: 'error', ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, errorType:error instanceof Error?error.name:'UnknownError', ...usageMetrics() });
+    record({ status: 'error', ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, errorType:errorCode(error), ...usageMetrics() });
     if(error instanceof ProtocolError)throw error;
     return { isError: true, content: [{ type: 'text', text: String(error) }] };
   }

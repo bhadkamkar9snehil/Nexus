@@ -6,6 +6,7 @@ import { existsSync, appendFileSync, readFileSync, renameSync, writeFileSync, rm
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
+import {ledgerPath} from './task-state.mjs';
 import {periodic} from '../coordination-lock.mjs';
 
 const folder = process.argv[2];
@@ -39,8 +40,17 @@ function save() {
   writeFileSync(temp, JSON.stringify(state));
   replaceFile(temp, stateFile);
 }
+const errorFile = join(folder, 'stderr.log');
+let outputBytes = 0, errorBytes = 0;
+// A separate copy of stderr, so a failure stays readable after a long output. Bounded: the end of a run is in output.log.
+function appendError(text) {
+  if (!text || errorBytes > 1024 * 1024) return;
+  errorBytes += Buffer.byteLength(text);
+  appendFileSync(errorFile, text, 'utf8');
+}
 function appendOutput(text) {
   if (!text) return;
+  outputBytes += Buffer.byteLength(text);
   appendFileSync(outputFile, text, 'utf8');
   if (statSync(outputFile).size <= LOG_MAX) return;
   const raw = readFileSync(outputFile);
@@ -60,13 +70,26 @@ function appendOutput(text) {
 // Heartbeat: readers treat a live-looking session with a stale heartbeat as a lost worker.
 let pulse, stopPoll;
 const beat = () => { try { writeFileSync(join(folder, 'heartbeat'), String(Date.now())); } catch { /* next beat */ } };
+function recordRun() {
+  try {
+    let run = { kind: 'command', language: state.shell };
+    try { run = { ...run, ...JSON.parse(readFileSync(join(folder, 'run.json'), 'utf8')) }; } catch { /* a plain command */ }
+    const outcome = state.timed_out ? 'timed_out' : state.status === 'terminated' ? 'stopped' : state.status === 'error' ? 'lost' : state.exit_code === 0 ? 'succeeded' : 'failed';
+    const ledger = ledgerPath();
+    if (existsSync(ledger) && statSync(ledger).size > 4 * 1024 * 1024) renameSync(ledger, ledger + '.1');
+    appendFileSync(ledger, JSON.stringify({ ...run, id: state.session_id, outcome, exit_code: state.exit_code, started_at: state.started_at, ended_at: state.ended_at,
+      duration_ms: state.ended_at - state.started_at, output_bytes: outputBytes, stderr_bytes: errorBytes }) + '\n');
+  } catch { /* the run itself must not fail because its record could not be written */ }
+}
 function fail(error) {
+  if (state.ended_at) return;
   clearInterval(pulse);
   stopPoll?.();
   state.status = 'error';
   state.error = error instanceof Error ? error.message : String(error);
   state.ended_at = Date.now();
   save();
+  recordRun();
   process.exitCode = 1;
 }
 function killTree(pid) {
@@ -88,26 +111,35 @@ try {
     cmd: [join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/D', '/S', '/C', launch.command]],
     pwsh: ['pwsh.exe', ['-NoLogo', '-NoProfile', '-Command', launch.command]],
   };
-  const selected = binaries[launch.shell];
+  const selected = launch.program ? [launch.program.file, launch.program.args] : binaries[launch.shell];
   if (!selected) throw new Error('Unsupported shell');
   state.shell = launch.shell;
   const child = spawn(selected[0], selected[1], {
     cwd: launch.cwd,
-    env: Object.fromEntries(Object.entries(process.env).filter(([k]) =>
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) =>
       !/(TOKEN|PASSWORD|API_KEY|SECRET|AUTHORIZATION|CREDENTIAL)/i.test(k))),
+      ...launch.env },
     windowsHide: true,
-    windowsVerbatimArguments: launch.shell === 'cmd',
+    windowsVerbatimArguments: launch.program ? launch.program.verbatim : launch.shell === 'cmd',
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   child.on('error', fail);
   child.stdin.on('error', () => {});
   const decoders = [new StringDecoder('utf8'), new StringDecoder('utf8')];
   child.stdout.on('data', b => appendOutput(decoders[0].write(b)));
-  child.stderr.on('data', b => appendOutput(decoders[1].write(b)));
+  child.stderr.on('data', b => { const text = decoders[1].write(b); appendError(text); appendOutput(text); });
+  // A script never waits for a keyboard: it gets its input at once, then end of file.
+  if (launch.stdin !== undefined) child.stdin.end(launch.stdin);
   state.pid = child.pid ?? null;
   state.status = child.pid ? 'running' : 'error';
   save();
   let stopping = false;
+  if (launch.timeout_ms) setTimeout(() => {
+    if (state.status !== 'running') return;
+    state.timed_out = true;
+    state.error = 'Stopped after the ' + launch.timeout_ms / 1000 + ' s limit';
+    writeFileSync(join(folder, 'stop'), '');
+  }, launch.timeout_ms).unref();
   stopPoll = periodic(async () => {
     if (state.status !== 'running') return;
     const stopFile = join(folder, 'stop');
@@ -133,16 +165,22 @@ try {
       } catch { /* retry unreadable in-flight input on next poll */ }
     }
   }, 100, fail, 100);
-  child.once('close', (code, signal) => {
+  const finish = (code, signal) => {
+    if (state.ended_at) return;
     stopPoll();
     clearInterval(pulse);
-    if (state.status === 'error') return;
-    appendOutput(decoders[0].end() + decoders[1].end());
     state.status = stopping ? 'terminated' : 'exited';
     state.exit_code = code;
     state.signal = signal;
     state.ended_at = Date.now();
     save();
+    recordRun();
+  };
+  // A program left running in the background can hold the output open for hours after the command itself has ended.
+  child.once('exit', (code, signal) => setTimeout(() => { if (!state.ended_at) { state.background_children = true; finish(code, signal); } }, 1500));
+  child.once('close', (code, signal) => {
+    try { appendOutput(decoders[0].end() + decoders[1].end()); } catch { /* the record was archived while a background program was still writing */ }
+    finish(code, signal);
   });
 } catch (error) {
   fail(error);

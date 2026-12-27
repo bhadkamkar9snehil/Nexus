@@ -5,7 +5,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { dirname, isAbsolute, join, win32 } from 'node:path';
 import { setTimeout as pause } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import { protectedPath } from './read-text-file.js';
+import { hiddenPath, noisyPath } from './read-text-file.js';
 
 const execute = promisify(execFile);
 const NOT_RUNNING = 8; // es.exe: IPC window missing. The app is stopped or still loading its index.
@@ -22,11 +22,14 @@ export class IndexNotReady extends Error {
   constructor(readonly stopped: boolean) { super(stopped ? 'Everything is stopped or still loading its index' : 'Everything is busy or still loading its index'); }
 }
 
+const appFolders = (env: NodeJS.ProcessEnv) => [join(env.ProgramFiles ?? '', 'Everything'), join(env['ProgramFiles(x86)'] ?? '', 'Everything')];
+export const everythingInstalled = (env = process.env) => appFolders(env).some(folder => existsSync(join(folder, 'Everything.exe')));
+
 export function everythingPaths(env = process.env): Paths | undefined {
   const locate = (file: string, folders: string[]) => folders.filter(isAbsolute).map(folder => join(folder, file)).find(existsSync);
   const local = env.LOCALAPPDATA ?? '', path = (env.PATH ?? env.Path ?? '').split(';');
   const cli = locate('es.exe', [join(import.meta.dirname, '..', 'runtime'), join(local, 'Microsoft', 'WindowsApps'), join(local, 'Microsoft', 'WinGet', 'Links'), ...path]);
-  const app = locate('Everything.exe', [join(env.ProgramFiles ?? '', 'Everything'), join(env['ProgramFiles(x86)'] ?? '', 'Everything'), ...path]);
+  const app = locate('Everything.exe', [...appFolders(env), ...path]);
   return cli && app ? { cli, app } : undefined;
 }
 
@@ -102,7 +105,7 @@ export async function scanFolder(root: string, pattern: string, kind: Kind, limi
     for (const entry of entries) {
       if (++seen > budget.entries || Date.now() > deadline || rows.length > limit) return { rows, complete: false };
       const path = join(folder, entry.name), isDirectory = entry.isDirectory();
-      if (protectedPath(path)) continue;
+      if (hiddenPath(path) || noisyPath(path)) continue;
       if (isDirectory) pending.push(path);
       if (kind !== 'any' && isDirectory !== (kind === 'folder') || !wanted.test(entry.name)) continue;
       const size = isDirectory ? null : await stat(path).then(info => info.size, () => null);
