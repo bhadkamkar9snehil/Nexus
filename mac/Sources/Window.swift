@@ -9,15 +9,20 @@ import WebKit
 
     /// `route` is a page such as `inbox` or `settings`; empty shows the page that was open.
     func open(_ route: String = "") {
+        if window == nil { create() }
+        if !route.isEmpty { self.route = route }
+        load()
+        // Over another app's full screen macOS shows only an auxiliary window, and only while the app is not in the Dock yet.
+        if window?.isVisible != true || window?.isOnActiveSpace != true {
+            NSApp.setActivationPolicy(.accessory)
+            window?.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        }
+        window?.makeKeyAndOrderFront(nil)
         NSApp.setActivationPolicy(.regular)
         // The Dock keeps an old picture after an update brings a new icon, so it gets the current one.
         let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
         icon.size = NSSize(width: 512, height: 512) // without a size it is 32 points, and the Dock stretches that
         NSApp.applicationIconImage = icon
-        if window == nil { create() }
-        if !route.isEmpty { self.route = route }
-        load()
-        window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
 
