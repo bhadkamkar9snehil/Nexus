@@ -129,6 +129,9 @@ async function findWithUffs(options: Options, retried = false): Promise<Found> {
     ...(refresh ? { notice: 'The index was just started and is being brought up to date. Files created while it was stopped can be missing for about 30 seconds.' } : {}) };
 }
 
+const FRESH_MS = 1500;
+/** A file that Nexus is still writing, under its temporary name. */
+const unfinished = (path: string) => /\.nexus-(?:[0-9a-f-]{36}\.tmp|part)$/i.test(path);
 const indexedDrives = new Set<string>(); // drives that Everything has shown files of; asked once, because it costs a second query
 async function driveIndexed(drive: string, signal?: AbortSignal) {
   if (!indexedDrives.has(drive) && Number(await everything(['-get-result-count', ...folderFilter(drive + ':')], { signal })) > 0) indexedDrives.add(drive);
@@ -141,7 +144,11 @@ async function findWithEverything(options: Options): Promise<Found> {
   const waitMs = requestedWait ?? (canScan ? 2500 : 40_000);
   const drive = (/^([A-Za-z]):/.exec(pathFilter)?.[1] ?? options.drive).toUpperCase();
   try {
-    const rows = await searchEverything(options, { waitMs, signal });
+    let rows = await searchEverything(options, { waitMs, signal });
+    if (rows.every(row => unfinished(row.path))) {
+      await setTimeout(FRESH_MS, undefined, { signal }); // the index learns of a new file about a second later
+      rows = await searchEverything(options, { waitMs, signal });
+    }
     const indexed = rows.length > 0 || await driveIndexed(drive, signal);
     return { engine: 'everything', rows, coverage: { drive, state: indexed ? 'indexed' : 'uncovered' } };
   } catch (error) {
@@ -159,7 +166,7 @@ export async function findFiles(options: Options, addUsage: (usage: unknown) => 
   const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (mac ? findWithSpotlight(options) : usesEverything() ? findWithEverything(options) : findWithUffs(options));
   const limited = partial || rows.length > options.limit;
   // Names ranked by Jev leave this computer. Otherwise generated folders only move to the end.
-  const visible = rows.filter(r=>!(options.query ? protectedPath : hiddenPath)(r.path));
+  const visible = rows.filter(r=>!unfinished(r.path)&&!(options.query ? protectedPath : hiddenPath)(r.path));
   const matches = [...visible.filter(r=>!noisyPath(r.path)), ...visible.filter(r=>noisyPath(r.path))].slice(0, options.limit);
   const searchMs = Date.now() - started;
   const ranked=options.query&&matches.length?await rankSearch(matches,options.query,LIMITS.rankedFiles,addUsage):

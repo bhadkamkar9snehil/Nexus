@@ -294,11 +294,14 @@ internal static class UpdateState
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidDataException or InvalidOperationException or OperationCanceledException) { return false; }
     }
 
+    internal const string AlreadySaved = "the copy saved earlier";
+
     /// <summary>Gets the installer from the quickest source and says which. Every source continues the same partial file.</summary>
     internal static async Task<string> DownloadInstallerAsync(string tag, string source, string urlOrPath, string file, string checksum,
         string? token, Action<string, int?, DownloadMetrics?>? progress = null)
     {
         const string peer = "another of your computers";
+        if (File.Exists(file) && string.Equals(await FileSha256Async(file), checksum, StringComparison.OrdinalIgnoreCase)) return AlreadySaved;
         if (await DownloadFromPeerAsync(file, checksum, onlyIfFast: true, progress)) return peer;
         try
         {

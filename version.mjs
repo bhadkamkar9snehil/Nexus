@@ -11,11 +11,12 @@ const CACHE_MS = 30 * 60_000;
 let cached;
 
 const parse = (v) => /^v?(\d+)\.(\d+)\.(\d+)/.exec(String(v ?? ''))?.slice(1).map(Number) ?? null;
+const isTestBuild = (v) => /^v?\d+\.\d+\.\d+-/.test(String(v));
 export function isNewer(latest, current) {
   const a = parse(latest), b = parse(current);
   if (!a || !b) return false;
   for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
-  return false;
+  return isTestBuild(current) && !isTestBuild(latest); // 1.47.0 follows 1.47.0-dev3
 }
 
 const git = (root, args) => new Promise((resolve) => execFile('git', ['-C', root, ...args], { windowsHide: true, timeout: 5000 }, (e, out) => resolve(e ? null : out.trim())));

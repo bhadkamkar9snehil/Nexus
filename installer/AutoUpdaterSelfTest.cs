@@ -237,6 +237,7 @@ internal static class AutoUpdaterSelfTest
             File.WriteAllText(runs, "[]");
             var idle = AutoUpdater.UacWillAsk() ? "20" : "900";
             Require((await DecideAsync(folder, releases, runs, "1.18.0", idle))["reason"]!.ToString().Contains("already on"), "current version");
+            Require(!(await DecideAsync(folder, releases, runs, "1.18.0-dev3", idle))["reason"]!.ToString().Contains("already on"), "release after its test build");
             var active = new JsonObject { ["status"] = "running", ["started"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() };
             File.WriteAllText(runs, new JsonArray(active).ToJsonString());
             Require((await DecideAsync(folder, releases, runs, "1.17.0", idle))["reason"]!.ToString().Contains("tool call is running"), "running tool defers update");

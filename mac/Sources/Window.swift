@@ -5,7 +5,19 @@ import WebKit
 @MainActor final class ScreensWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private let service: Service
     private var window: NSWindow?, web: WKWebView?, route = "", theme: NSKeyValueObservation?
-    init(service: Service) { self.service = service }
+    init(service: Service) {
+        self.service = service
+        super.init()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    }
+    /// macOS draws the menu of a Dock app on the desktop of its window, so it stays invisible over another app's full screen.
+    /// Without its window on the screen in front, minimized included, Nexus is therefore only a menu bar app.
+    @objc private func screenChanged() {
+        guard let window else { return }
+        NSApp.setActivationPolicy(window.isVisible && !window.isMiniaturized && window.isOnActiveSpace ? .regular : .accessory)
+    }
+    func windowDidMiniaturize(_ notification: Notification) { screenChanged() }
+    func windowDidDeminiaturize(_ notification: Notification) { screenChanged() }
 
     /// `route` is a page such as `inbox` or `settings`; empty shows the page that was open.
     func open(_ route: String = "") {
@@ -14,9 +26,11 @@ import WebKit
         load()
         // Over another app's full screen macOS shows only an auxiliary window, and only while the app is not in the Dock yet.
         if window?.isVisible != true || window?.isOnActiveSpace != true {
+            window?.orderOut(nil) // a window that stays on its desktop would pull the screen there
             NSApp.setActivationPolicy(.accessory)
             window?.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         }
+        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.setActivationPolicy(.regular)
         // The Dock keeps an old picture after an update brings a new icon, so it gets the current one.
@@ -24,6 +38,10 @@ import WebKit
         icon.size = NSSize(width: 512, height: 512) // without a size it is 32 points, and the Dock stretches that
         NSApp.applicationIconImage = icon
         NSApp.activate()
+        // Opened from the Dock, macOS can move to another desktop just after this; the window goes along.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { [weak self] in
+            if let window = self?.window, window.isVisible, !window.isMiniaturized, !window.isOnActiveSpace { window.orderOut(nil); window.makeKeyAndOrderFront(nil) }
+        } }
     }
 
     /// Shows the screens as soon as the service answers.

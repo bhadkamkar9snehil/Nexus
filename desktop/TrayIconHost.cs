@@ -104,7 +104,7 @@ internal sealed class TrayIconHost : IDisposable
                 if (count++ >= 6) break;
                 var peer = th.TryGetProperty("peer", out var p) ? p.GetString() ?? "peer" : "peer";
                 var unread = th.TryGetProperty("unread", out var u) ? u.GetInt32() : 0;
-                var preview = th.TryGetProperty("preview", out var pr) ? pr.GetString() ?? "" : "";
+                var preview = th.TryGetProperty("latest", out var latest) && latest.ValueKind == JsonValueKind.Object && latest.TryGetProperty("preview", out var pr) ? pr.GetString() ?? "" : "";
                 if (preview.Length > 45) preview = preview[..45] + "...";
                 var label = unread > 0 ? $"[{unread} new] {peer}: {preview}" : $"{peer}: {preview}";
                 chatsMenu.DropDownItems.Add(label, null, (_, _) => _window.OpenView(NexusView.Inbox));

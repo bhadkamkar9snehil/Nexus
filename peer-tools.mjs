@@ -61,9 +61,10 @@ async function ask({ url, peer, body, started, left }, fetcher) {
     try { return { status: response.status, json: JSON.parse(answer) }; } catch { return { status: response.status, json: null }; }
   } finally { done(); }
 }
-/** After a failure: the relay instead of a direct route, or the relay again. Undefined when there is nothing left to try. */
-async function nextRoute(url, routes, failures) {
+/** After a failure: the same route if that computer is only slow, the relay instead of a direct route, or the relay again. Undefined when there is nothing left to try. */
+async function nextRoute(url, routes, failures, alive) {
   if (routeOf(url) !== 'relay') {
+    if (alive && failures < RETRIES && await alive(url)) return url; // the same id, so the call still runs once
     reached.set(url, { at: Date.now(), ok: false });
     return routes.find(route => routeOf(route) === 'relay');
   }
@@ -79,11 +80,12 @@ export async function callPeerTools(root, name, request, fetcher = fetch, probe 
   const peer = (await toolPeers(root)).find(p => p.name === name), routes = peer ? toolRoutes(peer) : [];
   if (!routes.length) throw Error('Unknown device ' + name + '. Call list_devices.');
   const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (request.action !== 'call' ? LIST_MS : TOTAL_MS);
-  let url = await firstRoute(routes, probe), started = false, failures = 0, failure;
+  let url = await firstRoute(routes, probe), started = false, failures = 0, failure, silent;
   while (url && Date.now() < end) {
     let answer;
+    silent = false;
     try { answer = await ask({ url, peer, body, started, left: end - Date.now() }, fetcher); }
-    catch (error) { failure = broken(name, error); }
+    catch (error) { failure = broken(name, error); silent = error.name === 'TimeoutError'; }
     if (answer?.status === 202) { started = true; failures = 0; continue; }
     // 503 and 504 with no JSON come from the relay itself: nobody is listening there, or no answer came back.
     if (answer && (answer.json || ![503, 504].includes(answer.status))) {
@@ -93,7 +95,7 @@ export async function callPeerTools(root, name, request, fetcher = fetch, probe 
     }
     if (answer) failure = gone(name, started);
     if (answer?.status === 503 && !started && failures) break;
-    url = await nextRoute(url, routes, ++failures);
+    url = await nextRoute(url, routes, ++failures, silent && probe);
   }
   throw failure ?? gone(name, started);
 }

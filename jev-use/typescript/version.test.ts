@@ -10,6 +10,8 @@ test('versions compare by number, not by text', () => {
   assert.equal(isNewer('1.9.1', '1.10.0'), false);
   assert.equal(isNewer('2.0.0', '1.99.99'), true);
   assert.equal(isNewer('garbage', '1.0.0'), false);
+  assert.equal(isNewer('v1.47.0', '1.47.0-dev3'), true);
+  assert.equal(isNewer('1.47.0-dev3', '1.47.0'), false);
 });
 
 test('an installed bundle reports its VERSION file; a source checkout reports its git tag and commits ahead', async () => {

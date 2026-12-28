@@ -43,12 +43,12 @@ const sec='text-xs font-semibold uppercase tracking-wide text-muted-foreground';
 type Patch=(v:Partial<Rule>)=>void;
 type Src=(v:Partial<FactorySource>)=>void;
 function ScheduleFields({r,edit}:{r:Rule;edit:Patch}){
- const w=parseCron(r.cron);
+ const w=parseCron(r.cron),[custom,Custom]=useState(false),freq=custom?'custom':w.freq;
  return <div className="nx-grid">
-  <Labeled label="Repeat"><Segmented label="Repeat" value={w.freq} options={[{value:'hourly',label:'Hourly'},{value:'daily',label:'Daily'},{value:'weekdays',label:'Weekdays'},{value:'weekly',label:'Weekly'},{value:'custom',label:'Custom'}]} onChange={f=>edit({cron:f==='custom'?r.cron:toCron({...w,freq:f})})}/></Labeled>
-  {w.freq!=='custom'&&<Labeled label={w.freq==='hourly'?'At minute':'At time'}>{w.freq==='hourly'?<select className={field} aria-label="Minute" value={w.m} onChange={e=>edit({cron:toCron({...w,m:Number(e.target.value)})})}>{[0,15,30,45].map(m=><option key={m} value={m}>{pad(m)}</option>)}</select>:<input type="time" className={field} aria-label="Time" value={`${pad(w.h)}:${pad(w.m)}`} onChange={e=>{const[h,m]=e.target.value.split(':').map(Number);if(!Number.isNaN(h))edit({cron:toCron({...w,h,m})})}}/>}</Labeled>}
-  {w.freq==='weekly'&&<Labeled label="Day"><Segmented label="Day of week" value={String(w.d)} options={days.map((d,n)=>({value:String(n),label:d}))} onChange={d=>edit({cron:toCron({...w,d:Number(d)})})}/></Labeled>}
-  {w.freq==='custom'&&<Labeled label="Cron (minute hour day month weekday)"><input className={field} value={r.cron??''} onChange={e=>edit({cron:e.target.value})}/></Labeled>}
+  <Labeled label="Repeat"><Segmented label="Repeat" value={freq} options={[{value:'hourly',label:'Hourly'},{value:'daily',label:'Daily'},{value:'weekdays',label:'Weekdays'},{value:'weekly',label:'Weekly'},{value:'custom',label:'Custom'}]} onChange={f=>{Custom(f==='custom');if(f!=='custom')edit({cron:toCron({...w,freq:f})})}}/></Labeled>
+  {freq!=='custom'&&<Labeled label={w.freq==='hourly'?'At minute':'At time'}>{w.freq==='hourly'?<select className={field} aria-label="Minute" value={w.m} onChange={e=>edit({cron:toCron({...w,m:Number(e.target.value)})})}>{[0,15,30,45].map(m=><option key={m} value={m}>{pad(m)}</option>)}</select>:<input type="time" className={field} aria-label="Time" value={`${pad(w.h)}:${pad(w.m)}`} onChange={e=>{const[h,m]=e.target.value.split(':').map(Number);if(!Number.isNaN(h))edit({cron:toCron({...w,h,m})})}}/>}</Labeled>}
+  {freq==='weekly'&&<Labeled label="Day"><Segmented label="Day of week" value={String(w.d)} options={days.map((d,n)=>({value:String(n),label:d}))} onChange={d=>edit({cron:toCron({...w,d:Number(d)})})}/></Labeled>}
+  {freq==='custom'&&<Labeled label="Cron (minute hour day month weekday)"><input className={field} value={r.cron??''} onChange={e=>edit({cron:e.target.value})}/></Labeled>}
   <Labeled label="Timezone"><select className={field} aria-label="Timezone" value={r.timezone??tz} onChange={e=>edit({timezone:e.target.value})}>{[...new Set([r.timezone??tz,tz,'UTC','Asia/Kolkata'])].map(z=><option key={z}>{z}</option>)}</select></Labeled>
  </div>;
 }
@@ -78,7 +78,7 @@ function RuleCard({r,agents,edit,source,remove}:{r:Rule;agents:{address:string}[
  return <div className="nx-card">
  <div className="nx-card-head"><h3 title={r.id}>{r.type==='schedule'?'Schedule':'Issue factory'} · {r.id}</h3><div className="nw-spacer"/><Segmented label="Mode" value={r.mode} options={[...modes]} onChange={v=>edit({mode:v})}/><Button size="sm" variant="outline" onClick={remove}>Remove</Button></div>
  <p className="nx-summary">{describeWhen(r)}<span className="nw-muted"> → {r.target||'no agent chosen'}</span></p>
- {r.type==='schedule'?<ScheduleFields r={r} edit={edit}/>:<IssueFields r={r} edit={edit} source={source}/>}
+ {r.type==='schedule'?<ScheduleFields key={r.id} r={r} edit={edit}/>:<IssueFields r={r} edit={edit} source={source}/>}
  <RuleBasics r={r} agents={agents} edit={edit}/>
  {!locked&&<div className="nx-grid"><Labeled label="What the agent should do"><textarea className={field} rows={3} value={r.goal} onChange={e=>edit({goal:e.target.value})}/></Labeled><Labeled label="How to know it is done"><textarea className={field} rows={3} value={r.acceptance} onChange={e=>edit({acceptance:e.target.value})}/></Labeled></div>}
  <Toggle checked={r.full} disabled={locked} onChange={v=>edit({full:v})} label="Allow Full execution" hint="Profile and peer grants still apply"/>

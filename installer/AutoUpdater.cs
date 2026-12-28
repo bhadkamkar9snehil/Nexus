@@ -231,7 +231,8 @@ internal static partial class AutoUpdater
 
         var latest = SelectLatestRelease(releases);
         if (latest is null) return Done(dryRun, "none", "no release with an installer and a checksum");
-        if (!Version.TryParse(installed.Split('-')[0], out var installedParsed) || latest.Version <= installedParsed)
+        if (!Version.TryParse(installed.Split('-')[0], out var installedParsed) || latest.Version < installedParsed ||
+            (latest.Version == installedParsed && !installed.Contains('-'))) // 1.47.0 follows the test build 1.47.0-dev3
             return Done(dryRun, "none", $"already on {installed}");
 
         var stagedDir = Path.Combine(logsFolder, "staged");
@@ -248,7 +249,7 @@ internal static partial class AutoUpdater
             try
             {
                 var from = await UpdateState.DownloadInstallerAsync(latest.Tag, latest.Source, latest.UrlOrPath, staged, latest.Sha256, token);
-                Log(logFile, $"Verified {latest.FileName} from {from}");
+                if (from != UpdateState.AlreadySaved) Log(logFile, $"Verified {latest.FileName} from {from}");
             }
             catch (Exception error)
             {

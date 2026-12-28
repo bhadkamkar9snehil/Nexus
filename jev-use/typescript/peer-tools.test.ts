@@ -57,6 +57,22 @@ test('a connection lost during a call moves to the relay with the same id', asyn
   } finally { await done(); }
 });
 
+test('a busy computer that is still reachable is asked again under the same id', async () => {
+  const { root, done } = await home(['http://100.64.0.11:8770']), ids: string[] = [];
+  try {
+    const fetcher = async (_: string, init: any) => {
+      ids.push(JSON.parse(init.body).id);
+      if (ids.length < 3) throw new DOMException('No answer in time', 'TimeoutError');
+      return json(200, { content: [] });
+    };
+    assert.equal((await callPeerTools(root, 'lab', { action: 'call', name: 'x' }, fetcher, async () => true)).status, 200);
+    assert.deepEqual([ids.length, new Set(ids).size], [3, 1]);
+    ids.length = 0;
+    await assert.rejects(callPeerTools(root, 'lab', { action: 'call', name: 'x' }, fetcher, async () => false), /stopped answering/);
+    assert.equal(ids.length, 1);
+  } finally { await done(); }
+});
+
 test('reports an offline computer without waiting for the full call time', async () => {
   const { root, done } = await home([relay]), began = Date.now();
   try {
