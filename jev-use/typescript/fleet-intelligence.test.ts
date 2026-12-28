@@ -12,7 +12,7 @@ import {validateFleetMeta,cleanRemoteProfiles} from '../../fleet-wire.mjs';
 import {validateWorkflow} from '../../fleet-workflows.mjs';
 import {selfName} from '../../peers.mjs';
 
-async function fixture(t:any){const root=await mkdtemp(join(tmpdir(),'nexus-intelligence-'));t.after(()=>rm(root,{recursive:true,force:true}));const exe=join(root,'claude.exe');await writeFile(exe,'fixture only');return {root,exe}}
+async function fixture(t:any){const root=await mkdtemp(join(tmpdir(),'nexus-intelligence-'));t.after(()=>rm(root,{recursive:true,force:true,maxRetries:5}));const exe=join(root,'claude.exe');await writeFile(exe,'fixture only');return {root,exe}}
 const board=(root:string,id='alpha',sharePeers:string[]=[])=>configureProject(root,{id,revision:0,contextChars:4000,sharePeers});
 const record=(project='alpha',kind='decision',state='verified',title='Use SQLite',body='Use SQLite for durable project decisions')=>({project,kind,state,title,body,source:'GitLab issue #71'});
 test('team template compiles a provider-independent dependency graph and mandatory role skills',()=>{

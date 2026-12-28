@@ -10,6 +10,10 @@ import WebKit
     /// `route` is a page such as `inbox` or `settings`; empty shows the page that was open.
     func open(_ route: String = "") {
         NSApp.setActivationPolicy(.regular)
+        // The Dock keeps an old picture after an update brings a new icon, so it gets the current one.
+        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        icon.size = NSSize(width: 512, height: 512) // without a size it is 32 points, and the Dock stretches that
+        NSApp.applicationIconImage = icon
         if window == nil { create() }
         if !route.isEmpty { self.route = route }
         load()
