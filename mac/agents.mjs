@@ -7,7 +7,8 @@ import { accountFolder } from '../data-folder.mjs';
 import { PROGRAM } from './app.mjs';
 
 const SERVERS = { shared_jev: ['mcp'], shared_cua: ['cua'] }, REPLACED = 'nexus-remote'; // the source checkout's server for other computers
-const claude = () => join(homedir(), 'Library/Application Support/Claude/claude_desktop_config.json'), codex = () => join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml');
+const claude = () => join(homedir(), 'Library/Application Support/Claude/claude_desktop_config.json'), claudeCode = () => join(homedir(), '.claude.json'),
+  codex = () => join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml');
 
 async function change(path, edit) {
   if (!existsSync(path)) return false;
@@ -47,7 +48,8 @@ async function installSkill(root, home) {
   await writeFile(marker, 'Nexus.app\n');
 }
 export async function connectAgents(root) {
-  const changed = await Promise.all([change(claude(), claudeSettings), change(codex(), codexSettings),
+  // Claude Code in a terminal keeps its own list. The Claude app reads its file only when it starts, but a new session reads this one at once.
+  const changed = await Promise.all([change(claude(), claudeSettings), change(codex(), codexSettings), change(claudeCode(), claudeSettings),
     ...[join(homedir(), '.claude'), join(codex(), '..')].map(home => installSkill(root, home))]);
-  return { claude: changed[0], codex: changed[1] };
+  return { claude: changed[0] || changed[2], codex: changed[1] };
 }

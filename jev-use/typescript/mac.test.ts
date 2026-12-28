@@ -45,6 +45,7 @@ test('a folder that Spotlight does not index is searched directly and reported a
 test('tools take a device only when there are other computers, and a call from one never goes on to a third', async () => {
   const before = { data: process.env.NEXUS_PEERS_DIR, remote: process.env.NEXUS_REMOTE_CALL };
   process.env.NEXUS_PEERS_DIR = registry;
+  delete process.env.NEXUS_REMOTE_CALL; // set when the tests themselves were started from another computer
   try {
     assert.deepEqual(ownDevices(registry), []);
     await writeFile(join(registry, 'peers.json'), JSON.stringify({ self: 'here', peers: [{ name: 'desk', own: true, enabled: true, outbound: 'x' }, { name: 'mate', enabled: true, outbound: 'x' }] }));

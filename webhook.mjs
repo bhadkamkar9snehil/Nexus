@@ -67,7 +67,7 @@ export function summarize(kind, body) {
 const peerRoutes = {
   '/peer/hello': { limit: 16 * 1024, handle: (root, ip, body) => handleHello(root, ip, body) },
   '/peer/pair': { limit: 16 * 1024, handle: (root, ip, body) => handlePair(root, ip, body) },
-  '/peer/tools': { limit: 2 * 1024 * 1024, handle: (root, ip, body, authorization) => handleRemoteTools(root, ip, authorization, body) },
+  '/peer/tools': { limit: 16 * 1024 * 1024, handle: (root, ip, body, authorization) => handleRemoteTools(root, ip, authorization, body) },
   '/peer/installer': { limit: 16 * 1024, handle: (root, ip, body, authorization) => handlePeerInstaller(root, ip, authorization, body) },
 };
 function sendFile(res, { path, size, from }) {

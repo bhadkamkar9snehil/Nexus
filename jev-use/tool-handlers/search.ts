@@ -9,6 +9,8 @@ import {readTextFile} from '../read-text-file.js';
 import {readDocument} from '../read-document.js';
 import {buildDrawioDiagram} from '../drawio-diagram.js';
 import {binaryTransfer,fileInput} from '../binary-transfer.js';
+import {readPart,writePart} from '../file-parts.js';
+const transferPart=(action:string,path:string,args:any)=>action==='download'?readPart(path,args.offset):writePart(path,args);
 import {writeTextFile,editTextFile,appendTextFile} from '../write-text-file.js';
 import {listDirectory,getFileInfo,readMultipleFiles,createDirectory,copyOrMoveFile} from '../file-operations.js';
 import {readImage} from '../file-formats.js';
@@ -51,7 +53,7 @@ export function registerSearchTools(r:ToolRegistry<ToolInvocation>){
   r.bind('nexus_read_document',({args,required})=>json(readDocument({path:required('path'),offset:args.offset,length:args.length,sheet:args.sheet===undefined?undefined:required('sheet')})));
   r.bind('nexus_write_file',({args,required})=>json(writeTextFile({path:required('path'),content:args.content,overwrite:args.overwrite,expected_sha256:args.expected_sha256})));
   r.bind('nexus_edit_file',({args,required})=>json(editTextFile({path:required('path'),old_text:args.old_text,new_text:args.new_text,expected_replacements:args.expected_replacements})));
-  r.bind('nexus_transfer_file',({args,required})=>json(binaryTransfer({action:required('action'),path:required('path'),data:args.data,size:args.size,sha256:args.sha256})));
+  r.bind('nexus_transfer_file',({args,required})=>json(Number.isSafeInteger(args.offset)&&args.offset>=0?transferPart(required('action'),required('path'),args):binaryTransfer({action:required('action'),path:required('path'),data:args.data,size:args.size,sha256:args.sha256})));
   r.bind('nexus_upload_file',({args,required})=>{const f=fileInput(args.file);return json(binaryTransfer({action:'upload',path:required('path'),...f,data:f.size===0&&f.data===undefined?'':f.data}));});
   r.bind('list_directory',({args,required})=>json(listDirectory({path:required('path'),offset:args.offset,limit:args.limit,expected_snapshot:args.expected_snapshot})));
   r.bind('get_file_info',({args,required})=>json(getFileInfo({path:required('path'),hash:args.hash})));

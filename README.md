@@ -22,7 +22,7 @@ The Command centre consolidates Activity & traces, Usage & cost and Runtime heal
 
 The desktop **Tasks** page shows script runs and durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
 
-MCP clients that support the Skills extension can discover and read the bundled skill from `shared_jev`. The experimental Files extension exposes bounded uploads through `nexus_upload_file`. Inline transfers are limited to 256 KiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
+MCP clients that support the Skills extension can discover and read the bundled skill from `shared_jev`. The experimental Files extension exposes bounded uploads through `nexus_upload_file`. Inline transfers are limited to 10 MiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
 
 ## Agent fleet (Series 1)
 

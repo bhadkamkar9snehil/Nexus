@@ -28,7 +28,7 @@ test('MCP binary compatibility and negotiated inline file upload', {timeout:3000
   assert.equal(item?.type,'resource');
   assert.ok(item&&'blob' in item.resource);assert.deepEqual(Buffer.from(item.resource.blob as string,'base64'),bytes);
   await c.close();c=await open(true);
-  assert.equal(c.getServerCapabilities()?.extensions?.[FILES]?.maxInlineBytes,262144);
+  assert.equal(c.getServerCapabilities()?.extensions?.[FILES]?.maxInlineBytes,10*1024*1024);
   const native=(await c.listTools()).tools.find(t=>t.name==='nexus_upload_file');
   assert.ok(native,'native tool should be offered to extension-aware host');
   const result=await c.callTool({name:native.name,arguments:{path:path2,file:{id:'fixture',name:'wire.bin',mimeType:'application/octet-stream',size:bytes.length,digest:{algorithm:'sha-256',value:digest.toString('base64url')},data:bytes.toString('base64')}}});

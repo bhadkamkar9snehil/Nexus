@@ -4,7 +4,7 @@ import WebKit
 
 @MainActor final class ScreensWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     private let service: Service
-    private var window: NSWindow?, web: WKWebView?, route = ""
+    private var window: NSWindow?, web: WKWebView?, route = "", theme: NSKeyValueObservation?
     init(service: Service) { self.service = service }
 
     /// `route` is a page such as `inbox` or `settings`; empty shows the page that was open.
@@ -35,7 +35,6 @@ import WebKit
         web.customUserAgent = "Nexus NexusDesktop/1.0"
         web.navigationDelegate = self
         web.uiDelegate = self
-        web.underPageBackgroundColor = .windowBackgroundColor
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Nexus"
         window.minSize = NSSize(width: 720, height: 520)
@@ -47,6 +46,13 @@ import WebKit
         window.setFrameAutosaveName("Nexus")
         self.window = window
         self.web = web
+        // The title bar follows the theme that was chosen in the page.
+        theme = web.observe(\.underPageBackgroundColor) { [weak window] web, _ in
+            MainActor.assumeIsolated {
+                let light = web.underPageBackgroundColor.usingColorSpace(.deviceGray)?.whiteComponent ?? 1
+                window?.appearance = NSAppearance(named: light < 0.5 ? .darkAqua : .aqua)
+            }
+        }
     }
 
     private func load() {

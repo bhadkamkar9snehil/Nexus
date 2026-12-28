@@ -1,7 +1,8 @@
 import {basename} from 'node:path';
 import {guardPath} from './read-text-file.js';
 import {readBounded,sha256,publishBytes,checkDigest} from './file-io.js';
-export const INLINE_BYTES=256*1024,FILE_BYTES=150*1024*1024;
+// MCP sets no size limit. Encoded as text, 10 MiB still fits one message through the internet relay (16 MiB).
+export const INLINE_BYTES=10*1024*1024,FILE_BYTES=150*1024*1024;
 export function fileInput(f:any){
  if(!f||typeof f.id!=='string'||!f.id.length||f.id.length>128||typeof f.mimeType!=='string'||!f.mimeType||f.digest?.algorithm!=='sha-256'||typeof f.digest?.value!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(f.digest.value))throw Error('Invalid file metadata or digest');
  if(Object.keys(f).some(k=>!['id','name','mimeType','size','digest','data'].includes(k))||Object.keys(f.digest).length!==2)throw Error('Invalid file metadata fields');
@@ -15,7 +16,7 @@ export async function binaryTransfer(args:{action:string;path:string;data?:strin
  const {action,path}=args;
  if(action==='download'){
   const resolved=await guardPath(path,args.allowedRoots,'NEXUS_READ_ROOTS');
-  const b=await readBounded(resolved,INLINE_BYTES,'Regular file, maximum 256 KiB');
+  const b=await readBounded(resolved,INLINE_BYTES,'Regular file, maximum 10 MiB; between your computers use local_path for larger files');
   return {status:'done',action,name:basename(resolved),bytes:b.length,sha256:sha256(b),blob:b.toString('base64'),decisions:0};
  }
  if(action!=='upload')throw Error('Invalid action');

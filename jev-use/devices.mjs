@@ -1,7 +1,7 @@
 // The owner's other computers, for the `device` argument of every tool and for list_devices.
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { open, rename, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -60,33 +60,66 @@ export async function listDevices(root) {
 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const MAX = 262144;
-/** Moves one file between this computer and the other. Neither side overwrites a file, and both checksums are compared. */
-async function transfer(root, device, { action, path, local_path: local }) {
-  if (!isAbsolute(local)) throw new Error('local_path must be an absolute path on this computer');
-  const call = args => request(root, device, { action: 'call', name: TRANSFER, arguments: args });
-  if (action === 'upload') {
-    if ((await stat(local)).size > MAX) throw new Error('Larger than 256 KiB');
-    const bytes = await readFile(local);
-    return call({ action, path, data: bytes.toString('base64'), size: bytes.length, sha256: sha256(bytes) });
+const PART = 1024 * 1024;
+/** Moves one file of any size between this computer and the other, in parts. Neither side overwrites a file, and every part is checked. */
+async function transfer(root, device, args) {
+  if (!isAbsolute(args.local_path)) throw new Error('local_path must be an absolute path on this computer');
+  const ask = async rest => {
+    const answer = await request(root, device, { action: 'call', name: TRANSFER, arguments: { action: args.action, path: args.path, ...rest } });
+    const [summary, file] = answer.json?.content ?? [];
+    if (answer.status !== 200) throw new Error(`${device}: ${answer.json?.error ?? 'HTTP ' + answer.status}`);
+    if (answer.json.isError) throw new Error(`${device}: ${summary?.text ?? 'The transfer failed'}`);
+    return { ...JSON.parse(summary.text), blob: file?.resource?.blob };
+  };
+  const { bytes, digest } = await (args.action === 'upload' ? send : receive)(ask, args.local_path);
+  return { status: 200, json: text({ status: 'done', action: args.action, path: args.path, local_path: args.local_path, bytes, sha256: digest }) };
+}
+async function send(ask, local) {
+  const hash = createHash('sha256'), file = await open(local, 'r');
+  try {
+    const total = (await file.stat()).size, buffer = Buffer.alloc(PART);
+    let offset = 0;
+    do {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(PART, total - offset), offset), part = buffer.subarray(0, bytesRead);
+      if (!bytesRead && offset < total) throw new Error('The file became shorter while it was sent');
+      hash.update(part);
+      await ask({ offset, total, data: part.toString('base64'), sha256: sha256(part) });
+      offset += bytesRead;
+    } while (offset < total);
+    return { bytes: total, digest: hash.digest('hex') };
+  } finally { await file.close(); }
+}
+async function receive(ask, local) {
+  const reserved = await open(local, 'wx'); // reserves the name, so an existing file is never replaced
+  await reserved.close();
+  const temporary = `${local}.${randomUUID()}.part`, hash = createHash('sha256'), file = await open(temporary, 'wx');
+  try {
+    let offset = 0, first;
+    do {
+      const part = await ask({ offset }), bytes = Buffer.from(part.blob ?? '', 'base64');
+      first ??= part;
+      if (sha256(bytes) !== part.sha256) throw new Error('The received bytes do not match the checksum');
+      if (part.total !== first.total || part.modified !== first.modified || (!bytes.length && offset < part.total)) throw new Error('The file changed while it was read');
+      hash.update(bytes);
+      await file.writeFile(bytes);
+      offset += bytes.length;
+    } while (offset < first.total);
+    await file.close();
+    await rename(temporary, local);
+    return { bytes: offset, digest: hash.digest('hex') };
+  } catch (error) {
+    await file.close().catch(() => {});
+    await Promise.all([temporary, local].map(path => rm(path, { force: true })));
+    throw error;
   }
-  const answer = await call({ action, path });
-  const [summary, file] = answer.json?.content ?? [], blob = file?.resource?.blob;
-  if (answer.status !== 200 || answer.json.isError || typeof blob !== 'string') return answer;
-  const bytes = Buffer.from(blob, 'base64'), expected = JSON.parse(summary.text);
-  if (sha256(bytes) !== expected.sha256) throw new Error('The received bytes do not match the checksum');
-  const handle = await open(local, 'wx'); // reserves the name, so an existing file is never replaced
-  await handle.close();
-  const temporary = `${local}.${randomUUID()}.part`;
-  try { await writeFile(temporary, bytes); await rename(temporary, local); }
-  catch (error) { await Promise.all([temporary, local].map(file => rm(file, { force: true }))); throw error; }
-  return { status: 200, json: text({ ...expected, saved_to: local }) };
 }
 
 /** Runs a tool on another computer. Undefined when `device` names this one. */
 export async function callDevice(root, requested, name, args) {
   const device = String(requested).toLowerCase(), { selfName, listPeers } = await network();
   if (device === await selfName(root) || device === hostname().toLowerCase()) return undefined;
+  // Never run it here instead: the caller means another computer.
+  if (process.env.NEXUS_REMOTE_CALL) return text(`This call already came from another computer, and Nexus does not pass it on to ${device}. Call ${device} directly.`, true);
   if (!(await listPeers(root)).some(p => p.name === device && p.paired)) await listDevices(root);
   try {
     const { status, json } = name === TRANSFER && args.local_path !== undefined ? await transfer(root, device, args) : await request(root, device, { action: 'call', name, arguments: args });

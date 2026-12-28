@@ -218,7 +218,8 @@ const { version } = await currentVersion(root, { readText: async path => readFil
 
 // Claude Code hides MCP tools behind a search by default. These few stay visible, because an agent that never sees them never uses them.
 const ALWAYS_VISIBLE = new Set(['nexus_run_script', 'read_process_output', 'find_files', 'nexus_read_document', 'nexus_review']);
-const NEXUS_INSTRUCTIONS = `Nexus: tools for this ${mac ? 'Mac' : 'Windows computer'} and the owner\'s other computers (pass device, see list_devices; paths and commands are then for that computer). Use them for: finding any file at once (find_files; say in query what you want and Jev ranks the matches), searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ` +
+// Some clients show only the first 200 characters, so the most useful habit comes first.
+const NEXUS_INSTRUCTIONS = `Looking for a file? Call find_files first, not ${mac ? 'mdfind or find' : 'Get-ChildItem or dir'}: it searches this whole computer at once, and with query (what the file should be) Jev picks the right one of several. Nexus also works on the owner\'s other computers (pass device, see list_devices; paths and commands are then for that computer). Use it for: a passage by its meaning (jev_search_content) instead of reading many files, searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ` +
   'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), desktop apps (jev_desktop), work on or messages to other computers and agents (nexus_peers, nexus_mail, nexus_fleet), long tasks that survive this session (nexus_start_task). ' +
   'If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
 
@@ -241,7 +242,7 @@ function callWatch() {
 /** The answer from another computer, or undefined for a call that runs here. The other computer records the run. */
 async function otherComputer(params: { name: string; arguments?: Record<string, unknown> }) {
   if (params.name === LIST_DEVICES.name) return listDevices(root);
-  if (params.arguments?.device === undefined || process.env.NEXUS_REMOTE_CALL) return undefined;
+  if (params.arguments?.device === undefined) return undefined;
   const { device, ...args } = params.arguments;
   const answer = await callDevice(root, device, params.name, args);
   if (!answer) params.arguments = args;
