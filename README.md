@@ -89,7 +89,7 @@ When a same-user Nexus installation owns the monitor, the installer automaticall
    ./runtime/node mac/install.mjs <package.tar.gz> <sha256>
    ```
 
-3. Open the Nexus icon in the menu bar and save your TypeSafe key under **Settings**. macOS asks for **Accessibility** and **Screen & System Audio Recording** the first time an agent controls an app or takes a picture of a window.
+3. Open the Nexus icon in the menu bar and save your TypeSafe key under **Settings**. macOS asks for **Accessibility** and **Screen & System Audio Recording** the first time an agent controls an app or takes a picture of a window. The menu shows the service, your computers, unread messages, agent sessions and the latest tool calls.
 
 Setup puts `Nexus.app` in Applications and the versions and your data in `~/Library/Application Support/Nexus`, starts Nexus at login, and registers `shared_jev`, `shared_cua` and the skill with Codex and Claude. It keeps a copy of each configuration file it changes in `backups` there. The app is signed with an identity made on your Mac, so its permissions stay valid after an update. Your key is in the Keychain.
 

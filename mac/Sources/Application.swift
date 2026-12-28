@@ -1,4 +1,4 @@
-// The menu bar item: status at a glance, and the same entries as the Windows tray menu.
+// The menu bar item: status, computers, sessions and tool calls at a glance, and the entries of the Windows tray menu.
 import AppKit
 @preconcurrency import UserNotifications
 
@@ -9,7 +9,7 @@ import AppKit
     private var facts = Facts(), signals: [DispatchSourceSignal] = []
 
     private struct Facts {
-        var version: String?, peers: [String: Any]?, sessions: [[String: Any]] = [], threads: [[String: Any]] = []
+        var version: String?, peers: [String: Any]?, sessions: [[String: Any]] = [], threads: [[String: Any]] = [], calls: [[String: Any]] = []
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -82,64 +82,135 @@ import AppKit
     private func build() {
         menu.removeAllItems()
         let online = facts.peers != nil && service.state == .running
-        let own = (facts.peers?["self"] as? [String: Any])?["name"] as? String
-        let status = switch service.state {
-        case .problem: "Service has a problem"
-        case .starting: "Service is starting"
-        case .running: online ? "Online\(own.map { " (\($0))" } ?? "")" : "Service is running"
-        }
-        add(to: menu, "Nexus\(facts.version.map { " v" + $0 } ?? "") — \(status)")
+        buildStatus(online)
         menu.addItem(.separator())
-        add(to: menu, "Open Nexus") { $0.screens.open() }.keyEquivalent = "o"
-
-        let chats = submenu("Agent Chats & Inbox")
-        add(to: chats, "Open Inbox") { $0.screens.open("inbox") }
-        add(to: chats, "Open Mail") { $0.screens.open("mail") }
-        if !facts.threads.isEmpty { chats.addItem(.separator()) }
-        for thread in facts.threads.prefix(6) {
-            let peer = thread["peer"] as? String ?? "peer", unread = thread["unread"] as? Int ?? 0
-            let latest = thread["latest"] as? [String: Any]
-            add(to: chats, (unread > 0 ? "[\(unread) new] " : "") + peer + ": " + short(latest?["preview"] as? String ?? thread["preview"] as? String ?? "")) { $0.screens.open("inbox") }
+        add(to: menu, "Open Nexus", tile("macwindow", .systemBlue)) { $0.screens.open() }.keyEquivalent = "o"
+        buildInbox()
+        buildSessions()
+        buildCalls()
+        if online { buildComputers() }
+        menu.addItem(.separator())
+        buildConfiguration(online)
+        menu.addItem(.separator())
+        add(to: menu, "Quit Nexus", tile("power", .systemGray)) { $0.quit() }.keyEquivalent = "q"
+    }
+    private func buildStatus(_ online: Bool) {
+        let own = (facts.peers?["self"] as? [String: Any])?["name"] as? String
+        let (state, color): (String, NSColor) = switch service.state {
+        case .problem(let reason): (short(reason), .systemRed)
+        case .starting: ("Service is starting", .systemOrange)
+        case .running: (online ? "Online" : "Service is running", .systemGreen)
         }
-
-        let sessions = submenu("Active Sessions (\(facts.sessions.count))")
+        let header = add(to: menu, "Nexus", tile("point.3.connected.trianglepath.dotted", color)) { $0.screens.open("updates") }
+        explain(header, [state, own, facts.version.map { "v" + $0 }].compactMap { $0 }.joined(separator: " · "))
+    }
+    private func buildInbox() {
+        let chats = submenu("Agent Chats & Inbox", tile("bubble.left.and.bubble.right.fill", .systemIndigo), count: service.unread)
+        add(to: chats, "Open Inbox", tile("tray.full.fill", .systemIndigo)) { $0.screens.open("inbox") }
+        add(to: chats, "Open Mail", tile("envelope.fill", .systemBlue)) { $0.screens.open("mail") }
+        if !facts.threads.isEmpty { chats.addItem(.sectionHeader(title: "Latest messages")) }
+        for thread in facts.threads.prefix(6) {
+            let latest = thread["latest"] as? [String: Any], unread = thread["unread"] as? Int ?? 0
+            let entry = add(to: chats, thread["peer"] as? String ?? "peer", tile("desktopcomputer", unread > 0 ? .systemIndigo : .systemGray)) { $0.screens.open("inbox") }
+            explain(entry, [ago(latest?["at"]), short(latest?["preview"] as? String ?? thread["preview"] as? String ?? "", 36)].compactMap { $0 }.joined(separator: " · "))
+            if unread > 0 { entry.badge = NSMenuItemBadge(count: unread) }
+        }
+    }
+    private func buildSessions() {
+        let sessions = submenu("Active Sessions", tile("sparkles", .systemOrange), count: facts.sessions.count)
         for session in facts.sessions.prefix(8) {
-            let folder = session["folder"] as? String ?? "", claim = session["claim"] as? String ?? ""
-            add(to: sessions, "[\(session["host"] as? String ?? "agent")] " + (folder.isEmpty ? "" : folder + " — ") + short(claim.isEmpty ? session["topic"] as? String ?? "" : claim)) { $0.screens.open() }
+            let host = session["host"] as? String ?? "agent"
+            // The topic can be a text the agent was started with, so what the session reports itself comes first.
+            let about = ["claim", "summary", "topic"].compactMap { session[$0] as? String }.first { !$0.isEmpty } ?? "Session"
+            let entry = add(to: sessions, short(about), tile("sparkle", Self.agents[host] ?? .systemPurple)) { $0.screens.open() }
+            explain(entry, [host.capitalized, session["folder"] as? String, ago(session["at"])].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
         }
         if facts.sessions.isEmpty { add(to: sessions, "No active sessions") }
-
-        menu.addItem(.separator())
-        let configuration = submenu("Configuration")
+    }
+    private static let agents: [String: NSColor] = ["claude": .systemOrange, "codex": .systemTeal, "chatgpt": .systemTeal, "antigravity": .systemBlue]
+    private func buildCalls() {
+        let calls = submenu("Latest Tool Calls", tile("bolt.fill", .systemYellow))
+        for call in facts.calls {
+            let status = call["status"] as? String ?? ""
+            let (symbol, color): (String, NSColor) = switch status {
+            case "passed": ("checkmark", .systemGreen)
+            case "running": ("hourglass", .systemBlue)
+            case "blocked": ("hand.raised.fill", .systemOrange)
+            case "failed", "error": ("xmark", .systemRed)
+            default: ("minus", .systemGray)
+            }
+            let entry = add(to: calls, call["tool"] as? String ?? "Tool", tile(symbol, color)) { $0.screens.open("overview") }
+            explain(entry, [status.capitalized, (call["ms"] as? NSNumber).map { "\($0.intValue) ms" }, call["peer"] as? String, ago(call["started"])].compactMap { $0 }.joined(separator: " · "))
+        }
+        if facts.calls.isEmpty { add(to: calls, "No calls yet") }
+    }
+    private func buildComputers() {
+        let peers = facts.peers?["peers"] as? [[String: Any]] ?? []
+        menu.addItem(.sectionHeader(title: "Computers"))
+        for peer in peers.prefix(6) {
+            let online = peer["online"] as? Bool ?? false, route = peer["route"] as? String
+            let entry = add(to: menu, peer["name"] as? String ?? "Computer", tile("desktopcomputer", online ? .systemGreen : .systemGray)) { $0.screens.open("peers") }
+            explain(entry, [online ? "Online" : "Offline", online ? route?.capitalized : nil].compactMap { $0 }.joined(separator: " · "))
+        }
+        if peers.isEmpty { add(to: menu, "Pair a Computer…", tile("plus", .systemGreen)) { $0.screens.open("peers") } }
+    }
+    private func buildConfiguration(_ online: Bool) {
+        let configuration = submenu("Configuration", tile("gearshape.fill", .systemGray))
         if online, let responder = facts.peers?["responder"] as? [String: Any] {
             let enabled = responder["enabled"] as? Bool ?? false, full = responder["autonomy"] as? String == "full"
-            add(to: configuration, "Auto-reply") { $0.change(["enabled": !enabled]) }.state = enabled ? .on : .off
-            add(to: configuration, "Full Autonomy") { $0.change(["autonomy": full ? "safe" : "full"]) }.state = full ? .on : .off
+            add(to: configuration, "Auto-reply", tile("arrowshape.turn.up.left.fill", .systemGreen)) { $0.change(["enabled": !enabled]) }.state = enabled ? .on : .off
+            add(to: configuration, "Full Autonomy", tile("wand.and.stars", .systemPurple)) { $0.change(["autonomy": full ? "safe" : "full"]) }.state = full ? .on : .off
             configuration.addItem(.separator())
         }
-        add(to: configuration, "Devices & Peers") { $0.screens.open("peers") }
-        add(to: configuration, "Settings") { $0.screens.open("settings") }.keyEquivalent = ","
-        add(to: configuration, "Check for Updates") { $0.screens.open("updates") }
-        if !Permissions.screenRecording { add(to: configuration, "Allow Screen Capture…") { _ in _ = CGRequestScreenCaptureAccess() } }
+        add(to: configuration, "Devices & Peers", tile("laptopcomputer.and.iphone", .systemTeal)) { $0.screens.open("peers") }
+        add(to: configuration, "Settings", tile("gearshape.fill", .systemGray)) { $0.screens.open("settings") }.keyEquivalent = ","
+        add(to: configuration, "Check for Updates", tile("arrow.down", .systemBlue)) { $0.screens.open("updates") }
+        if !Permissions.screenRecording { add(to: configuration, "Allow Screen Capture…", tile("camera.viewfinder", .systemOrange)) { _ in _ = CGRequestScreenCaptureAccess() } }
         // The app in front stays in front while this menu is open.
         if let app = NSWorkspace.shared.frontmostApplication, app != .current, !Permissions.mayControl(app) {
-            add(to: configuration, "Allow Control of \(short(app.localizedName ?? "This App"))…") { _ in Permissions.allowControl() }
+            add(to: configuration, "Allow Control of \(short(app.localizedName ?? "This App"))…", tile("cursorarrow.click", .systemOrange)) { _ in Permissions.allowControl() }
         }
-        add(to: configuration, "Restart Service") { $0.service.restart() }
-        menu.addItem(.separator())
-        add(to: menu, "Quit Nexus") { $0.quit() }.keyEquivalent = "q"
+        add(to: configuration, "Restart Service", tile("arrow.clockwise", .systemRed)) { $0.service.restart() }
     }
-    private func submenu(_ title: String) -> NSMenu {
+    /// A white symbol on a coloured tile, as in System Settings. The system colours adapt to light and dark.
+    private func tile(_ symbol: String, _ color: NSColor) -> NSImage? {
+        let white = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [.white]))
+        guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(white) else { return nil }
+        return NSImage(size: NSSize(width: 20, height: 20), flipped: false) { bounds in
+            color.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+            let scale = min(1, 14 / max(glyph.size.width, glyph.size.height)), size = NSSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
+            glyph.draw(in: NSRect(x: (bounds.width - size.width) / 2, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
+            return true
+        }
+    }
+    private func show(_ image: NSImage?, on entry: NSMenuItem) {
+        entry.image = image
+        if #available(macOS 27, *) { entry.preferredImageVisibility = .visible } // macOS 27 hides menu images unless asked
+    }
+    private func explain(_ entry: NSMenuItem, _ text: String) {
+        if #available(macOS 14.4, *) { entry.subtitle = text } else { entry.toolTip = text }
+    }
+    private func ago(_ milliseconds: Any?) -> String? {
+        guard let at = (milliseconds as? NSNumber)?.doubleValue else { return nil }
+        let date = Date(timeIntervalSince1970: at / 1000), formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        return date.timeIntervalSinceNow > -60 ? "Just now" : formatter.localizedString(for: date, relativeTo: .now)
+    }
+    private func submenu(_ title: String, _ image: NSImage?, count: Int = 0) -> NSMenu {
         let entry = NSMenuItem(title: title, action: nil, keyEquivalent: ""), submenu = NSMenu()
         submenu.autoenablesItems = false
+        show(image, on: entry)
+        if count > 0 { entry.badge = NSMenuItemBadge(count: count) }
         entry.submenu = submenu
         menu.addItem(entry)
         return submenu
     }
     private final class Action: NSObject { let run: (NexusApplication) -> Void; init(_ run: @escaping (NexusApplication) -> Void) { self.run = run } }
     /// Without an action the entry only informs.
-    @discardableResult private func add(to menu: NSMenu, _ title: String, action: ((NexusApplication) -> Void)? = nil) -> NSMenuItem {
+    @discardableResult private func add(to menu: NSMenu, _ title: String, _ image: NSImage? = nil, action: ((NexusApplication) -> Void)? = nil) -> NSMenuItem {
         let entry = NSMenuItem(title: title, action: action == nil ? nil : #selector(choose(_:)), keyEquivalent: "")
+        show(image, on: entry)
         entry.target = self
         entry.isEnabled = action != nil
         entry.representedObject = action.map(Action.init)
@@ -147,9 +218,11 @@ import AppKit
         return entry
     }
     @objc private func choose(_ sender: NSMenuItem) { (sender.representedObject as? Action)?.run(self) }
-    private func short(_ text: String) -> String {
-        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return line.count > 48 ? line.prefix(48) + "…" : line
+    /// One line without Markdown marks.
+    private func short(_ text: String, _ length: Int = 48) -> String {
+        var line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+        for (mark, plain) in [("\\[([^\\]]*)\\]\\([^)]*\\)", "$1"), ("\\*\\*|`|^#+ ", "")] { line = line.replacingOccurrences(of: mark, with: plain, options: .regularExpression) }
+        return line.count > length ? line.prefix(length) + "…" : line
     }
 
     // MARK: Service data, read only when the menu opens
@@ -159,13 +232,18 @@ import AppKit
         settings.timeoutIntervalForRequest = 1.5
         let session = URLSession(configuration: settings)
         defer { session.finishTasksAndInvalidate() }
-        async let peers = read(session, "/api/peers"), sessions = read(session, "/api/sessions"), mail = read(session, "/api/mail?summary=1")
+        async let peers = read(session, "/api/peers"), sessions = read(session, "/api/sessions"), mail = read(session, "/api/mail?summary=1"), calls = readCalls(session)
         let version = try? String(contentsOf: Installation.payload.appending(path: "VERSION"), encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
-        facts = await Facts(version: version, peers: peers, sessions: sessions?["sessions"] as? [[String: Any]] ?? [], threads: mail?["threads"] as? [[String: Any]] ?? [])
+        facts = await Facts(version: version, peers: peers, sessions: sessions?["sessions"] as? [[String: Any]] ?? [], threads: mail?["threads"] as? [[String: Any]] ?? [], calls: calls)
     }
     private nonisolated func read(_ session: URLSession, _ path: String) async -> sending [String: Any]? {
         guard let (data, _) = try? await session.data(from: URL(string: Installation.address + path)!) else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+    private nonisolated func readCalls(_ session: URLSession) async -> sending [[String: Any]] {
+        guard let (data, _) = try? await session.data(from: URL(string: Installation.address + "/runs")!) else { return [] }
+        let calls = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        return Array((calls ?? []).filter { $0["backend"] as? String != "peer" }.prefix(8)) // messages have their own entry
     }
     private func change(_ body: [String: Any]) {
         var request = URLRequest(url: URL(string: Installation.address + "/api/responder")!)
