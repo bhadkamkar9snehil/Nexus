@@ -362,7 +362,7 @@ Update the entire README, agent instructions, managed skill, current screenshots
 
 ### Binary file transfer
 
-Between your computers, give `device`, `path` (there) and `local_path` (here). A file of any size then goes directly between them in checked parts of 1 MiB, not through the agent, and neither side replaces an existing file. Both computers need Nexus 1.45.1 or newer.
+Between your computers, give `device`, `path` (there) and `local_path` (here). A file of any size then goes directly between them in checked parts, not through the agent, and neither side replaces an existing file. Both computers need Nexus 1.45.1 or newer.
 
 Without `local_path` the file travels inside the tool message, so it is limited. Use nexus_transfer_file with action=download and an absolute path. The result contains a metadata text block and an embedded MCP binary resource (not a text dump). For action=upload, provide path, base64 data, decoded size and SHA-256 hex digest. Uploads create a new file only, verify integrity, and do not overwrite. Maximum decoded size: 10 MiB. It reaches the same paths as the text tools.
 

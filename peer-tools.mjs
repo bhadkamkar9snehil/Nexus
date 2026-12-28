@@ -38,12 +38,28 @@ const gone = (name, started) => Error(name + (started ? ' stopped answering. The
 const broken = (name, error) => error.name === 'TimeoutError' ? gone(name, true)
   : Error(`${name} connection failed (${error.cause?.code ?? error.message}). If this was a call, check whether it ran before repeating it.`);
 
+/** A slow line is not a silent one: the time limit starts again with every piece of the answer that arrives. */
+export function patient(ms, fetcher, silence = ANSWER_MS) {
+  const stop = new AbortController(), give = () => stop.abort(new DOMException('No answer in time', 'TimeoutError'));
+  let timer = setTimeout(give, ms);
+  const again = () => { clearTimeout(timer); timer = setTimeout(give, silence); };
+  const fetchPatiently = async (url, init) => {
+    const reply = await fetcher(url, { ...init, signal: stop.signal });
+    again();
+    return new Response(reply.body?.pipeThrough(new TransformStream({ transform(piece, out) { again(); out.enqueue(piece); } })) ?? null, { status: reply.status });
+  };
+  return { fetchPatiently, done: () => clearTimeout(timer) };
+}
 /** One request over one route. Returns {status, json}; throws when no answer came. */
 async function ask({ url, peer, body, started, left }, fetcher) {
   const hold = Math.min(started ? HOLD_MS : FIRST_HOLD_MS, left);
-  const response = await peerFetch(url + '/peer/tools', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(hold + ANSWER_MS),
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound }, body: JSON.stringify({ ...body, hold_ms: hold, started }) }, fetcher);
-  return { status: response.status, json: await response.json().catch(() => null) };
+  const { fetchPatiently, done } = patient(hold + ANSWER_MS, fetcher);
+  try {
+    const response = await peerFetch(url + '/peer/tools', { method: 'POST', redirect: 'error',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound }, body: JSON.stringify({ ...body, hold_ms: hold, started }) }, fetchPatiently);
+    const answer = await response.text();
+    try { return { status: response.status, json: JSON.parse(answer) }; } catch { return { status: response.status, json: null }; }
+  } finally { done(); }
 }
 /** After a failure: the relay instead of a direct route, or the relay again. Undefined when there is nothing left to try. */
 async function nextRoute(url, routes, failures) {

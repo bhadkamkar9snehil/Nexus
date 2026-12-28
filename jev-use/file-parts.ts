@@ -4,7 +4,7 @@ import { basename, dirname } from 'node:path';
 import { checkDigest, publishNew, sha256 } from './file-io.js';
 import { guardPath } from './read-text-file.js';
 
-export const PART_BYTES = 1024 * 1024;
+export const PART_BYTES = 512 * 1024; // Nexus 1.46.0 sends parts of twice this size
 const unfinished = (path: string) => path + '.nexus-part';
 
 export async function readPart(path: string, offset: number) {
@@ -23,7 +23,7 @@ export async function readPart(path: string, offset: number) {
 export async function writePart(path: string, { offset, total, data, sha256: digest }: { offset: number; total: number; data: string; sha256: string }) {
   const target = await guardPath(path, undefined, 'NEXUS_WRITE_ROOTS', true), partial = unfinished(target), part = Buffer.from(data, 'base64');
   checkDigest(sha256(part), digest);
-  if (part.length > PART_BYTES || offset + part.length > total) throw new Error('Wrong part size');
+  if (part.length > 2 * PART_BYTES || offset + part.length > total) throw new Error('Wrong part size');
   if (offset === 0) {
     if (await stat(target).catch(() => undefined)) throw new Error('Destination exists');
     await mkdir(dirname(target), { recursive: true });

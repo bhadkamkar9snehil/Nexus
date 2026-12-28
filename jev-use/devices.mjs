@@ -60,7 +60,7 @@ export async function listDevices(root) {
 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-const PART = 1024 * 1024;
+const PART = 512 * 1024;
 /** Moves one file of any size between this computer and the other, in parts. Neither side overwrites a file, and every part is checked. */
 async function transfer(root, device, args) {
   if (!isAbsolute(args.local_path)) throw new Error('local_path must be an absolute path on this computer');
