@@ -7,7 +7,7 @@
     "demo:live": "tsx typescript/run.ts --provider live",
     "choose:mock": "tsx typescript/choose_action.ts --mock",
     "choose:live": "tsx typescript/choose_action.ts",
-    "test": "node --import tsx --test typescript/*.test.ts",
+    "test": "node --import tsx --test --test-concurrency=4 typescript/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

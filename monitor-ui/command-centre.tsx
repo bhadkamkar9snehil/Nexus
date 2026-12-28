@@ -24,18 +24,14 @@ export function CommandCentre({tab,query,runs,runtime,runtimeError,checking,refr
  return <div className="ops-console">
   <div className="ops-bar">
    <nav aria-label="Command centre sections" className="ops-tabs">{consoleTabs.map(([id,label])=><a key={id} href={tabHref(id)} aria-current={tab===id?'page':undefined}>{label}{id==='health'&&attention>0&&<span className="text-warning tabular-nums"> {attention}</span>}</a>)}</nav>
-   <div className="ops-actions"><label className="flex items-center gap-2 text-xs text-muted-foreground">Time window<select className={control} aria-label="Time window" value={age} onChange={e=>Age(e.target.value)}>{[['all','All retained'],['1','Last hour'],['24','Last 24 hours'],['168','Last 7 days']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><Button size="sm" variant="outline" onClick={()=>{if(snapshot){Now(Date.now());Snapshot(null);}else Snapshot({runs,at:Date.now()});}}>{snapshot?'Resume live':'Pause live'}</Button><span className="text-xs text-muted-foreground">{snapshot?'Frozen calls':disconnected?'Disconnected':'Live calls'}</span></div>
+   <div className="ops-actions"><label className="flex items-center gap-2 text-xs text-muted-foreground">Time window<select className={control} aria-label="Time window" value={age} onChange={e=>Age(e.target.value)}>{[['all','All retained'],['1','Last hour'],['24','Last 24 hours'],['168','Last 7 days']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><Button size="sm" variant="outline" onClick={()=>{if(snapshot){Now(Date.now());Snapshot(null);}else Snapshot({runs,at:Date.now()});}}>{snapshot?'Resume live':'Pause live'}</Button>{disconnected&&<span className="text-xs text-warning">Disconnected</span>}</div>
   </div>
-  <Metrics runs={mcp} loading={loading} peerCount={scoped.length-mcp.length}/>
-  <div className="ops-healthline">
-   <span className="font-medium">Runtime</span><span className={attention?'text-warning':'text-muted-foreground'}>{runtimeError?'Check unavailable':runtime?attention?attention+' checks need attention':runtime.checks.length+' checks reported':'Awaiting checks'}</span>
-   {runtime&&<span className="text-muted-foreground">Checked {new Date(runtime.checkedAt).toLocaleTimeString()}</span>}
-   <a href={tabHref('health')} className="ml-auto text-signal hover:underline">Health details</a><Button size="sm" variant="ghost" disabled={checking} onClick={refresh}>{checking?'Checking…':'Check now'}</Button>
-  </div>
-  <div hidden={tab!=='activity'} className="min-w-0"><ObservabilityView runs={scoped} now={at} loading={loading} disconnected={disconnected} initialQuery={query}/><details className="border mt-2"><summary className="ops-summary">Execution mix & duration distribution</summary><Workload runs={mcp}/></details></div>
+  {tab==='activity'&&<Metrics view="activity" runs={mcp} loading={loading} peerCount={scoped.length-mcp.length}/>}
+  {tab==='usage'&&<Metrics view="usage" runs={mcp} loading={loading}/>}
+  <div hidden={tab!=='activity'} className="min-w-0"><ObservabilityView runs={scoped} now={at} loading={loading} disconnected={disconnected} initialQuery={query}/></div>
   {tab==='review'&&<ReviewView age={age}/>}
-  {tab==='usage'&&<UsageView runs={mcp}/>}
-  {tab==='health'&&<HealthView runtime={runtime} error={runtimeError}/>}
+  {tab==='usage'&&<><UsageView runs={mcp}/><details className="border"><summary className="ops-summary">Execution mix & duration distribution</summary><Workload runs={mcp}/></details></>}
+  {tab==='health'&&<><div className="flex items-center justify-end gap-2 text-xs text-muted-foreground">{runtime&&<span>Checked {new Date(runtime.checkedAt).toLocaleTimeString()}</span>}<Button size="sm" variant="outline" disabled={checking} onClick={refresh}>{checking?'Checking…':'Check now'}</Button></div><HealthView runtime={runtime} error={runtimeError}/></>}
  </div>;
 }
 function UsageView({runs}:{runs:Run[]}){

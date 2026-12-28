@@ -470,7 +470,7 @@ input {
 .ops-fact{display:grid;grid-template-columns:minmax(84px,1fr) minmax(0,1.4fr);gap:8px;border-bottom:1px solid var(--border);padding:5px 8px;font-size:12px;align-items:baseline}
 .ops-fact dt{color:var(--muted-foreground)}
 .ops-fact dd{overflow-wrap:anywhere;font-variant-numeric:tabular-nums;font-weight:500}
-.ops-inspector{max-height:clamp(220px,calc(100dvh - 310px),640px)}
+.ops-inspector{max-height:clamp(220px,calc(100dvh - 200px),800px)}
 .ops-split tr[aria-selected=true]{background:var(--surface-2)}
 @media(max-width:1000px){.ops-split{grid-template-columns:minmax(0,1fr)}}
 
@@ -479,7 +479,7 @@ input {
 .ops-brush{min-height:28px}
 .ops-brush button{height:28px}
 .ops-pagination{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px;border-top:1px solid var(--border);padding:2px 8px;font-size:12px}
-.ops-trace-scroll{max-height:clamp(160px,calc(100dvh - 530px),640px)}
+.ops-trace-scroll{max-height:clamp(160px,calc(100dvh - 400px),800px)}
 .ops-trace-scroll>table>tbody>tr>td{padding-block:2px}
 .ops-tool-cell button{line-height:16px}
 .ops-tool-cell>div{line-height:14px}

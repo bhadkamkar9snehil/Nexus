@@ -6,7 +6,7 @@ import {Run,Runtime,names,number,money,seconds,quantile,tones} from './data';
 import {cn} from './utils';
 export function State({value,label}:{value:string;label?:string}) {return <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium',tones[value]??tones.unknown)}><span className="size-1.5 rounded-full bg-current" aria-hidden/>{label??value.replaceAll('_',' ')}</span>;}
 export function Facts({items}:{items:{label:string;value:ReactNode}[]}) {return <dl className="grid gap-x-4 sm:grid-cols-2">{items.map(m=><div className="flex min-w-0 items-baseline justify-between gap-3 border-b py-1 text-xs" key={m.label}><dt className="text-muted-foreground">{m.label}</dt><dd className="min-w-0 break-words text-right font-medium tabular-nums">{m.value??'Not reported'}</dd></div>)}</dl>;}
-export const Metrics=memo(function Metrics({runs,loading=false,peerCount=0}:{runs:Run[];loading?:boolean;peerCount?:number}) {
+export const Metrics=memo(function Metrics({runs,view,loading=false,peerCount=0}:{runs:Run[];view:'activity'|'usage';loading?:boolean;peerCount?:number}) {
  const finished=runs.filter(r=>!['running','unconfirmed'].includes(r.status)),passed=finished.filter(r=>r.status==='passed').length;
  const durations=runs.flatMap(r=>r.ms==null?[]:[r.ms]),p50=quantile(durations,.5),p95=quantile(durations,.95);
  const decisions=runs.reduce((n,r)=>n+(r.decisions??0),0),decisionSamples=runs.filter(r=>r.decisions!=null).length;
@@ -20,7 +20,7 @@ export const Metrics=memo(function Metrics({runs,loading=false,peerCount=0}:{run
   ['Reported tokens',usage.length?number(input+output):'—',usage.length?number(input)+' in · '+number(output)+' out':'No usage reported'],
   ['Estimated Jev cost',measured.length?money(cost):'—',measured.length+' of '+runs.length+' calls report cost'],
  ];
- return <MetricStrip aria-label="Recorded activity metrics">{cards.map(([label,value,note])=><section key={label} className="nexus-kpi"><h2 className="text-xs text-muted-foreground">{label}</h2><div className="nexus-kpi-value">{loading?'—':value}</div><p className="nexus-kpi-note">{loading?'Loading records':note}</p></section>)}</MetricStrip>;
+ return <MetricStrip aria-label="Recorded activity metrics">{cards.slice(...(view==='activity'?[0,3]:[3])).map(([label,value,note])=><section key={label} className="nexus-kpi"><h2 className="text-xs text-muted-foreground">{label}</h2><div className="nexus-kpi-value">{loading?'—':value}</div><p className="nexus-kpi-note">{loading?'Loading records':note}</p></section>)}</MetricStrip>;
 });
 export const Workload=memo(function Workload({runs,stacked=false}:{runs:Run[];stacked?:boolean}) {
  const grouped=new Map<string,Run[]>();
