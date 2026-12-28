@@ -2,20 +2,20 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { playwrightChannel, playwrightCli as cli, playwrightFolder, sessionsFolder } from './browser-support.js';
+import { ACTION, LIMITS } from './jev-policy.js';
 import { jevClient,requireJevKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 
 const execute = promisify(execFile);
-const root = join(import.meta.dirname, '..');
-const cli = join(import.meta.dirname, 'node_modules', '@playwright', 'cli', 'playwright-cli.js');
 type Node = { role?: string; name?: string; text?: string; ref?: string; disabled?: boolean; checked?: boolean; children?: Node[] };
 type Input = { goal: string; url: string; expect: string; browser: 'chrome' | 'edge'; session: string; maxSteps: number; fields: Record<string, string> };
 
 export async function playwrightBrowser(input: Input, addUsage: (usage: unknown) => void) {
   requireJevKey();
   const session = 'jev-' + input.browser + '-' + input.session;
-  const lock = join(root, '.sessions', session + '.lock');
-  await mkdir(join(root, '.sessions'), { recursive: true });
+  const lock = join(sessionsFolder, session + '.lock');
+  await mkdir(sessionsFolder, { recursive: true });
   try { await mkdir(lock); } catch (error: any) {
     if (error.code === 'EEXIST') return JSON.stringify({ status: 'blocked', reason: 'session_busy', session, decisions: 0, steps: 0 });
     throw error;
@@ -28,7 +28,7 @@ export async function playwrightBrowser(input: Input, addUsage: (usage: unknown)
   const call = async (...args: string[]) => {
     if (Date.now() - started > 120_000) throw new Error('Task time limit');
     const { stdout } = await execute(process.execPath, [cli, '-s=' + session, ...args, '--json'], {
-      cwd: import.meta.dirname, timeout: Math.min(20_000, 120_000 - (Date.now() - started)),
+      cwd: playwrightFolder(), timeout: Math.min(20_000, 120_000 - (Date.now() - started)),
       maxBuffer: 2 * 1024 * 1024, windowsHide: true,
     });
     const response = JSON.parse(stdout);
@@ -38,9 +38,9 @@ export async function playwrightBrowser(input: Input, addUsage: (usage: unknown)
   try {
     const existing = (await call('list')).browsers?.find((b: any) => b.name === session && b.status === 'open');
     reused = Boolean(existing);
-    if (!existing) await call('open', input.url, '--browser=' + (input.browser === 'edge' ? 'msedge' : 'chrome'), '--persistent', '--profile=' + join(root, '.sessions', session), '--idle-timeout=1800000');
+    if (!existing) await call('open', input.url, '--browser=' + await playwrightChannel(input.browser), '--persistent', '--profile=' + join(sessionsFolder, session), '--idle-timeout=1800000');
     else await call('goto', input.url);
-    const jev = jevClient({ timeout: 30_000, retry: { maxRetries: 1 }, logLevel: 'off' });
+    const jev = jevClient(LIMITS.actionMs);
     for (let step = 0; step <= input.maxSteps; step++) {
       const snapshot = await call('snapshot');
       const nodes: Node[] = [];
@@ -59,10 +59,10 @@ export async function playwrightBrowser(input: Input, addUsage: (usage: unknown)
           return [{ node: n, command: n.role === 'checkbox' ? (n.checked ? 'uncheck' : 'check') : 'click', value: undefined as string | undefined, description: (n.checked ? 'Uncheck ' : 'Activate ') + n.name }];
         }).slice(0, 24);
       const criteria = Object.fromEntries(candidates.map((c, i) => ['a' + i, c.description]));
-      criteria.abstain = 'None of these actions advances the goal';
+      criteria.abstain = ACTION.abstain;
       decisions++;
       const choice = await chooseBoundedWithTypeSafe(jev, input.goal, {
-        page: visible.slice(0, 8000), previous_actions: history,
+        screen: visible.slice(0, 8000), done: history,
       }, criteria);
       addUsage(choice.usage);
       if (choice.selectedId === 'abstain') return result('blocked', 'abstained');

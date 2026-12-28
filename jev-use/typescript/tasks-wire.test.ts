@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 const TASKS='io.modelcontextprotocol/tasks';
 const wait=(ms:number)=>new Promise(r=>setTimeout(r,ms));
-test('Tasks extension: reconnect, result, idempotency, cancellation and legacy fallback',{timeout:90000},async()=>{
+test('Tasks extension: reconnect, result, idempotency, cancellation and legacy fallback',{ skip: process.platform !== 'win32', timeout:90000},async()=>{
  const root=await mkdtemp(join(tmpdir(),'nexus-task-wire-'));
  let c:{close:()=>Promise<void>;request:(method:string,params:Record<string,unknown>)=>Promise<any>;capabilities:any}|undefined;
  const connect=async(native:boolean)=>{

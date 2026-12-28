@@ -1,3 +1,4 @@
+import {secretsFolder} from '../data-folder.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,7 +15,7 @@ const threshold=(v:unknown)=>{const t=v??0.8;if(typeof t!=='number'||!Number.isF
 export type Contract={id:string;project:string;checks:string[];reference_hashes:string[];threshold:number};
 export type Recipe={id:string;project:string;states:Record<string,string>;transitions:{from:string;to:string;action_id:string;postcondition:string}[];threshold:number};
 type Definition=Contract|Recipe;
-const folder=(root:string,project:string,kind:string)=>join(root,'secrets','visual-workflows',visualProject(project),kind);
+const folder=(root:string,project:string,kind:string)=>join(secretsFolder(root),'visual-workflows',visualProject(project),kind);
 export function contractDefinition(args:Record<string,any>):Contract{
   if(!Array.isArray(args.checks)||args.checks.length<1||args.checks.length>12)throw new Error('Supply 1-12 assertions');
   const refs=args.reference_hashes??[];

@@ -92,7 +92,10 @@ function fail(error) {
   recordRun();
   process.exitCode = 1;
 }
+const windows = process.platform === 'win32';
 function killTree(pid) {
+  // The command leads its own process group on macOS, so one signal reaches everything it started.
+  if (!windows) { process.kill(-pid, 'SIGTERM'); setTimeout(() => { try { process.kill(-pid, 'SIGKILL'); } catch { /* all ended */ } }, 2000).unref(); return Promise.resolve(); }
   return new Promise((resolve, reject) => {
     const binary = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
     execFile(binary, ['/PID', String(pid), '/T', '/F'],
@@ -110,6 +113,9 @@ try {
     powershell: [join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-Command', launch.command]],
     cmd: [join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'), ['/D', '/S', '/C', launch.command]],
     pwsh: ['pwsh.exe', ['-NoLogo', '-NoProfile', '-Command', launch.command]],
+    // A login shell, so that commands find the same programs as in Terminal.
+    zsh: ['/bin/zsh', ['-l', '-c', launch.command]],
+    bash: ['/bin/bash', ['-l', '-c', launch.command]],
   };
   const selected = launch.program ? [launch.program.file, launch.program.args] : binaries[launch.shell];
   if (!selected) throw new Error('Unsupported shell');
@@ -120,6 +126,7 @@ try {
       !/(TOKEN|PASSWORD|API_KEY|SECRET|AUTHORIZATION|CREDENTIAL)/i.test(k))),
       ...launch.env },
     windowsHide: true,
+    detached: !windows,
     windowsVerbatimArguments: launch.program ? launch.program.verbatim : launch.shell === 'cmd',
     stdio: ['pipe', 'pipe', 'pipe'],
   });

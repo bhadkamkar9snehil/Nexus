@@ -1,4 +1,5 @@
 // Only resume completed Nexus-owned native sessions, in their original scope.
+import {peersFolder} from './data-folder.mjs';
 import {createHash} from 'node:crypto';
 import {readFile,writeFile,realpath} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -6,7 +7,7 @@ import {saveJSON} from './coordination-lock.mjs';
 const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 export const validSessionId=v=>typeof v==='string'&&uuid.test(v);
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-const directory=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-sessions');
+const directory=root=>join(peersFolder(root),'fleet-sessions');
 function file(root,owner,id){
  if(!validSessionId(id)||typeof owner!=='string'||!owner||owner.length>100)throw Error('Invalid session checkpoint identity');
  return join(directory(root),digest([owner,id])+'.json');

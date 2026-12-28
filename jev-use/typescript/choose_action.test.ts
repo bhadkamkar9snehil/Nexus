@@ -54,9 +54,8 @@ test('bounded chooser uses the SDK and preserves provider model identity', async
     new Set(Object.keys(sent?.questions.candidate.criteria)),
     new Set(['submit-form', 'reobserve', 'abstain'])
   );
-  assert.equal(sent?.questions.candidate.instructions, request().goal);
-  assert.deepEqual(Object.keys(sent?.state ?? {}), ['observation']);
-  const observation = JSON.parse(sent?.state.observation);
+  assert.equal(sent?.state.goal, request().goal);
+  const observation = sent?.state;
   assert.equal(observation.capture_id, 'capture-fixture-1');
   assert.equal(observation.regions[0].id, 'submit-text');
   assert.equal(JSON.stringify(sent).includes('arguments'), false);

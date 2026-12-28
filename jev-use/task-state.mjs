@@ -1,8 +1,9 @@
 import {saveJSON} from '../coordination-lock.mjs';
 import {readFile,readdir,stat,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
-import {homedir,userInfo,hostname} from 'node:os';
-export const taskBase=()=>process.env.NEXUS_TERMINAL_DIR??join(process.env.LOCALAPPDATA??join(homedir(),'AppData','Local'),'Nexus','terminal-sessions');
+import {userInfo,hostname} from 'node:os';
+import {accountFolder} from '../data-folder.mjs';
+export const taskBase=()=>process.env.NEXUS_TERMINAL_DIR??join(accountFolder(),'terminal-sessions');
 /** One line per finished managed run. Workers append to it; nexus_runs reads it. */
 export const ledgerPath=()=>join(taskBase(),'runs-ledger.jsonl');
 export const principal=()=>userInfo().username.toLowerCase();

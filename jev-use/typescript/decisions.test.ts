@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { decide } from '../decisions.js';
 
 const fake = (selected = 'file_lookup', fit = 0.9, probabilities = { [selected]: 1 }) => ({
-  systemOne: async () => ({ answers: { selected: { type: 'choice', choice: selected, probabilities }, fits: { type: 'noul', noul: fit }, satisfied: { type: 'noul', noul: fit } }, usage: { input_tokens: 10, output_tokens: 2 } }),
+  systemOne: async () => ({ answers: { selected: { type: 'choice', choice: selected, probabilities }, best: { type: 'choice', choice: selected, confidence: 0.9, probabilities }, fits: { type: 'noul', noul: fit }, shown: { type: 'noul', noul: fit } }, usage: { input_tokens: 10, output_tokens: 2 } }),
 }) as any;
 test('workflow is a recommendation and usage is collected', async () => {
   let usage: any;
@@ -16,7 +16,7 @@ test('uncertain and unsupported workflows abstain', async () => {
 });
 test('ranking preserves caller IDs and rejects duplicates', async () => {
   const args = { query: 'invoice', candidates: [{ id: 'a', text: 'photo' }, { id: 'b', text: 'invoice' }] };
-  const r = JSON.parse(await decide('jev_rank_results', args, () => {}, fake('result_1', 0.9, { result_0: 0.1, result_1: 0.9 })));
+  const r = JSON.parse(await decide('jev_rank_results', args, () => {}, fake('b', 0.9, { a: 0.1, b: 0.9 })));
   assert.equal(r.best_id, 'b'); assert.equal(r.ranking[0].id, 'b');
   await assert.rejects(() => decide('jev_rank_results', { ...args, candidates: [args.candidates[0], args.candidates[0]] }, () => {}, fake()), /Duplicate/);
 });
@@ -39,13 +39,13 @@ test('API failures are errors rather than negative judgments', async () => {
 });
 test('parallel fit questions receive the candidate definitions in shared state', async () => {
   const client = { systemOne: async (payload: any) => {
-    assert.match(payload.state.offered_categories, /find_files/);
+    assert.match(payload.state.options.join(), /find_files/);
     return await fake().systemOne();
   } } as any;
   await decide('jev_select_workflow', { request: 'find a PDF' }, () => {}, client);
   const ranking = { systemOne: async (payload: any) => {
-    assert.match(payload.state.candidates, /invoice total/);
-    return await fake('result_0').systemOne();
+    assert.match(JSON.stringify(payload.state.results), /invoice total/);
+    return await fake('x').systemOne();
   } } as any;
   await decide('jev_rank_results', { query: 'invoice', candidates: [{ id: 'x', text: 'invoice total' }] }, () => {}, ranking);
 });

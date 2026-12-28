@@ -1,3 +1,5 @@
+import {accountFolder} from '../data-folder.mjs';
+import {hasSavedKey} from './credential.mjs';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { execFile } from 'node:child_process';
@@ -27,20 +29,24 @@ const toolOutput = result => {
 };
 
 async function doctor(catalog, search) {
-  const driver = [join(root, 'runtime/cua-driver.exe'),
+  const mac = process.platform === 'darwin';
+  const driver = [join(root, mac ? 'runtime/CuaDriver.app/Contents/MacOS/cua-driver' : 'runtime/cua-driver.exe'),
     join(process.env.LOCALAPPDATA ?? '', 'Programs/Cua/cua-driver/bin/cua-driver.exe')].find(existsSync) ?? 'cua-driver';
   const options = { windowsHide: true, timeout: 5000, maxBuffer: 65536 };
+  const { driverSocket, holdCuaService } = await import('../cua-service.mjs'), service = join(accountFolder(), 'cua.sock');
+  const held = mac && await holdCuaService(service).catch(() => null);
   const [version, status, monitor] = await Promise.allSettled([
     execute(driver, ['--version'], options),
-    execute(driver, ['status'], options),
+    execute(driver, ['status', ...(mac ? ['--socket', driverSocket(service)] : [])], options),
     fetch('http://127.0.0.1:8769/', { signal: AbortSignal.timeout(3000), redirect: 'error' })
       .then(async response => { await response.body?.cancel(); return response.status; }),
   ]);
+  if (held) held.destroy();
   return {
     node: process.version, toolCount: catalog.tools.length, search: toolOutput(search),
     driverVersion: version.status === 'fulfilled' ? version.value.stdout.trim() : null,
     driverStatus: status.status === 'fulfilled' ? status.value.stdout.trim() : 'Status unavailable',
-    defaultKeySaved: existsSync(join(root, 'secrets/computeruse_1.xml')),
+    defaultKeySaved: await hasSavedKey('computeruse_1'),
     monitorHttpStatus: monitor.status === 'fulfilled' ? monitor.value : null,
     status: search.isError || ['error', 'blocked'].includes(toolOutput(search).status) || status.status !== 'fulfilled' ? 'error' : 'done',
   };

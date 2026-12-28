@@ -20,12 +20,13 @@ $artifacts = @()
 
 try {
     Write-Host ('CI START preview build {0}' -f $Version)
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Build-Deployment.ps1') -Version $Version -Installer
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'Build-Deployment.ps1') -Version $Version -Installer -Mac
     if ($LASTEXITCODE -ne 0) { throw 'Preview package build failed' }
     $step = 'verify'
     $wanted = @(
         "shared-computer-use-$Version-windows-x64.zip",
         "Nexus-Harness-Setup-$Version-windows-x64.exe"
+        "Nexus-Harness-Setup-$Version-macos-arm64.tar.gz"
     )
     foreach ($name in $wanted) {
         $file = Join-Path (Join-Path $root 'dist') $name

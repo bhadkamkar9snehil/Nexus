@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -19,20 +19,24 @@ import { traceContext, traceMeta, withTrace } from './trace-context.js';
 import { appendRun } from '../run-history.mjs';
 import { currentVersion } from '../version.mjs';
 import { createPatternWatch, PATTERNS, withFix } from '../agent-advice.mjs';
+import { ACTION, JEV_MODEL, LIMITS } from './jev-policy.js';
 import { jevClient, requireJevKey, withToolKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 import { parseWindowState } from './typescript/native.js';
 import { Driver } from './typescript/run.js';
 import { NativeAccessibilitySource } from './typescript/sources.js';
 import { selectWindow } from './window-selection.js';
+import { askForControl } from './mac-helper.js';
 import { restoreWindow } from './restore-window.js';
+import { driverArgs, driverExecutable } from './cua-driver.js';
+import { browserProgram, profileFolder, type BrowserChoice } from './browser-support.js';
+import { callDevice, listDevices, LIST_DEVICES, ownDevices, withDevice } from './devices.mjs';
+import { NOT_ON_MAC } from './tool-catalog.js';
 import { callStatus, errorCode, runOutcome } from './call-outcome.js';
 import { createCoreRegistry } from './tool-handlers/index.js';
 
 const root = join(import.meta.dirname, '..');
-const bundledDriver = join(root, 'runtime', 'cua-driver.exe');
-const driverExe = existsSync(bundledDriver) ? bundledDriver : join(process.env.LOCALAPPDATA!, 'Programs', 'Cua', 'cua-driver', 'bin', 'cua-driver.exe');
-const driverArgs = ['mcp', '--socket', '\\\\.\\pipe\\cua-driver'];
+const mac = process.platform === 'darwin';
 const browser = join(root, 'jev-browse', 'bundled', 'mcp.mjs');
 
 async function warmBrowserEndpoint(profile: string) {
@@ -49,20 +53,17 @@ async function warmBrowserEndpoint(profile: string) {
   }
 }
 
-async function browserTask(args: object, choice: 'chrome' | 'edge', addUsage: (usage: unknown) => void) {
+async function browserTask(args: object, choice: BrowserChoice, addUsage: (usage: unknown) => void) {
   const key=requireJevKey();
-  const profile = join(root, choice === 'edge' ? 'EdgeProfile' : 'ChromeProfile');
-  const edge = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA]
-    .filter((path): path is string => Boolean(path))
-    .map(path => join(path, 'Microsoft', 'Edge', 'Application', 'msedge.exe'))
-    .find(existsSync);
+  const profile = profileFolder(choice);
   const cdpUrl = await warmBrowserEndpoint(profile);
-  if (choice === 'edge' && !edge && !cdpUrl) throw new Error('Microsoft Edge executable was not found');
+  const program = cdpUrl ? undefined : await browserProgram(choice);
+  if (choice === 'edge' && !program && !cdpUrl) throw new Error('Microsoft Edge executable was not found');
   return new Promise<string>((resolve, reject) => {
     const child = spawn(process.execPath, ['--import', new URL('./browser-usage.mjs', import.meta.url).href, browser], {
       windowsHide: true,
       cwd: root,
-      env: { ...process.env, TYPESAFE_API_KEY: key, JEV_PROVIDER:'typesafe', JEV_PROFILE: profile, JEV_CDP_URL: cdpUrl, CHROME_PATH: choice === 'edge' ? edge : undefined },
+      env: { ...process.env, TYPESAFE_API_KEY: key, TYPESAFE_MODEL: JEV_MODEL, JEV_PROVIDER:'typesafe', JEV_PROFILE: profile, JEV_CDP_URL: cdpUrl, CHROME_PATH: program },
       stdio: ['pipe', 'pipe', 'ignore', 'ipc'],
     });
     const { stdin, stdout } = child;
@@ -105,10 +106,41 @@ async function browserTask(args: object, choice: 'chrome' | 'edge', addUsage: (u
   });
 }
 
-async function desktopTask(goal: string, app: string, expect: string, text: string | undefined, limit: number, addUsage: (usage: unknown) => void, windowId?: number, launchAumid?: string) {
+/** The Jev version that answered, kept with every run. */
+function answeringModel(metrics: any): string | undefined {
+  const model = metrics.model ?? metrics.semantic?.model;
+  return typeof model === 'string' && /^[\w.-]{1,60}$/.test(model) ? model : undefined;
+}
+const DESKTOP = mac ? 'macos' : 'windows', launchArguments = (id: string) => mac ? { bundle_id: id } : { aumid: id };
+/** The window to work in: of the app it opens first, or the exact match, restored when it is minimized. */
+async function targetWindow(driver: Driver, app: string, trace: string[], windowId?: number, launchAumid?: string) {
+  const launched = launchAumid ? await driver.call('launch_app', launchArguments(launchAumid)) : undefined;
+  const windows = launched
+    ? (launched.windows ?? []).map((w: any) => ({ ...w, pid: w.pid ?? launched.pid }))
+    : (await driver.call('list_windows', {})).windows ?? [];
+  let selected = selectWindow(windows, app, windowId);
+  if (selected.minimized) {
+    // The exact target is minimized: restore it without taking focus and wait until the window manager reports it on screen.
+    await restoreWindow(selected.minimized.window_id!);
+    trace.push('Restored the minimized window without activating it');
+  }
+  // A restored window, or the first window of an app that just started, needs a moment to appear.
+  for (let attempt = 0; attempt < 15 && !selected.window && (selected.minimized || launched); attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const next = selectWindow((await driver.call('list_windows', {})).windows ?? [], app, windowId);
+    if (next.window) selected = next;
+  }
+  return selected;
+}
+/** Throws when the app does not save, for example because the document has no name yet. */
+async function saveDocument(driver: Driver, pid: number, window_id: number) {
+  await driver.call('invoke_menu', { pid, window_id, path: ['File', 'Save'] });
+  return 'Saved with File > Save';
+}
+async function desktopTask(goal: string, app: string, expect: string, text: string | undefined, limit: number, addUsage: (usage: unknown) => void, windowId?: number, launchAumid?: string, save = false) {
   requireJevKey();
   const client = new Client({ name: 'shared-jev', version: '1.0.0' });
-  const transport = new StdioClientTransport({ command: driverExe, args: driverArgs, stderr: 'ignore' });
+  const transport = new StdioClientTransport({ command: driverExecutable(), args: driverArgs(), stderr: 'ignore' });
   const trace: string[] = [];
   let calls = 0;
   const started = performance.now();
@@ -116,32 +148,24 @@ async function desktopTask(goal: string, app: string, expect: string, text: stri
   try {
     await client.connect(transport);
     const driver = new Driver(client, 'shared-jev-' + randomUUID());
-    const launched = launchAumid ? await driver.call('launch_app', { aumid: launchAumid }) : undefined;
-    const windows = launched
-      ? (launched.windows ?? []).map((w: any) => ({ ...w, pid: w.pid ?? launched.pid }))
-      : (await driver.call('list_windows', {})).windows ?? [];
-    let selected = selectWindow(windows, app, windowId);
-    if (selected.minimized) {
-      // The exact target is minimized: restore it without taking focus and wait until the window manager reports it on screen.
-      await restoreWindow(selected.minimized.window_id!);
-      trace.push('Restored the minimized window without activating it');
-      for (let attempt = 0; attempt < 10 && !selected.window; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 200));
-        selected = selectWindow((await driver.call('list_windows', {})).windows ?? [], app, windowId);
-      }
-    }
+    const selected = await targetWindow(driver, app, trace, windowId, launchAumid);
     if (!selected.window) return result(selected.error ?? 'The minimized window did not restore');
     const { pid, window_id } = selected.window as any;
-    const jev = jevClient({ timeout: 30_000, retry: { maxRetries: 1 }, logLevel: 'off' });
+    const refused = await askForControl(pid);
+    if (refused) return result(refused);
+    const jev = jevClient(LIMITS.actionMs);
     const deadline = performance.now() + 45_000;
     const words = new Set(goal.toLowerCase().match(/[a-z0-9]+/g));
     for (let step = 0; step <= limit; step++) {
       const state = await driver.call('get_window_state', { pid, window_id, full_output: true, include_accessibility_tree: true, include_screenshot: false });
       const observation = parseWindowState(state, pid, window_id);
-      if (observation.elements.some((item: any) => [item.name, item.label, item.value].includes(expect))) return result('verified');
+      if (observation.elements.some((item: any) => [item.name, item.label, item.value].includes(expect))) {
+        if (save) trace.push(await saveDocument(driver, pid, window_id));
+        return result('verified');
+      }
       if (step === limit) return result('step limit');
       if (performance.now() > deadline) return result('time limit');
-      const source = NativeAccessibilitySource.fromObservation(observation, 'windows');
+      const source = NativeAccessibilitySource.fromObservation(observation, DESKTOP);
       const matchesGoal = (label: string) => label.toLowerCase().split(/\W+/).some(word => words.has(word));
       const candidates = source.controls.filter(c => c.risk.size === 0)
         .filter(c => c.roleClass !== 'text_input' || text !== undefined)
@@ -151,9 +175,9 @@ async function desktopTask(goal: string, app: string, expect: string, text: stri
           : source.click(source.control(c), 'a' + i, 'Click ' + c.label));
       if (!candidates.length) return result('No eligible accessibility actions');
       const criteria = Object.fromEntries(candidates.map(c => [c.id, c.description]));
-      criteria.abstain = 'No offered action advances the goal';
+      criteria.abstain = ACTION.abstain;
       calls++;
-      const { selectedId, usage } = await chooseBoundedWithTypeSafe(jev, goal, { prior_actions: trace }, criteria);
+      const { selectedId, usage } = await chooseBoundedWithTypeSafe(jev, goal, { screen: { window: selected.window.title, controls: source.controls.slice(0, 80).map(c => c.label) }, done: trace }, criteria);
       addUsage(usage);
       const action = candidates.find(c => c.id === selectedId);
       if (!action?.tool) return result('abstained');
@@ -194,8 +218,8 @@ const { version } = await currentVersion(root, { readText: async path => readFil
 
 // Claude Code hides MCP tools behind a search by default. These few stay visible, because an agent that never sees them never uses them.
 const ALWAYS_VISIBLE = new Set(['nexus_run_script', 'read_process_output', 'find_files', 'nexus_read_document', 'nexus_review']);
-const NEXUS_INSTRUCTIONS = 'Nexus: tools for this Windows computer and the owner\'s other computers. Use them for: finding any file on the PC at once (find_files), searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ' +
-  'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), Windows apps (jev_desktop), work on or messages to other computers and agents (nexus_peers, nexus_mail, nexus_fleet), long tasks that survive this session (nexus_start_task). ' +
+const NEXUS_INSTRUCTIONS = `Nexus: tools for this ${mac ? 'Mac' : 'Windows computer'} and the owner\'s other computers (pass device, see list_devices; paths and commands are then for that computer). Use them for: finding any file at once (find_files; say in query what you want and Jev ranks the matches), searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ` +
+  'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), desktop apps (jev_desktop), work on or messages to other computers and agents (nexus_peers, nexus_mail, nexus_fleet), long tasks that survive this session (nexus_start_task). ' +
   'If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
 
 /** Remembers this connection's calls: a keyed fingerprint tells repeated calls apart without logging arguments, and each kind of tip is given once. */
@@ -214,6 +238,16 @@ function callWatch() {
   };
 }
 
+/** The answer from another computer, or undefined for a call that runs here. The other computer records the run. */
+async function otherComputer(params: { name: string; arguments?: Record<string, unknown> }) {
+  if (params.name === LIST_DEVICES.name) return listDevices(root);
+  if (params.arguments?.device === undefined || process.env.NEXUS_REMOTE_CALL) return undefined;
+  const { device, ...args } = params.arguments;
+  const answer = await callDevice(root, device, params.name, args);
+  if (!answer) params.arguments = args;
+  return answer;
+}
+
 function createServer(era: 'legacy' | 'modern') {
 const calls = callWatch();
 const registry = createCoreRegistry();
@@ -228,10 +262,13 @@ attachTasks(server);
 if (era === 'legacy') attachClaudeChannel(server, root);
 server.setRequestHandler('tools/list', async (request,ctx) => {
  const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
- return {tools:registry.list().filter(t=>t.name!=='nexus_upload_file'||extension).map(t=>ALWAYS_VISIBLE.has(t.name)?{...t,_meta:{'anthropic/alwaysLoad':true}}:t)};
+ const remote=ownDevices(root).length>0,tools=registry.list().filter(t=>(t.name!=='nexus_upload_file'||extension)&&!(mac&&Object.hasOwn(NOT_ON_MAC,t.name)));
+ return {tools:[...(remote?[LIST_DEVICES]:[]),...tools.map(t=>remote?withDevice(t):t)].map(t=>ALWAYS_VISIBLE.has(t.name)?{...t,_meta:{'anthropic/alwaysLoad':true}}:t)};
 });
 server.setRequestHandler('tools/call', async ({ params },ctx) => {
  setFlagsFromString('--semi-space-growth-factor=2'); // start.mjs holds it at 1 while loading
+ const elsewhere=await otherComputer(params);
+ if(elsewhere)return elsewhere as any;
  const trace=traceContext(params._meta);
  return withTrace(trace,()=>withToolKey(params.name, async () => {
   const {traceId,parentSpanId,spanId}=trace;
@@ -296,9 +333,10 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     try { metrics = JSON.parse(output); } catch { metrics = {}; }
     const status = callStatus(params.name, metrics);
     const decisions = metrics.decisions ?? metrics.calls;
+    const jevModel=answeringModel(metrics);
     // Only bounded non-content visual telemetry. No image, prompt, label, path or criteria values.
-    const visual = params.name.startsWith('visual_') ? { model: metrics.model==='jev-1.14.0'?metrics.model:undefined, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
-    record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, visual, ...usageMetrics(decisions) });
+    const visual = params.name.startsWith('visual_') ? { model: jevModel, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
+    record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, jevModel, visual, ...usageMetrics(decisions) });
     const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id},params.arguments);
     if(fileResult)return fileResult as any;
     const result=await formatToolResult(params.name,output,metrics,id,envelope,params._meta);

@@ -25,7 +25,7 @@ const SERVICE: Record<string, string[]> = {
   get_window_state: ['pid', 'window_id', 'full_output', 'include_accessibility_tree', 'include_screenshot', 'session'],
   click: ['pid', 'window_id', 'element_token', 'delivery_mode', 'session'],
   set_value: ['pid', 'window_id', 'element_token', 'value', 'session'],
-  hotkey: ['pid', 'window_id', 'keys', 'session'],
+  press_key: ['pid', 'window_id', 'key', 'modifiers', 'delivery_mode', 'session'],
 };
 const AGENT: Record<string, string[]> = { apps: ['select'], browser: ['steps', 'query'], computer: ['view', 'actions'] };
 
@@ -48,7 +48,7 @@ const fixture = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypa
 let exitCode = 0;
 try {
   await sleep(2000);
-  const shared = await connect(['--socket', pipe], SERVICE);
+  const shared = await connect(['--legacy-mcp', '--socket', pipe], SERVICE);
   clients.push(shared);
   const agent = await connect(['--grant', 'existing-profile'], AGENT);
   clients.push(agent);

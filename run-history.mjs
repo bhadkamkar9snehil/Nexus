@@ -1,4 +1,5 @@
 // Shared bounded reader for the Desktop inspector and read-only MCP history.
+import {runsFile} from './data-folder.mjs';
 import {appendFileSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -10,7 +11,7 @@ const HELD_ROWS=1000;
 const held=new Map();
 /** Append one run record. Rows a failed write could not store are kept and written, in order, by the next append. */
 export function appendRun(root,row){
- const path=join(root,'runs.jsonl'),rows=held.get(path)??[];
+ const path=runsFile(root),rows=held.get(path)??[];
  rows.push(JSON.stringify(row)+'\n');
  try{appendFileSync(path,rows.join(''));held.delete(path);return true}
  catch(error){
@@ -82,7 +83,7 @@ async function readSnapshot(path,cursor){
  }finally{await file.close()}
 }
 export async function readRunSnapshot(root,cursor){
- const path=join(root,'runs.jsonl');
+ const path=runsFile(root);
  if(cursor)return readSnapshot(path,cursor);
  let work=pending.get(path);
  if(!work){work=readSnapshot(path).finally(()=>pending.delete(path));pending.set(path,work)}
@@ -90,7 +91,7 @@ export async function readRunSnapshot(root,cursor){
 }
 /** Raw rows since a time, oldest first, across as many windows as one query may read. For analysis inside this computer; never returned as is. */
 export async function recentRuns(root,since,maxWindows=WINDOWS_PER_QUERY){
- const path=join(root,'runs.jsonl'),rows=[];
+ const path=runsFile(root),rows=[];
  let snapshot=await readRunSnapshot(root),complete=true;
  for(let windows=1;;windows++){
   if(snapshot.gap){complete=false;break}
@@ -173,7 +174,7 @@ export async function queryRunHistory(root,args,{tools,scope=null}){
   const permitted=snapshot.rows.filter(authorized),safe=permitted.map(row=>safeRun(row,known)).filter(Boolean);
   return {all:safe.filter(row=>matches(row,q)),unrecognized:permitted.length-safe.length};
  };
- const {rows,scan,next,older}=await collectRows(join(root,'runs.jsonl'),first,cursor?.index??0,q,select);
+ const {rows,scan,next,older}=await collectRows(runsFile(root),first,cursor?.index??0,q,select);
  const coverage={missing:first.missing===true,cursorGap:scan.gap===true,olderHistoryOmitted:older===true,partialLastLine:scan.partial,invalidLines:scan.invalid,unrecognizedRecords:scan.unrecognized,windowBytes:WINDOW,windowsRead:scan.windows};
  const nextCursor=next?encodeCursor(filter,next):null;
  return {status:'done',scope:scope?'managed assignment':'local installation',rows,nextCursor,hasMore:nextCursor!==null,truncated:Boolean(nextCursor||coverage.partialLastLine||coverage.invalidLines||coverage.unrecognizedRecords||coverage.cursorGap),coverage,inspector:{view:'observability',route:'#/observability/'+(q.trace_id??q.task_id??''),note:'Open the native Desktop Observability view; its latest-500 window may not contain every result. Trace parents outside local retained evidence are unknown.'}};

@@ -1,3 +1,4 @@
+import { zstdDecompressSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -355,7 +356,9 @@ test('live adapter sends one Choice keyed by executable candidate id', async () 
     apiKey: 'test-key',
     baseURL: 'http://provider.test',
     fetch: async (_input, init) => {
-      requestBody = JSON.parse(String(init?.body));
+      // The SDK compresses larger requests.
+      const body = Buffer.from(await new Response(init?.body).arrayBuffer());
+      requestBody = JSON.parse((body[0] === 0x28 ? zstdDecompressSync(body) : body).toString());
       return new Response(
         JSON.stringify({
           model: 'jev-latest',

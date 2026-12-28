@@ -11,5 +11,5 @@ export type ToolInvocation = {
   addUsage: (usage: unknown) => void;
   root: string;
   browserTask: (args: object, choice: 'chrome' | 'edge', addUsage: (usage: unknown) => void) => Promise<string>;
-  desktopTask: (goal: string, app: string, expect: string, text: string | undefined, limit: number, addUsage: (usage: unknown) => void, windowId?: number, launchAumid?: string) => Promise<string>;
+  desktopTask: (goal: string, app: string, expect: string, text: string | undefined, limit: number, addUsage: (usage: unknown) => void, windowId?: number, launchAumid?: string, save?: boolean) => Promise<string>;
 };

@@ -2,9 +2,10 @@
 // TTL, retries and watermark cursors. Deliberately no callback restrictions: any http or https URL is accepted, private and
 // LAN addresses included, because Nexus is meant to connect the owner's own computers (see USAGE.md).
 // MCP processes manage subscription credentials in the existing secrets file. The monitor persists delivery cursors in SQLite.
+import {peersFolder,secretsFolder} from './data-folder.mjs';
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import {saveJSON} from './coordination-lock.mjs';
+import {saveJSON,whenChanged} from './coordination-lock.mjs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import http from 'node:http';
 import https from 'node:https';
@@ -17,7 +18,7 @@ export class EventError extends Error {
   constructor(name, data) { super(name); this.code = CODES[name]; this.data = data; }
 }
 const MAX_SUBSCRIPTIONS = 50, DEFAULT_TTL_MS = 3600_000, MIN_TTL_MS = 60_000, MAX_BODY = 256 * 1024;
-const dir = (root) => process.env.NEXUS_EVENTS_DIR || join(root, 'secrets');
+const dir = (root) => process.env.NEXUS_EVENTS_DIR || secretsFolder(root);
 const subsFile = (root) => join(dir(root), 'event-subscriptions.json');
 
 async function readJson(path, fallback) {
@@ -166,6 +167,7 @@ export function startEventDelivery(root, { intervalMs = 1000, log = () => {} } =
           lastError: run.lastError ?? null, ...(run.failedSince ? { failedSince: run.failedSince } : {}), ...(run.suspendedAt ? { suspendedAt: run.suspendedAt } : {}) };
       }
       saveEventCursors(root,out);
+      return [...runtime.values()].some(run => run.pending.length && !run.suspendedAt);
     } catch (error) { log('Event delivery: ' + error.message); } finally { busyTick = false; }
   }
   const matcher = (sub) => (data) => Object.entries(sub.arguments ?? {}).every(([k, v]) => v === undefined || data[k] === v);
@@ -194,7 +196,5 @@ export function startEventDelivery(root, { intervalMs = 1000, log = () => {} } =
     if (run.window.length >= 100 && run.window.filter(x => !x).length / run.window.length > 0.95) run.suspendedAt = Date.now();
   }
 
-  const timer = setInterval(tick, intervalMs);
-  tick();
-  return () => clearInterval(timer);
+  return whenChanged(tick, { folders: [...new Set([dir(root), peersFolder(root)])], ms: intervalMs, onError: error => log('Event delivery: ' + error.message) });
 }

@@ -1,6 +1,7 @@
+import {peersFolder} from './data-folder.mjs';
 import {reportedTokenCount} from './fleet-accounts.mjs';
 // Durable coordinator for structured agent workflows. One managed monitor owns each ledger.
-import {serialize,saveJSON,periodic} from './coordination-lock.mjs';
+import {serialize,saveJSON,whenChanged} from './coordination-lock.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import { join, win32 } from 'node:path';
@@ -15,7 +16,7 @@ import {readEvents} from './events.mjs';
 import {ciReader,readCI} from './fleet-ci-reader.mjs';
 import {outboundTaskStatus,cancelOutbound} from './peer-message-store.mjs';
 
-const file=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-workflows.json');
+const file=root=>join(peersFolder(root),'fleet-workflows.json');
 const serial=new Map(), ticking=new Set();
 const idPattern=/^[a-z][a-z0-9_-]{0,39}$/;
 const uuid=/^[a-f0-9-]{36}$/;
@@ -31,6 +32,7 @@ const opt=(v,max,label)=>v==null?null:str(v,max,label);
 export function resourceKey(v){
   const s=str(v,300,'resource').toLowerCase();
   if(s.startsWith('path:')){
+    if(process.platform!=='win32'&&s[5]==='/'){if(s.split('/').some(x=>x==='..'||x==='.'))throw new Error('Resource path must be absolute');return s.replace(/\/+/g,'/').replace(/(.)\/$/,'$1');}
     const p=s.slice(5).replaceAll('/','\\');
     if(!/^[a-z]:\\/.test(p)||p.includes(':',2)||p.split('\\').some(x=>x==='..'||x==='.'||/[<>|"*?]/.test(x)||/[ .]$/.test(x)))throw new Error('Resource path must be an absolute normalized Windows drive path');
     return 'path:'+win32.normalize(p).replace(/\\+$/,'');
@@ -38,7 +40,7 @@ export function resourceKey(v){
   if(!/^[a-z][a-z0-9_.-]*:[a-z0-9][a-z0-9_.:/-]*$/.test(s))throw new Error('Resource must be a typed name, e.g. repo:project or db:test');
   return s;
 }
-export function overlaps(a,b){return a===b||(a.startsWith('path:')&&b.startsWith('path:')&&(a.startsWith(b+'\\')||b.startsWith(a+'\\')));}
+export function overlaps(a,b){return a===b||(a.startsWith('path:')&&b.startsWith('path:')&&['\\','/'].some(slash=>a.startsWith(b+slash)||b.startsWith(a+slash)));}
 const requiresReview=(s,full)=>s.ci?.requireMergeRequest===true||(s.review??full)===true;
 const fullPreapproval=raw=>raw.preapproveFull===true?{preapproveFull:true}:{};
 export function validateWorkflow(raw,{now=Date.now(),depth=0}={}){
@@ -249,8 +251,9 @@ export async function tickWorkflows(root,{now=Date.now(),preview=previewFleetJob
     await dispatchReady(root,l,ready,{now,preview,dispatch,execute});
   });}finally{ticking.delete(key);}
 }
+const unfinished=async root=>(await load(root)).workflows.some(w=>!w.paused&&!['completed','failed','cancelled'].includes(workflowState(w)));
 export function startWorkflows(root,{log=()=>{},intervalMs=3000}={}){
-  return periodic(()=>tickWorkflows(root),intervalMs,e=>log('Workflow coordinator: '+e.message));
+  return whenChanged(async()=>{await tickWorkflows(root);return unfinished(root);},{folders:[peersFolder(root)],ms:intervalMs,onError:e=>log('Workflow coordinator: '+e.message)});
 }
 
 

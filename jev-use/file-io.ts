@@ -1,4 +1,4 @@
-import {createReadStream} from 'node:fs';
+import {createReadStream,type Stats} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {open,link,rename,unlink,lstat,stat,mkdir,copyFile} from 'node:fs/promises';
 import {constants} from 'node:fs';
@@ -134,14 +134,14 @@ export async function fileDigest(path:string){
 export function checkDigest(actual:string,expected?:string){
   if(expected!==undefined&&(typeof expected!=='string'||actual!==expected.toLowerCase()))throw new Error('Source SHA-256 mismatch');
 }
-const same=(a:Awaited<ReturnType<typeof stat>>,b:Awaited<ReturnType<typeof stat>>)=>
+const same=(a:Stats,b:Stats)=>
   a.dev===b.dev&&a.ino===b.ino&&a.size===b.size&&a.mtimeMs===b.mtimeMs;
 export async function regularFile(path:string){
   const info=await lstat(path);
   if(!info.isFile())throw new Error('Regular file required; links and directories are not moved or copied');
   return info;
 }
-export async function checkUnchanged(path:string,original:Awaited<ReturnType<typeof stat>>,linked=false){
+export async function checkUnchanged(path:string,original:Stats,linked=false){
   const current=await regularFile(path);
   if(!same(original,current)||(!linked&&original.ctimeMs!==current.ctimeMs))throw new Error('File changed during operation');
 }

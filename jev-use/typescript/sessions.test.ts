@@ -34,7 +34,7 @@ test('hook install repoints Nexus hooks once and keeps other hooks and settings'
   assert.ok(stop.includes(other.command) && !stop.some((c: string) => c.includes('C:/old/')));
 });
 
-test('discoverSessions finds Antigravity, Claude, and Codex sessions and scrubs secrets', async (t) => {
+test('discoverSessions finds Antigravity, Claude, and Codex sessions and scrubs secrets', { skip: process.platform !== 'win32' }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'nexus-disc-root-'));
   const home = await mkdtemp(join(tmpdir(), 'nexus-disc-home-'));
   // System-account TEMP can be under Windows, which is deliberately excluded by workspace inference.

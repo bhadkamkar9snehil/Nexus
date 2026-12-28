@@ -3,11 +3,14 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import {LIMITS} from './jev-policy.js';
 import {rankSearch} from './search-ranking.js';
 import {protectedPath,hiddenPath,noisyPath} from './read-text-file.js';
+import { findWithSpotlight, spotlightStatus } from './spotlight.js';
 import { everything, everythingInstalled, everythingPaths, folderFilter, IndexNotReady, scanFolder, searchEverything, type FileRow, type Kind } from './everything.js';
 
 const execute = promisify(execFile);
+const mac = process.platform === 'darwin';
 type Options = { pattern: string; drive: string; kind: Kind; limit: number; pathFilter?: string; query?: string; signal?: AbortSignal; waitMs?: number };
 type Found = { engine: string; rows: FileRow[]; coverage: object; status?: string; partial?: boolean; notice?: string };
 
@@ -49,7 +52,7 @@ async function readEverythingStatus() {
 const scannable = (folder = '') => /^[A-Za-z]:[\\/]+[^\\/]/.test(folder);
 
 export async function searchStatus() {
-  return JSON.stringify(await (usesEverything() ? readEverythingStatus() : readUffsStatus()));
+  return JSON.stringify(await (mac ? spotlightStatus() : usesEverything() ? readEverythingStatus() : readUffsStatus()));
 }
 
 type IndexedDrive = { letter: string; loading?: boolean; source?: string; tier?: string; records?: number };
@@ -153,13 +156,14 @@ async function findWithEverything(options: Options): Promise<Found> {
 
 export async function findFiles(options: Options, addUsage: (usage: unknown) => void) {
   const started = Date.now();
-  const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (usesEverything() ? findWithEverything(options) : findWithUffs(options));
+  const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (mac ? findWithSpotlight(options) : usesEverything() ? findWithEverything(options) : findWithUffs(options));
   const limited = partial || rows.length > options.limit;
   // Names ranked by Jev leave this computer. Otherwise generated folders only move to the end.
   const visible = rows.filter(r=>!(options.query ? protectedPath : hiddenPath)(r.path));
   const matches = [...visible.filter(r=>!noisyPath(r.path)), ...visible.filter(r=>noisyPath(r.path))].slice(0, options.limit);
   const searchMs = Date.now() - started;
-  const ranked=options.query&&matches.length?await rankSearch(matches,options.query,'NTFS metadata, content not inspected',addUsage):
-    {best:null,semantic:{status:'not_requested'},decisions:0};
-  return JSON.stringify({ status, engine, coverage, notice, matches, ...ranked, limited, rankedCandidates: ranked.decisions ? Math.min(24, matches.length) : 0, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
+  const ranked=options.query&&matches.length?await rankSearch(matches,options.query,LIMITS.rankedFiles,addUsage):
+    {best:null,semantic:{status:'not_requested'},ranked:0,decisions:0};
+  const { ranked: rankedCandidates, ...choice } = ranked;
+  return JSON.stringify({ status, engine, coverage, notice, matches, ...choice, limited, rankedCandidates, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
 }

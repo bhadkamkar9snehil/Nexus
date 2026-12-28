@@ -85,8 +85,8 @@ function prune(){
 }
 const summary=(s:Search)=>({search_id:s.id,state:s.state,created_at:s.created,kind:s.kind,coverage:s.coverage,matches_available:s.matches.length,truncated:s.truncated,timed_out:s.timed_out,error:s.error?'Search failed':undefined});
 async function runNameSearch(o:Options,s:Search){
- const drive=/^([A-Za-z]):[\\/]/.exec(o.root)?.[1];
- if(!drive)throw new Error('Indexed name search requires a local Windows drive');
+ const drive=process.platform==='win32'?/^([A-Za-z]):[\\/]/.exec(o.root)?.[1]:'';
+ if(drive===undefined)throw new Error('Indexed name search requires a local Windows drive');
  const result=JSON.parse(await findFiles({pattern:o.pattern,drive,kind:'any',limit:o.limit!,pathFilter:o.root,signal:s.controller.signal,waitMs:120_000},()=>{}));
  s.coverage=result.coverage;
  s.matches=result.matches.filter((r:{path:string})=>{

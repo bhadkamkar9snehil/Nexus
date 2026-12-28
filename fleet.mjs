@@ -1,4 +1,5 @@
 // Fleet profiles and deterministic routing. No model call, secret sharing or execution in this module.
+import {peersFolder} from './data-folder.mjs';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {serialize,saveJSON} from './coordination-lock.mjs';
@@ -17,7 +18,7 @@ export const kinds = ['chat','research','plan','implement','test','review','othe
 const idPattern = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
 const modelPattern = /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,119}$/;
 const effortValues = ['low','medium','high','max','xhigh'];
-const rootDir = root => process.env.NEXUS_PEERS_DIR || join(root,'secrets');
+const rootDir = root => peersFolder(root);
 const configPath = root => join(rootDir(root),'agents.json');
 const usagePath = root => join(rootDir(root),'fleet-turns.jsonl');
 const active = new Map();
@@ -114,9 +115,21 @@ export async function resolveRuntime(runtime, explicit) {
   if(cached && !cached.path){locating.get(runtime).catch(()=>{});return null;}
   return locating.get(runtime);
 }
+// The service starts at login without a shell, so its PATH has none of the usual folders.
+export async function macPrograms(name){
+  const home=homedir(),command=name==='antigravity'?'agy':name;
+  const found=[join(home,'.local','bin'),'/opt/homebrew/bin','/usr/local/bin',join(home,'.npm-global','bin')].map(folder=>join(folder,command));
+  if(name==='codex')for(const app of ['Codex','ChatGPT'])found.push(`/Applications/${app}.app/Contents/Resources/codex-cli/bin/codex`,`/Applications/${app}.app/Contents/Resources/codex`);
+  if(name==='claude'){ // the copy that the Claude app keeps up to date
+    const base=join(home,'Library','Application Support','Claude','claude-code');
+    for(const version of (await readdir(base).catch(()=>[])).filter(v=>/^\d/.test(v)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true})))
+      for(const build of ['',...await readdir(join(base,version)).catch(()=>[])])found.push(join(base,version,build,'claude.app','Contents','MacOS','claude'));
+  }
+  return found;
+}
 async function locateRuntime(runtime){
   const home=homedir(), local=process.env.LOCALAPPDATA||join(home,'AppData','Local');
-  const choices=await where(runtimeNames[runtime][0]);
+  const choices=await where(runtimeNames[runtime][process.platform==='win32'?0:1]);
   if(runtime==='claude') choices.push(join(home,'.local','bin','claude.exe'),join(local,'Microsoft','WinGet','Links','claude.exe'));
   if(runtime==='codex') {
     const bin=join(local,'OpenAI','Codex','bin');
@@ -126,6 +139,7 @@ async function locateRuntime(runtime){
   }
   if(runtime==='hermes')choices.push(join(local,'hermes','bin','hermes.exe'));
   if(runtime==='antigravity')choices.push(join(local,'agy','bin','agy.exe'),join(home,'.local','bin','agy.exe'),join(home,'.gemini','antigravity-cli','bin','agy.exe'));
+  if(process.platform==='darwin')choices.push(...await macPrograms(runtime));
   let path=null;
   for(const choice of choices)if((path=await executableFile(choice)))break;
   cache.set(runtime,{at:Date.now(),path}); return path;

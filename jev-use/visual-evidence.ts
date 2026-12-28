@@ -1,3 +1,4 @@
+import {secretsFolder} from '../data-folder.mjs';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
 import {mkdtemp,writeFile,rm,readFile,readdir,mkdir,stat} from 'node:fs/promises';
@@ -5,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {promisify} from 'node:util';
 import sharp from 'sharp';
+import {macHelper} from './mac-helper.js';
 import {getPeer,sendMessage,readMailbox} from '../peers.mjs';
 import {persistVisual,readVisualAsset,visualProject,publishFile, type VisualImage} from './visual-assets.js';
 const exec=promisify(execFile);
@@ -22,19 +24,21 @@ export function hashDistance(a:string,b:string){
  let n=BigInt('0x'+a)^BigInt('0x'+b),count=0;while(n){n&=n-1n;count++;}return count;
 }
 export async function localOcr(image:VisualImage){
- if(process.platform!=='win32')throw new Error('Windows OCR is not available on this platform');
  const dir=await mkdtemp(join(tmpdir(),'nexus-ocr-'));
  try{
   const file=join(dir,'image.png');await writeFile(file,image.bytes);
-  const {stdout}=await exec('powershell.exe',['-NoProfile','-NonInteractive','-File',join(import.meta.dirname,'visual-ocr.ps1'),'-ImagePath',file],{windowsHide:true,timeout:30000,maxBuffer:1024*1024,encoding:'utf8'});
-  const result=JSON.parse(stdout);
+  const result=process.platform==='darwin'?await macHelper(['ocr',file]):await windowsOcr(file);
   if(typeof result.text!=='string'||!Array.isArray(result.words))throw new Error('Invalid local OCR result');
   return {...result,asset_hashes:[image.sha256],decisions:0,status:'done',local:true};
- }catch{throw new Error('Local Windows OCR unavailable or failed; no external fallback was used');}
+ }catch(error){throw new Error('Local text recognition is unavailable or failed; no external fallback was used. '+(process.platform==='darwin'?String((error as Error).message):''));}
  finally{await rm(dir,{recursive:true,force:true});}
 }
+async function windowsOcr(file:string){
+ const {stdout}=await exec('powershell.exe',['-NoProfile','-NonInteractive','-File',join(import.meta.dirname,'visual-ocr.ps1'),'-ImagePath',file],{windowsHide:true,timeout:30000,maxBuffer:1024*1024,encoding:'utf8'});
+ return JSON.parse(stdout);
+}
 export async function visualNovelty(root:string,project:string,image:VisualImage){
- const dir=join(root,'secrets','visual-assets',visualProject(project));
+ const dir=join(secretsFolder(root),'visual-assets',visualProject(project));
  const files=await readdir(dir).catch(e=>{if(e.code==='ENOENT')return [] as string[];throw e;});
  const ids=files.filter(n=>/^[a-f0-9]{64}\.png$/.test(n)).sort();
  const p=await perceptualHash(image);
@@ -112,7 +116,7 @@ export async function visualMemoryRecord(root:string,args:Record<string,any>){
  const recordedAt=new Date().toISOString(),slug='nexus/visual/'+project+'/'+sha(JSON.stringify([image.sha256,task,summary,review,supersedes])).slice(0,32);
  const record={schema:'nexus.visual.observation.v1',source:'Nexus local asset registry',project,asset_id:image.sha256,task_id:task,summary,review,recorded_at:recordedAt,supersedes};
 
- const dir=join(root,'secrets','visual-memory',project);await mkdir(dir,{recursive:true});
+ const dir=join(secretsFolder(root),'visual-memory',project);await mkdir(dir,{recursive:true});
  const path=join(dir,slug.split('/').at(-1)+'.json');
  try{await publishFile(path,JSON.stringify(record));}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
  const durable=JSON.parse(await readFile(path,'utf8'));

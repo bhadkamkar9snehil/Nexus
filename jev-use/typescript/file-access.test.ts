@@ -27,7 +27,7 @@ test('the owner reaches any folder, new folders and files that limited sessions 
   await copyOrMoveFile({source:env,destination:join(base,'copies','one','a.txt')});
   await copyOrMoveFile({source:join(base,'copies','one','a.txt'),destination:join(base,'moved','b.txt')},true);
   assert.deepEqual(await readdir(join(base,'copies','one')),[]);
-  assert.ok((await readTextFile({path:join(process.env.SystemRoot!,'win.ini')})).total_lines>0);
+  assert.ok((await readTextFile({path:process.platform==='win32'?join(process.env.SystemRoot!,'win.ini'):'/etc/hosts'})).total_lines>0);
 });
 
 test('configured roots, managed assignments, auto-replies and the ChatGPT bridge stay limited; Jev never gets secrets',async()=>{

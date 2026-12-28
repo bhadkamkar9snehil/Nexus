@@ -1,11 +1,11 @@
 import { mkdir, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { accountFolder } from '../data-folder.mjs';
 
 // One desktop task at a time across every Nexus MCP process (Codex, Claude, CLI). The holder refreshes the lock
 // file's timestamp every 2 s; a lock not refreshed for 10 s belongs to a crashed holder and is taken over.
 const STALE_MS = 10000;
-const folder = () => process.env.NEXUS_LOCK_DIR ?? join(process.env.LOCALAPPDATA ?? join(homedir(), 'AppData', 'Local'), 'Nexus', 'locks');
+const folder = () => process.env.NEXUS_LOCK_DIR ?? join(accountFolder(), 'locks');
 
 export async function withDesktopLock<T>(owner: string, run: () => Promise<T>): Promise<T> {
   const file = join(folder(), 'desktop.lock');

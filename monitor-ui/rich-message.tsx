@@ -123,7 +123,7 @@ function MermaidBlock({code}:{code:string}){
   const load=import(moduleUrl) as Promise<typeof import('mermaid')>;
   void load.then(async ({default:mermaid})=>{
    if(!active)return;
-   mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:12000,maxEdges:150,htmlLabels:false,suppressErrorRendering:true,fontFamily:'Geist, sans-serif'});
+   mermaid.initialize({startOnLoad:false,securityLevel:'strict',maxTextSize:12000,maxEdges:150,suppressErrorRendering:true,fontFamily:'Geist, sans-serif'});
    const result=await mermaid.render('nexus-diagram-'+id,code);
    if(active)setSvg(result.svg);
   }).catch(()=>{if(active)setFailed(true);});

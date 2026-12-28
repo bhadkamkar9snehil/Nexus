@@ -27,6 +27,7 @@ export const everythingInstalled = (env = process.env) => appFolders(env).some(f
 
 export function everythingPaths(env = process.env): Paths | undefined {
   const locate = (file: string, folders: string[]) => folders.filter(isAbsolute).map(folder => join(folder, file)).find(existsSync);
+  if (process.platform === 'darwin') return undefined;
   const local = env.LOCALAPPDATA ?? '', path = (env.PATH ?? env.Path ?? '').split(';');
   const cli = locate('es.exe', [join(import.meta.dirname, '..', 'runtime'), join(local, 'Microsoft', 'WindowsApps'), join(local, 'Microsoft', 'WinGet', 'Links'), ...appFolders(env), ...path]);
   const app = locate('Everything.exe', [...appFolders(env), ...path]);
@@ -93,14 +94,14 @@ export async function searchEverything(o: { pattern: string; drive: string; kind
   return search(wanted, folderFilter(inFolder ? o.pathFilter! : o.drive + ':'));
 }
 
-const globRegex = (pattern: string) => {
+export const globRegex = (pattern: string) => {
   const body = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.');
   return new RegExp(/[*?]/.test(pattern) ? `^${body}$` : body, 'i');
 };
 
 /** Bounded walk of one folder for use while the index loads. Never accepts a drive root. */
 export async function scanFolder(root: string, pattern: string, kind: Kind, limit: number, signal?: AbortSignal, budget = { ms: 5000, entries: 50_000 }) {
-  if (!/^[A-Za-z]:[\\/]+[^\\/]/.test(root)) throw new Error('Folder search needs a folder below the drive root');
+  if (!/^(?:[A-Za-z]:)?[\\/]+[^\\/]/.test(root)) throw new Error('Folder search needs a folder below the drive root');
   const deadline = Date.now() + budget.ms, wanted = globRegex(pattern), pending = [root], rows: FileRow[] = [];
   let seen = 0, complete = true;
   for (let cursor = 0; cursor < pending.length; cursor++) {

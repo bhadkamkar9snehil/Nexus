@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { playwrightCli as cli, playwrightFolder, sessionsFolder } from './browser-support.js';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
-const root = join(import.meta.dirname, '..');
-const cli = join(import.meta.dirname, 'node_modules', '@playwright', 'cli', 'playwright-cli.js');
 const validSession = /^[a-zA-Z0-9_-]{1,40}$/;
 const formats = ['markdown', 'text', 'html', 'links', 'metadata'] as const;
 
@@ -150,8 +149,8 @@ export async function browserReadPage(input: BrowserReadInput): Promise<string> 
   if (!Number.isSafeInteger(offsetChars) || offsetChars < 0) throw new Error('Invalid offset_chars');
   if (expectedSha256 !== undefined && !/^[0-9a-f]{64}$/.test(expectedSha256)) throw new Error('Invalid expected_sha256');
   const session = 'jev-' + choice + '-' + input.session;
-  const lock = join(root, '.sessions', session + '.lock');
-  await mkdir(join(root, '.sessions'), { recursive: true });
+  const lock = join(sessionsFolder, session + '.lock');
+  await mkdir(sessionsFolder, { recursive: true });
   try { await mkdir(lock); }
   catch (e: any) {
     if (e.code === 'EEXIST') return JSON.stringify({ status: 'blocked', reason: 'session_busy', session });
@@ -159,7 +158,7 @@ export async function browserReadPage(input: BrowserReadInput): Promise<string> 
   }
   const call = async (command: string, argument?: string) => {
     const { stdout } = await execute(process.execPath, [cli, '-s=' + session, command, ...(argument ? [argument] : []), '--json'], {
-      cwd: import.meta.dirname, timeout: 20_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
+      cwd: playwrightFolder(), timeout: 20_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
     });
     const data = JSON.parse(stdout);
     if (data.isError) throw new Error('Browser read failed');

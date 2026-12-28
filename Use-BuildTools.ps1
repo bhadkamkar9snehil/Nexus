@@ -1,10 +1,9 @@
-# Puts the release build tools (Cua driver, UFFS, ripgrep, Inno Setup compiler) on PATH for the CI release job.
-# They are pinned in this project's package registry (nexus-build-tools/1) and cached outside the workspace.
-# To change a tool: upload a new zip as a new version, update $version and $sha256, merge. Dot-source this file.
+# Puts the Inno Setup compiler on PATH for the CI release job. It is not part of Nexus: only its output ships.
+# It comes from this project's package registry (nexus-build-tools/1) and is cached outside the workspace. Dot-source this file.
 $version = '1'
 $sha256 = '445AA8464D6B9F7EE5D6233ED6136E3C5C4D95BC2A9CFAF2A9407B1F6894FD43'
 $dir = "C:\CI-Tools\nexus-build-tools-$version"
-if (-not (Test-Path -LiteralPath (Join-Path $dir 'cua-driver.exe'))) {
+if (-not (Test-Path -LiteralPath (Join-Path $dir 'inno'))) {
     $zip = Join-Path $env:TEMP "nexus-build-tools-$version.zip"
     $uri = "$ciApi/projects/$env:CI_PROJECT_ID/packages/generic/nexus-build-tools/$version/nexus-build-tools.zip"
     Invoke-WebRequest $uri -Headers @{ 'JOB-TOKEN' = $env:CI_JOB_TOKEN } -UseBasicParsing -OutFile $zip
@@ -17,7 +16,4 @@ if (-not (Test-Path -LiteralPath (Join-Path $dir 'cua-driver.exe'))) {
     Rename-Item -LiteralPath $part -NewName (Split-Path $dir -Leaf)
     Remove-Item -LiteralPath $zip -Force
 }
-$env:PATH = "$dir;$dir\inno;$env:PATH"
-# Cua Driver has its own version (cua-driver.json) and goes first on PATH, ahead of the copy in the tools archive.
-. (Join-Path $PSScriptRoot 'Cua-Driver.ps1')
-$env:PATH = (Install-CuaDriver (Get-CuaPin $PSScriptRoot)) + ";$env:PATH"
+$env:PATH = "$dir\inno;$env:PATH"

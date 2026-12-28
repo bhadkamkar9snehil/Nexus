@@ -1,6 +1,8 @@
 // GitLab webhook receiver: lets GitLab push release and pipeline events to this computer.
-// Listens on the LAN, accepts only POST /gitlab-webhook with the shared secret, keeps the last events in memory.
+// Accepts only POST /gitlab-webhook with the shared secret, keeps the last events in memory.
+import {secretsFolder} from './data-folder.mjs';
 import { createServer } from 'node:http';
+import { networkInterfaces } from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -14,16 +16,18 @@ import { emit } from './events.mjs';
 import {sharedEventStore} from './peer-message-store.mjs';
 import { accepts, loadWebhookConfig } from './webhook-config.mjs';
 import { notify } from './notify.mjs';
+import { recentTailscale } from './peers-auto.mjs';
+import { periodic } from './coordination-lock.mjs';
 
 export const webhookPort = Number(process.env.NEXUS_WEBHOOK_PORT || 8770);
 export const events = [];
 const kinds = new Set(['release', 'pipeline', 'merge_request', 'push', 'tag_push', 'note', 'issue']);
 
 export async function webhookSecret(root) {
-  const file = join(root, 'secrets', 'webhook-secret.txt');
+  const file = join(secretsFolder(root),'webhook-secret.txt');
   try { return (await readFile(file, 'utf8')).trim(); } catch { /* first run */ }
   const secret = randomBytes(24).toString('hex');
-  await mkdir(join(root, 'secrets'), { recursive: true });
+  await mkdir(secretsFolder(root), { recursive: true });
   await writeFile(file, secret);
   return secret;
 }
@@ -83,9 +87,34 @@ function jsonRoute(root, req, res, { limit, handle }) {
   });
 }
 
+/** On a Mac the peer port answers on this computer itself and on its Tailscale address, never on the local network. Tailscale can start
+ * later than Nexus or change the address, so this keeps looking. */
+export function listenOnTailscale(answer, port, { address = async () => (await recentTailscale(10 * 60_000))?.Self?.TailscaleIPs?.find(ip => ip.includes('.')), intervalMs = 30_000 } = {}) {
+  let current;
+  const here = ip => Object.values(networkInterfaces()).flat().some(i => i.address === ip);
+  const stop = periodic(async () => {
+    if (current && here(current.ip)) return;
+    current?.server.close(); current?.server.closeAllConnections(); current = undefined;
+    const ip = await address();
+    if (!ip || !here(ip)) return;
+    const server = createServer(answer);
+    await new Promise((resolve, reject) => server.once('error', reject).listen(port, ip, resolve));
+    server.on('error', error => console.error('Peer port: ' + error.message));
+    current = { ip, server };
+    console.log('Peer port ' + port + ' is open on the Tailscale address.');
+  }, intervalMs, error => console.error('Peer port on Tailscale: ' + error.message));
+  return { stop: () => { stop(); current?.server.close(); }, address: () => current?.ip };
+}
+
+/** A port of its own on this computer for calls from the relay. Another program can hold 127.0.0.1:8770 beside Nexus, and must not get them. */
+function relayPort(answer, main) {
+  const server = createServer(answer);
+  main.once('close', () => server.close());
+  return new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', () => resolve(server.address().port)));
+}
 export async function startWebhook(root, options = {}) {
   const secret = Buffer.from(await webhookSecret(root));
-  const server = createServer((req, res) => {
+  const answer = (req, res) => {
     const done = (status) => { res.writeHead(status).end(); };
     if(req.method==='POST'&&req.url==='/peer/fleet'){
       req.resume();
@@ -138,8 +167,11 @@ export async function startWebhook(root, options = {}) {
         done(200);
       } catch { done(400); }
     });
-  });
+  };
+  const server = createServer(answer), port = options.port ?? webhookPort, tailscaleOnly = process.platform === 'darwin' && !options.host;
+  if (tailscaleOnly) listenOnTailscale(answer, port);
   server.on('error', (e) => console.error('Webhook receiver unavailable: ' + e.message));
-  server.listen(options.port ?? webhookPort, options.host ?? '0.0.0.0', () => console.log('GitLab webhook receiver on port ' + server.address().port));
+  server.listen(port, options.host ?? (tailscaleOnly ? '127.0.0.1' : '0.0.0.0'), () => console.log('GitLab webhook receiver on port ' + server.address().port));
+  if (options.onRelayPort) options.onRelayPort(await relayPort(answer, server));
   return server;
 }

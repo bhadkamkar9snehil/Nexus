@@ -1,10 +1,11 @@
 // Local project blackboard. SQLite is bundled with Node; no external database or agent runtime.
+import {peersFolder} from './data-folder.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
 import {randomUUID,createHash} from 'node:crypto';
 import {validProject} from './fleet-policy.mjs';
-const dir=root=>process.env.NEXUS_PEERS_DIR||join(root,'secrets');
+const dir=root=>peersFolder(root);
 const kinds=['fact','constraint','decision','blocker','assumption','lesson','evidence'];
 const states=['verified','proposal','uncertain'];
 const str=(v,max,label)=>{if(typeof v!=='string'||!v.trim()||v.length>max)throw Error('Invalid '+label);return v.trim()};

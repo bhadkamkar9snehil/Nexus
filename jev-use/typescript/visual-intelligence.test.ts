@@ -30,12 +30,10 @@ test('image pipeline, privacy, multipart, cache, abstention, local assets and di
     assert.deepEqual(boxToPixels({left:0,top:0,right:1,bottom:1},p,img),{left:0,top:0,width:100,height:50});
     assert.throws(()=>boxToPixels({left:0.9,right:0.1,top:0,bottom:1},p,img),/Invalid/);
     let requests=0,usage=0;
-    const sender=async(form:FormData)=>{
+    const sender=async(sent:any)=>{
       requests++;
-      const json=JSON.parse(await (form.get('request') as Blob).text());
-      assert.equal(json.model,'jev-1.14.0'); assert.equal(Object.keys(json.assets).length,1);
-      assert.ok(form.get('image_0') instanceof Blob);
-      return {model:'jev-1.14.0',answers:{answer:{type:'noul',noul:0.95}},usage:{input_tokens:100,output_tokens:1}};
+      assert.deepEqual(Object.keys(sent.state),['image_0']);assert.notEqual(typeof sent.state.image_0,'string');
+      return {model:'jev-9.9.9',answers:{answer:{type:'noul',noul:0.95}},usage:{input_tokens:100,output_tokens:1}};
     };
     const args={path,question:'Synthetic red test?',confirm_upload:true};
     assert.equal((await visualTool('visual_verify',args,dir,()=>{usage++},sender) as any).verdict,'satisfied');

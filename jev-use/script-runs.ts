@@ -23,11 +23,15 @@ const first=(...paths:string[])=>paths.find(path=>existsSync(path));
 const programs=(...parts:string[])=>[process.env.ProgramFiles,process.env.LOCALAPPDATA&&join(process.env.LOCALAPPDATA,'Programs')]
   .filter((x):x is string=>!!x).map(folder=>join(folder,...parts));
 // A Store Python is a link in WindowsApps. A real installation is preferred because the same link also exists when Python is missing.
+const mac=process.platform==='darwin';
+// The command line tools' python3 is only a stub that opens an installer until they are present, so real installations go first.
+const macPython=()=>process.env.NEXUS_PYTHON??first('/opt/homebrew/bin/python3','/usr/local/bin/python3','/Library/Developer/CommandLineTools/usr/bin/python3','/usr/bin/python3');
 const python=()=>{
+  if(mac)return macPython();
   const found=onPath('python.exe').filter(path=>existsSync(path));
   return process.env.NEXUS_PYTHON??found.find(path=>!/WindowsApps/i.test(path))??first(...onPath('py.exe'))??found[0];
 };
-const bash=()=>first(...programs('Git','bin','bash.exe'))??onPath('bash.exe').find(path=>existsSync(path)&&!/System32|WindowsApps/i.test(path));
+const bash=()=>mac?'/bin/bash':first(...programs('Git','bin','bash.exe'))??onPath('bash.exe').find(path=>existsSync(path)&&!/System32|WindowsApps/i.test(path));
 
 // Runs the script file unchanged, prints UTF-8, stops at the first error and reports the script's own exit code.
 const POWERSHELL=`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'
@@ -45,14 +49,15 @@ const shell=(name:string,find:()=>string|undefined):Language=>({name,ext:name===
 const unixLines=(text:string)=>text.replace(/\r\n/g,'\n');
 const same=(text:string)=>text;
 // An inline script lives in the run folder, so its imports are resolved as if it stood in cwd.
-const nodeImports=(cwd:string)=>'data:text/javascript,'+encodeURIComponent(`import {registerHooks} from 'node:module';import {pathToFileURL} from 'node:url';
-const base=pathToFileURL(${JSON.stringify(join(cwd,'nexus-script.mjs'))}).href,main=pathToFileURL(process.argv[1]).href;
+const nodeImports=(cwd:string)=>'data:text/javascript,'+encodeURIComponent(`import {registerHooks} from 'node:module';import {pathToFileURL} from 'node:url';import {realpathSync} from 'node:fs';
+const base=pathToFileURL(${JSON.stringify(join(cwd,'nexus-script.mjs'))}).href,main=pathToFileURL(realpathSync(process.argv[1])).href;
 registerHooks({resolve:(name,context,next)=>next(name,context.parentURL===main?{...context,parentURL:base}:context)});`);
 function cmdArgument(value:string) {
   if(/["%\r\n]/.test(value))throw new Error('cmd cannot pass arguments that contain ", % or line breaks safely; use powershell or python');
   return '"'+value+'"';
 }
-const LANGUAGES:Language[]=[
+const unixShell=(name:string,ext:string[],find:()=>string|undefined):Language=>({name,ext,find,inline:unixLines,plan:(file,s)=>({file,args:[s.path.replaceAll('\\','/'),...s.args],env:mac?undefined:{MSYS_NO_PATHCONV:'1'}})});
+const ALL_LANGUAGES:Language[]=[
   shell('powershell',()=>system('WindowsPowerShell','v1.0','powershell.exe')),
   shell('pwsh',()=>first(...programs('PowerShell','7','pwsh.exe'),...onPath('pwsh.exe'))),
   {name:'python',ext:['.py'],find:python,inline:same,plan:(file,s)=>({file,args:['-u',s.path,...s.args],
@@ -60,10 +65,13 @@ const LANGUAGES:Language[]=[
   {name:'node',ext:['.js','.mjs','.cjs'],find:()=>process.execPath,inline:same,plan:(file,s)=>({file,args:[...(s.inline?['--import',nodeImports(s.cwd)]:[]),s.path,...s.args]})},
   {name:'cmd',ext:['.cmd','.bat'],find:()=>system('cmd.exe'),inline:text=>text.replace(/\r?\n/g,'\r\n'),
     plan:(file,s)=>({file,verbatim:true,args:['/D','/S','/C','"chcp 65001>nul & '+[s.path,...s.args].map(cmdArgument).join(' ')+'"']})},
-  {name:'bash',ext:['.sh'],find:bash,inline:unixLines,plan:(file,s)=>({file,args:[s.path.replaceAll('\\','/'),...s.args],env:{MSYS_NO_PATHCONV:'1'}})},
+  unixShell('bash',['.sh'],bash),
+  unixShell('zsh',['.zsh'],()=>'/bin/zsh'),
 ];
-const EXTENSION:Record<string,string>={powershell:'.ps1',pwsh:'.ps1',python:'.py',node:'.mjs',cmd:'.cmd',bash:'.sh'};
-const MISSING:Record<string,string>={python:'Install Python or set NEXUS_PYTHON to python.exe',pwsh:'PowerShell 7 is not installed; use powershell',bash:'Install Git for Windows'};
+const HERE=mac?['zsh','bash','python','node']:['powershell','pwsh','python','node','cmd','bash'];
+const LANGUAGES=ALL_LANGUAGES.filter(l=>HERE.includes(l.name));
+const EXTENSION:Record<string,string>={powershell:'.ps1',pwsh:'.ps1',python:'.py',node:'.mjs',cmd:'.cmd',bash:'.sh',zsh:'.zsh'};
+const MISSING:Record<string,string>={python:'Install Python or set NEXUS_PYTHON to its path',pwsh:'PowerShell 7 is not installed; use powershell',bash:'Install Git for Windows'};
 
 function whole(value:unknown,fallback:number,min:number,max:number,name:string) {
   const n=value??fallback;

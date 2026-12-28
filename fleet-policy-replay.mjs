@@ -1,4 +1,5 @@
 // Evidence-based shadow replay with revision-bound promotion and rollback.
+import {peersFolder} from './data-folder.mjs';
 import {createHash,randomUUID} from 'node:crypto';
 import {serialize,saveJSON} from './coordination-lock.mjs';
 import {readFile} from 'node:fs/promises';
@@ -7,7 +8,7 @@ import {loadFleet,saveFleet,routeFleet} from './fleet.mjs';
 import {listWorkflows} from './fleet-workflows.mjs';
 import {evaluatePolicy,validatePolicy,outcomeSamples,measureOutcomes} from './fleet-policy.mjs';
 const digest=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
-const dir=root=>process.env.NEXUS_PEERS_DIR||join(root,'secrets');
+const dir=root=>peersFolder(root);
 const file=root=>join(dir(root),'fleet-policy-revisions.json');
 const locks=new Map();
 const lock=(root,fn)=>serialize(locks,file(root),fn);

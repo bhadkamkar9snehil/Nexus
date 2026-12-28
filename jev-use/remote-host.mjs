@@ -4,6 +4,7 @@
 // internet relay. LAN requests are refused: plain HTTP must not carry remote control.
 import { join } from 'node:path';
 import { tailnet } from '../peers-auto.mjs';
+import { wakeOutbound } from '../peer-message-store.mjs';
 import { toolsPeer } from '../peers.mjs';
 import { relayAddress } from '../relay-client.mjs';
 
@@ -33,7 +34,7 @@ function connect(name) {
     const [{ Client }, { StdioClientTransport }] = await Promise.all([import('@modelcontextprotocol/client'), import('@modelcontextprotocol/client/stdio')]);
     const client = new Client({ name: 'nexus-remote:' + name, version: '1.0.0' });
     client.onclose = drop;
-    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, 'start.mjs')], env: process.env, stderr: 'ignore' }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, 'start.mjs')], env: { ...process.env, NEXUS_REMOTE_CALL: '1' }, stderr: 'ignore' }));
     return client;
   })();
   session.client.catch(drop);
@@ -80,15 +81,18 @@ async function once(peerName, body) {
   const waiting = new Promise(resolve => { timer = setTimeout(resolve, hold, { status: 202, json: { pending: true } }); });
   try { return await Promise.race([calls.get(key), waiting]); } finally { clearTimeout(timer); }
 }
-const validRequest = ({ action, name, arguments: args = {} } = {}) => action === 'list' || (action === 'call' && typeof name === 'string' && typeof args === 'object' && Boolean(args));
+const validRequest = ({ action, name, arguments: args = {} } = {}) => action === 'list' || action === 'awake' || (action === 'call' && typeof name === 'string' && typeof args === 'object' && Boolean(args));
 
-/** Handles POST /peer/tools: {action:'list'} or {action:'call', name, arguments}, with id, hold_ms and started from newer senders. */
+/** Handles POST /peer/tools: {action:'awake'}, {action:'list'} or {action:'call', name, arguments}, with id, hold_ms and started from newer senders. */
 export async function handleRemoteTools(root, remoteIp, authorization, body, tailscale) {
   const { status, peer } = await toolsPeer(root, authorization);
   if (status === 401) return { status, json: { error: 'Not paired with this computer' } };
   if (remoteIp !== VIA_RELAY && !await ownDevice(remoteIp, tailscale)) return { status: 403, json: { error: 'Remote tools work only between your own computers, over Tailscale or the internet relay' } };
   if (status !== 200) return { status, json: { error: `Remote tools are off for ${peer.name}. Turn them on there in Nexus > Devices.` } };
   if (!validRequest(body ?? {})) return { status: 400, json: { error: 'action list or call required' } };
+  // It can be reached again, so what waits here for it goes out now instead of at the next retry.
+  wakeOutbound(root, peer.name);
+  if (body.action === 'awake') return { status: 200, json: { status: 'done' } };
   const result = await once(peer.name, body);
   // The sender keeps this address, so it can still reach this computer when Tailscale is down.
   return body.action === 'list' && result.status === 200 ? { ...result, json: { ...result.json, relay: await relayAddress(root) } } : result;

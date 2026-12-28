@@ -8,7 +8,7 @@ web
 
 ## Users
 
-The operator and engineering teammates who coordinate agents across Windows computers. They use Nexus to carry work from an instruction to an executed task and inspect its actual results.
+The operator and engineering teammates who coordinate agents across Windows and Mac computers. They use Nexus to carry work from an instruction to an executed task and inspect its actual results.
 
 ## Product Purpose
 
@@ -16,11 +16,11 @@ Nexus provides a shared computer-use harness and a desktop workspace for multi-a
 
 ## Positioning
 
-Use the same tools, communication and recorded work across supported agent runtimes and paired devices. The native Windows desktop application is the user-facing workspace; its internal loopback monitor is not a separate browser product.
+Use the same tools, communication and recorded work across supported agent runtimes and paired devices. The native desktop app (Windows, and the Mac menu bar app with the same screens) is the user-facing workspace; its internal loopback monitor is not a separate browser product.
 
 ## Operating Context
 
-Windows x64 runtime and PowerShell 5.1 setup. The desktop renders the existing React interface through WebView2. The Node monitor serves its prebuilt assets, and TypeScript MCP exposes the existing tools. Browser, desktop and fast file/content search use installed executors. Jev supplies bounded judgments. Codex and Claude are established agent runtimes; Antigravity and optional Hermes are additional integrations, subject to actual availability. Local Ollama is optional.
+Windows x64 with PowerShell 5.1 setup, and Apple silicon Macs. The desktop app renders the existing React interface through WebView2 on Windows and WebKit on the Mac. The Node monitor serves its prebuilt assets, and TypeScript MCP exposes the existing tools. Browser, desktop and fast file/content search use installed executors. Jev supplies bounded judgments. Codex and Claude are established agent runtimes; Antigravity and optional Hermes are additional integrations, subject to actual availability. Local Ollama is optional.
 
 ## Capabilities and Constraints
 

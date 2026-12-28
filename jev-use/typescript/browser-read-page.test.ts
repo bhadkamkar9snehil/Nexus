@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { mkdir, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { sessionsFolder } from '../browser-support.js';
 import { browserReadPage, paginateBrowserContent } from '../browser-read-page.js';
 
 test('browser read rejects unsafe sessions and invalid limits before browser access', async () => {
@@ -33,7 +34,7 @@ test('browser read has stable hash-guarded pagination without unbounded output',
 });
 
 test('browser read respects cross-agent lock ownership', async () => {
-  const directory = join(import.meta.dirname, '..', '..', '.sessions');
+  const directory = sessionsFolder;
   const lock = join(directory, 'jev-chrome-busyfixture_lock.lock');
   await mkdir(directory, { recursive: true });
   await mkdir(lock);

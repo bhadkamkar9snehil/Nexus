@@ -259,13 +259,15 @@ async function settle(id: string) {
   }
   return session;
 }
+const mac = process.platform === 'darwin';
+const SHELLS = mac ? ['zsh', 'bash'] : ['powershell', 'cmd', 'pwsh'];
 export async function startProcess(args: {
   command: string; shell?: string; cwd?: string; timeout_ms?: number; until_exit?: boolean; task?: {key:string;client:string;traceId?:string};
 }) {
   if (typeof args.command !== 'string' || !args.command.trim() || args.command.length > 16384)
     throw new Error('command must contain 1–16384 characters');
-  const shell = args.shell ?? 'powershell';
-  if (!['powershell', 'cmd', 'pwsh'].includes(shell)) throw new Error('Unsupported shell');
+  const shell = args.shell ?? SHELLS[0]!;
+  if (!SHELLS.includes(shell)) throw new Error('This computer runs ' + SHELLS.join(', ') + ' commands, not ' + shell);
   const wait = args.timeout_ms ?? (args.until_exit ? 25_000 : 350);
   if (!whole(wait, 0, WAIT_CAP)) throw new Error('timeout_ms must be 0–' + WAIT_CAP);
   const cwd = args.cwd ?? homedir();
@@ -361,34 +363,55 @@ function execPowerShell(script: string) {
       (error, stdout, stderr) => error ? reject(new Error(stderr.trim() || error.message)) : resolve(stdout));
   });
 }
+const NAME = /^[\w .,()+@&'-]{1,100}$/;
 export async function listProcesses(args: { name?: string; pid?: number; limit?: number } = {}) {
   const limit = args.limit ?? 100;
   if (!whole(limit, 1, 200)) throw new Error('Invalid limit');
   if (args.pid !== undefined && !whole(args.pid, 1, 2147483647)) throw new Error('Invalid PID');
-  if (args.name !== undefined && (typeof args.name !== 'string' || !/^[\w .-]{1,100}$/.test(args.name)))
+  if (args.name !== undefined && (typeof args.name !== 'string' || !NAME.test(args.name)))
     throw new Error('Invalid name');
-  const script = "Get-Process | Select-Object Id,ProcessName,CPU,WorkingSet64,@{Name='StartIdentity';Expression={try { $_.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() } catch { $null }}} | ConvertTo-Json -Compress -Depth 3";
-  const raw = (await execPowerShell(script)).trim();
-  const parsed = raw ? JSON.parse(raw) : [];
-  const list = (Array.isArray(parsed) ? parsed : [parsed]).map((p: any) => ({
-    pid: p.Id as number, name: p.ProcessName as string,
-    start_identity: typeof p.StartIdentity === 'string' ? p.StartIdentity : null,
-    cpu_seconds: typeof p.CPU === 'number' ? p.CPU : null,
-    working_set_bytes: typeof p.WorkingSet64 === 'number' ? p.WorkingSet64 : null,
-  }));
+  const list = await (mac ? macProcesses() : windowsProcesses());
   const matches = list.filter(p => (args.pid === undefined || p.pid === args.pid) &&
     (args.name === undefined || p.name.toLowerCase() === args.name.toLowerCase()));
   matches.sort((a, b) => (b.working_set_bytes ?? 0) - (a.working_set_bytes ?? 0));
   return { status: 'done', count: matches.length, processes: matches.slice(0, limit),
     truncated: matches.length > limit, cpu_unit: 'cumulative process CPU seconds, not instantaneous percent', decisions: 0 };
 }
+type ProcessRow = { pid: number; name: string; start_identity: string | null; cpu_seconds: number | null; working_set_bytes: number | null };
+/** ps prints CPU time as [[dd-]hh:]mm:ss.cc and the start as a fixed-width date. */
+export function parsePs(output: string): ProcessRow[] {
+  return output.split('\n').flatMap(line => {
+    const found = /^\s*(\d+)\s+(\d+)\s+(?:(\d+)-)?([\d:.]+)\s+(\w{3} \w{3} [ \d]\d \d\d:\d\d:\d\d \d{4})\s+(.+)$/.exec(line);
+    if (!found) return [];
+    const [, pid, kilobytes, days, time, started, path] = found;
+    return [{ pid: Number(pid), name: path!.trim().split('/').at(-1)!, start_identity: String(Date.parse(started!) / 1000),
+      cpu_seconds: time!.split(':').reduce((sum, part) => sum * 60 + Number(part), 0) + Number(days ?? 0) * 86400, working_set_bytes: Number(kilobytes) * 1024 }];
+  });
+}
+async function macProcesses() {
+  const output = await new Promise<string>((resolve, reject) => execFile('/bin/ps', ['-axo', 'pid=,rss=,time=,lstart=,comm='],
+    { timeout: 10_000, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, LC_ALL: 'C' } }, (error, stdout) => error ? reject(error) : resolve(stdout)));
+  return parsePs(output);
+}
+async function windowsProcesses(): Promise<ProcessRow[]> {
+  const script = "Get-Process | Select-Object Id,ProcessName,CPU,WorkingSet64,@{Name='StartIdentity';Expression={try { $_.StartTime.ToUniversalTime().ToFileTimeUtc().ToString() } catch { $null }}} | ConvertTo-Json -Compress -Depth 3";
+  const raw = (await execPowerShell(script)).trim();
+  const parsed = raw ? JSON.parse(raw) : [];
+  return (Array.isArray(parsed) ? parsed : [parsed]).map((p: any) => ({
+    pid: p.Id as number, name: p.ProcessName as string,
+    start_identity: typeof p.StartIdentity === 'string' ? p.StartIdentity : null,
+    cpu_seconds: typeof p.CPU === 'number' ? p.CPU : null,
+    working_set_bytes: typeof p.WorkingSet64 === 'number' ? p.WorkingSet64 : null,
+  }));
+}
 const protectedNames = new Set(['system', 'idle', 'registry', 'smss', 'csrss', 'wininit',
-  'services', 'lsass', 'winlogon', 'svchost', 'dwm', 'fontdrvhost', 'secure system']);
+  'services', 'lsass', 'winlogon', 'svchost', 'dwm', 'fontdrvhost', 'secure system',
+  'kernel_task', 'launchd', 'windowserver', 'loginwindow']);
 export async function killProcess(args: { pid: number; expected_name: string; expected_start_time: string; confirm: boolean }) {
   if (!whole(args.pid, 1, 2147483647) || args.pid === process.pid || args.pid === process.ppid)
     throw new Error('Invalid or protected PID');
   if (args.confirm !== true) throw new Error('Explicit confirm=true required for kill_process');
-  if (typeof args.expected_name !== 'string' || !/^[\w .-]{1,100}$/.test(args.expected_name))
+  if (typeof args.expected_name !== 'string' || !NAME.test(args.expected_name))
     throw new Error('expected_name must be the exact process name');
   if (typeof args.expected_start_time !== 'string' || !/^\d{1,20}$/.test(args.expected_start_time))
     throw new Error('expected_start_time must be the observed start identity');
@@ -400,7 +423,12 @@ export async function killProcess(args: { pid: number; expected_name: string; ex
   if (observed.start_identity !== args.expected_start_time) throw new Error('Process identity mismatch; refresh the process list');
   const managed = (await allStates()).find(s => live(s) && (s.pid === args.pid || s.worker_pid === args.pid));
   if (managed) throw new Error('Managed Nexus session; use force_terminate to stop its process tree');
+  if (mac) {
+    // The identity was just read; ps and the signal are milliseconds apart.
+    process.kill(args.pid, 'SIGKILL');
+    return { status: 'done', pid: args.pid, process_name: observed.name, state: 'terminated', decisions: 0 };
+  }
   const source = join(import.meta.dirname, 'process-identity.cs').replace(/'/g, "''");
-  await execPowerShell(`$ErrorActionPreference='Stop'; [Environment]::CurrentDirectory=$env:TEMP; Add-Type -Path '${source}'; [NexusProcessIdentity]::Terminate(${args.pid}, '${args.expected_name}', '${args.expected_start_time}')`);
+  await execPowerShell(`$ErrorActionPreference='Stop'; [Environment]::CurrentDirectory=$env:TEMP; Add-Type -Path '${source}'; [NexusProcessIdentity]::Terminate(${args.pid}, '${args.expected_name.replaceAll("'", "''")}', '${args.expected_start_time}')`);
   return { status: 'done', pid: args.pid, process_name: observed.name, state: 'terminated', decisions: 0 };
 }

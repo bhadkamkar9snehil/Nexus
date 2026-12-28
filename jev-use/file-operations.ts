@@ -1,3 +1,4 @@
+import type {Stats} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 import {constants} from 'node:fs';
 import {copyFile,link,mkdir,readdir,stat,unlink} from 'node:fs/promises';
@@ -53,7 +54,7 @@ export async function createDirectory(o:PathOptions){
 }
 
 type CopyOptions={source:string;destination:string;expected_sha256?:string;allowedRoots?:string[]};
-async function copyNew(source:string,destination:string,original:Awaited<ReturnType<typeof stat>>,expected?:string){
+async function copyNew(source:string,destination:string,original:Stats,expected?:string){
   const temp=destination+'.nexus-'+randomUUID()+'.tmp';
   await copyFile(source,temp,constants.COPYFILE_EXCL);
   try {
@@ -67,7 +68,7 @@ async function copyNew(source:string,destination:string,original:Awaited<ReturnT
     return digest;
   }finally{await unlink(temp).catch(()=>{});}
 }
-async function moveLinked(source:string,destination:string,original:Awaited<ReturnType<typeof stat>>,expected?:string){
+async function moveLinked(source:string,destination:string,original:Stats,expected?:string){
   const digest=await fileDigest(source);
   checkDigest(digest,expected);
   await checkUnchanged(source,original);

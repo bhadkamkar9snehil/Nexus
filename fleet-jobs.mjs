@@ -1,5 +1,6 @@
 // Durable collaboration assignments. The existing responder performs execution.
 // Jobs are never automatically replayed after an ambiguous side effect or transport failure.
+import {peersFolder} from './data-folder.mjs';
 import { serialize, saveJSON } from './coordination-lock.mjs';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -14,7 +15,7 @@ import {roleRequirements,roles} from './fleet-roles.mjs';
 import {projectPolicy,buildContext} from './fleet-knowledge.mjs';
 import {semanticRoute} from './fleet-intelligence.mjs';
 
-const dir=root=>join(process.env.NEXUS_PEERS_DIR||join(root,'secrets'),'fleet-jobs');
+const dir=root=>join(peersFolder(root),'fleet-jobs');
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const stableId=value=>{const h=digest(value);return [h.slice(0,8),h.slice(8,12),h.slice(12,16),h.slice(16,20),h.slice(20,32)].join('-');};
 export const fleetJobId=key=>stableId(['out',key]);

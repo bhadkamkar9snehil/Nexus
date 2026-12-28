@@ -12,6 +12,7 @@ import {binaryTransfer,fileInput} from '../binary-transfer.js';
 import {writeTextFile,editTextFile,appendTextFile} from '../write-text-file.js';
 import {listDirectory,getFileInfo,readMultipleFiles,createDirectory,copyOrMoveFile} from '../file-operations.js';
 import {readImage} from '../file-formats.js';
+import {NOT_ON_MAC} from '../tool-catalog.js';
 import type {ToolRegistry} from '../tool-registry.js';
 import type {ToolInvocation} from '../tool-context.js';
 
@@ -25,6 +26,7 @@ async function find({args,required,addUsage}:ToolInvocation){
   return findFiles({pattern:required('pattern'),drive,kind,limit,pathFilter:args.path_filter===undefined?undefined:required('path_filter'),query:args.query===undefined?undefined:required('query')},addUsage);
 }
 async function map({args,required,addUsage}:ToolInvocation){
+  if(process.platform!=='win32')throw new Error(NOT_ON_MAC.map_files);
   const action=args.action??'build',roots=args.roots??[join(homedir(),'Downloads'),join(homedir(),'Documents')],limitUnits=args.limit_units;
   if(!['build','view','root_plan','serve'].includes(action))throw new Error('Invalid action');
   if(!Array.isArray(roots)||roots.length>5||roots.some(r=>typeof r!=='string'||!/^[A-Za-z]:\\/.test(r)))throw new Error('roots must be absolute Windows paths');

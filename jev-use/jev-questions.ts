@@ -1,4 +1,5 @@
 import {infer,loadVisual,authorizeVisualUpload,boxToPixels,type Question,type Sender} from './visual-intelligence.js';
+import {IMAGE,LIMITS,THRESHOLDS} from './jev-policy.js';
 import {visualProject} from './visual-assets.js';
 
 const record=(v:unknown):v is Record<string,any>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -20,31 +21,32 @@ function criteria(q:Question){
  case 'box': return c===undefined;
  }
 }
+const CRITERIA={choice:'A choice needs criteria as an object of 2 to 64 option ids, each with its description.',score:'A score needs criteria as an array of 2 to 10 level descriptions, from lowest to highest.',
+ noul:'A noul takes no criteria, or an object with a description for "true" and one for "false".',box:'A box takes no criteria.'};
 type BoxTarget={image:number;presence:string};
-function compile(args:Record<string,any>,paths:string[]){
+function compile(args:{state?:unknown;questions?:unknown},imageCount:number){
  const state=args.state??{},questions:Record<string,Question>={},boxes:Record<string,BoxTarget>={};
  if(!record(state)||!structured(state)||!record(args.questions)||!structured(args.questions))throw Error('Supply bounded structured state and questions');
  const entries=Object.entries(args.questions);
- if(!entries.length||entries.length>12)throw Error('Supply 1-12 questions');
+ if(!entries.length)throw Error('Supply at least one question');
  for(const [key,q] of entries){
   if(!id(key)||!record(q)||!['choice','score','noul','box'].includes(q.type))throw Error('Invalid question ID or type');
   if(!(typeof q.instructions==='string'?q.instructions.trim():record(q.instructions)||Array.isArray(q.instructions)))throw Error('Instructions required');
   const question:Question={type:q.type,instructions:q.instructions,...(q.criteria===undefined?{}:{criteria:q.criteria})};
-  if(!criteria(question))throw Error('Invalid question criteria: '+key);
+  if(!criteria(question))throw Error(`Invalid question criteria: ${key}. `+CRITERIA[question.type]);
   if(Object.keys(q).some(k=>!['type','instructions','criteria','image_index'].includes(k)))throw Error('Unknown question field');
   if(q.type==='box'){
    const index=q.image_index,field='image_'+index,presence='nexus_presence_'+key;
-   if(!Number.isInteger(index)||index<0||index>=paths.length||state[field]!=='[[image:'+index+']]')throw Error('Box requires image_index and matching state.image_N reference');
+   if(!Number.isInteger(index)||index<0||index>=imageCount||state[field]!=='[[image:'+index+']]')throw Error('Box requires image_index and matching state.image_N reference');
    if(typeof q.instructions!=='string')throw Error('Box target description must be text');
-   const target='Target in state field '+field+': '+q.instructions;
-   question.instructions=target;
-   questions[presence]={type:'noul',instructions:'Is this target clearly visible exactly once? '+target};
+   question.instructions=IMAGE.locate(q.instructions,field);
+   questions[presence]={type:'noul',instructions:IMAGE.visibleOnce(q.instructions,field)};
    boxes[key]={image:index,presence};
   }else if(q.image_index!==undefined)throw Error('image_index is only for Box');
   questions[key]=question;
  }
- if(Object.keys(questions).length>12)throw Error('Maximum 12 questions including Box presence checks');
- if(Buffer.byteLength(JSON.stringify([state,questions]))>64*1024)throw Error('Structured request exceeds 64 KiB');
+ const stateBytes=Buffer.byteLength(JSON.stringify(state)),largest=Math.max(...Object.values(questions).map(q=>Buffer.byteLength(JSON.stringify(q))));
+ if(stateBytes+largest>LIMITS.stateAndQuestionBytes||Buffer.byteLength(JSON.stringify([state,questions]))>LIMITS.requestBytes)throw Error('Request too large for Jev: shorten the state or ask fewer questions');
  return {state,questions,boxes};
 }
 function distribution(value:unknown,keys:string[]){
@@ -75,21 +77,29 @@ function boxAnswer(a:any,p:any,target:BoxTarget,t:number,images:Awaited<ReturnTy
   verdict:visible?'found':p.noul<=1-t?'not_found':'uncertain',
   box:visible?boxToPixels(a.box,prepared[target.image],images[target.image]):null};
 }
-export async function askJev(args:Record<string,any>,addUsage:(u:unknown)=>void,sender?:Sender){
- if(process.env.NEXUS_SEMANTIC_OUTBOUND!=='1'||args.confirm_upload!==true)throw Error('Jev questions require operator opt-in and explicit task authorization');
- const paths=args.image_paths??[];
- if(!Array.isArray(paths)||paths.length>4||paths.some(p=>typeof p!=='string'||p.length>2000))throw Error('Supply up to four image paths');
- const managed=process.env.NEXUS_FLEET_PROJECT||undefined,project=visualProject(args.project??managed);
- if(managed&&project!==managed)throw Error('Project differs from managed assignment');
- if(paths.length)authorizeVisualUpload(project,args.confirm_upload);
- const t=args.threshold??0.8;
- if(!prob(t)||t<=0.5)throw Error('Threshold must exceed 0.5');
- const {state,questions,boxes}=compile(args,paths);
- const images=await Promise.all(paths.map(p=>loadVisual(p,true)));
- const started=Date.now(),{reply,prepared}=await infer(images,questions,addUsage,sender,state);
+/** The questions about images that are already read, without the checks for files an agent names. */
+export async function askJevImages(images:Awaited<ReturnType<typeof loadVisual>>[],state:Record<string,unknown>,asked:Record<string,unknown>,addUsage:(u:unknown)=>void,t:number=THRESHOLDS.asked,sender?:Sender){
+ return answerAll(compile({state,questions:asked},images.length),images,addUsage,t,sender);
+}
+async function answerAll({state,questions,boxes}:ReturnType<typeof compile>,images:Awaited<ReturnType<typeof loadVisual>>[],addUsage:(u:unknown)=>void,t:number,sender?:Sender){
+ const {reply,prepared}=await infer(images,questions,addUsage,sender,state);
  const answers=Object.fromEntries(Object.entries(questions).filter(([k])=>!k.startsWith('nexus_presence_')).map(([k,q])=>{
   const a=reply.answers[k],target=Object.hasOwn(boxes,k)?boxes[k]:undefined;
   return [k,target?boxAnswer(a,reply.answers[target.presence],target,t,images,prepared):answer(q,a,t)];
  }));
- return {status:'done',model:reply.model,answers,asset_hashes:images.map(i=>i.sha256),decisions:1,elapsed_ms:Date.now()-started,executed:false,limitation:'Independent judgments of supplied evidence; no action, authorization, or free-form text extraction.'};
+ return {model:reply.model,answers};
+}
+export async function askJev(args:Record<string,any>,addUsage:(u:unknown)=>void,sender?:Sender){
+ if(process.env.NEXUS_SEMANTIC_OUTBOUND!=='1'||args.confirm_upload!==true)throw Error('Jev questions require operator opt-in and explicit task authorization');
+ const paths=args.image_paths??[];
+ if(!Array.isArray(paths)||paths.length>LIMITS.images||paths.some(p=>typeof p!=='string'||p.length>2000))throw Error('Supply up to four image paths');
+ const managed=process.env.NEXUS_FLEET_PROJECT||undefined,project=visualProject(args.project??managed);
+ if(managed&&project!==managed)throw Error('Project differs from managed assignment');
+ if(paths.length)authorizeVisualUpload(project,args.confirm_upload);
+ const t=args.threshold??THRESHOLDS.asked;
+ if(!prob(t)||t<=0.5)throw Error('Threshold must exceed 0.5');
+ const compiled=compile(args,paths.length);
+ const images=await Promise.all(paths.map(p=>loadVisual(p,true)));
+ const started=Date.now(),{model,answers}=await answerAll(compiled,images,addUsage,t,sender);
+ return {status:'done',model,answers,asset_hashes:images.map(i=>i.sha256),decisions:1,elapsed_ms:Date.now()-started,executed:false,limitation:'Independent judgments of supplied evidence; no action, authorization, or free-form text extraction.'};
 }

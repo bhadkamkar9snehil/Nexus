@@ -37,6 +37,11 @@ $r.assets=@($r.assets[0])
 $original=$env:GITHUB_TOKEN
 try { Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue; Assert-Throws { Assert-MirrorAccess 'fixture/repo' } 'required protected CI variable' }
 finally { if ($null -ne $original) { $env:GITHUB_TOKEN=$original } else { Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue } }
+# A release with a Mac package has a checksum for each installer, and both are mirrored.
+$mac='Nexus-Harness-Setup-1.25.2-macos-arm64.tar.gz'
+$both=@(Get-ReleaseContracts $tag ($description+[Environment]::NewLine+"- $($mac): SHA256 $('c'*64)"))
+Assert ($both.Count -eq 2 -and $both[1].name -eq $mac -and $both[1].sha256 -eq ('c'*64)) 'Mac package not read from the release note'
+Assert (@(Get-ReleaseContracts $tag $description).Count -eq 1) 'A release without a Mac package must stay valid'
 # Mock remote reads/writes; no live host calls or credentials required.
 $script:fixtureRelease=$r
 $script:tagReads=0
@@ -51,9 +56,9 @@ $root=Split-Path $PSScriptRoot -Parent
 $release=[IO.File]::ReadAllText((Join-Path $root 'Release-CI.ps1'))
 $gate=$release.IndexOf('Assert-MirrorAccess $repo')
 $repair=$release.IndexOf('Sync-GithubRelease $repo $last')
-$allocate=$release.IndexOf('$subjects =')
+$allocate=$release.IndexOf('$version = Get-NextVersion')
 Assert ($gate -ge 0 -and $gate -lt $repair -and $repair -lt $allocate) 'Missing required preflight or retry-before-bump'
-Assert ($release.Contains('Sync-GithubRelease $repo $tag $env:CI_COMMIT_SHA')) 'New release does not require mirror'
+Assert ($release.Contains('Sync-GithubRelease $repo $tag $build')) 'New release does not require mirror'
 $ci=[IO.File]::ReadAllText((Join-Path $root '.gitlab-ci.yml'))
 $release = [regex]::Match($ci, '(?ms)^release:\r?\n.*?(?=^\w[\w-]*:|\z)').Value
 Assert ($release.Contains('$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE =~ /^(web|api)$/ && $NEXUS_PUBLISH_RELEASE == "1"') -and

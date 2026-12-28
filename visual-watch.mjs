@@ -1,14 +1,15 @@
 // Durable visual watches run only in the managed monitor (the single event writer).
+import {secretsFolder} from './data-folder.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
 import { promisify } from 'node:util';
-import {periodic,saveJSON} from './coordination-lock.mjs';
+import {saveJSON,whenChanged} from './coordination-lock.mjs';
 import { emit } from './events.mjs';
 
 const exec=promisify(execFile);
-const folder=root=>join(root,'secrets','visual-watches');
+const folder=root=>join(secretsFolder(root),'visual-watches');
 const validId=id=>typeof id==='string'&&/^[a-z0-9][a-z0-9_-]{15,79}$/.test(id);
 const validateId=id=>{if(!validId(id))throw new Error('Invalid watch ID');return id;};
 const exists=async p=>{try{await stat(p);return true;}catch(e){if(e.code==='ENOENT')return false;throw e;}};
@@ -51,9 +52,11 @@ export async function watchManage(root,args){
   return {status:'done',id,expires_at:config.expires_at,decisions:0};
 }
 export async function runVisualWatches(root,{now=Date.now(),evaluate,emitEvent=emit}={}){
+  let live=false;
   for(const f of await files(root)){
     const c=await read(join(folder(root),f));
     if(!validId(c.id)||c.expires_at<=now||await exists(cancelPath(root,c.id)))continue;
+    live=true;
     const s=await get(statePath(root,c.id),{});
     if((s.next_at??0)>now||(s.calls??0)>=100)continue;
     let stamp='';
@@ -75,6 +78,7 @@ export async function runVisualWatches(root,{now=Date.now(),evaluate,emitEvent=e
       await write(statePath(root,c.id),{...s,calls:(s.calls??0)+1,next_at:now+c.interval_ms,last_error_at:now,error:'Observation failed; check approved source and configuration'});
     }
   }
+  return live;
 }
 export function startVisualWatches(root,{log=()=>{}}={}){
   const evaluate=async args=>{
@@ -85,5 +89,5 @@ export function startVisualWatches(root,{log=()=>{}}={}){
       return JSON.parse(stdout);
     }finally{await rm(p,{force:true});}
   };
-  return periodic(()=>runVisualWatches(root,{evaluate}),2000,()=>log('Visual watch service failed to read state'),2000);
+  return whenChanged(()=>runVisualWatches(root,{evaluate}),{folders:[folder(root)],ms:2000,onError:()=>log('Visual watch service failed to read state'),firstMs:2000});
 }

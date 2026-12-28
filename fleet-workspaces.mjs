@@ -1,4 +1,5 @@
 // Execution-side protection for managed Full fleet runs. No automatic merge, push, removal, or stale-lock expiry.
+import {peersFolder} from './data-folder.mjs';
 import {serialize,saveJSON} from './coordination-lock.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -7,7 +8,7 @@ import {mkdir,readFile,realpath,stat} from 'node:fs/promises';
 import { join, sep, resolve } from 'node:path';
 
 const exec=promisify(execFile);
-const folder=root=>process.env.NEXUS_PEERS_DIR||join(root,'secrets');
+const folder=root=>peersFolder(root);
 const file=root=>join(folder(root),'fleet-workspaces.json');
 const locks=new Map(), live=new Set();
 const occupied=new Set(['preparing','active','attention']);

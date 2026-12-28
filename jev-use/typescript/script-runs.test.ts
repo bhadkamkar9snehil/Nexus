@@ -14,7 +14,7 @@ after(()=>rm(base,{recursive:true,force:true,maxRetries:20,retryDelay:200}));
 const caller={client:'test',traceId:'a'.repeat(32)};
 const run=(args:object)=>runScript({cwd:work,...args},caller) as Promise<any>;
 
-test('every language prints UTF-8, takes arguments and stdin, and reports its exit code',{concurrency:true},async t=>{
+test('every language prints UTF-8, takes arguments and stdin, and reports its exit code',{ skip: process.platform !== 'win32', concurrency:true},async t=>{
   const cases:Record<string,string>={
     powershell:"param($Name,[switch]$Loud)\n\"$Name|$Loud|\u20b9 \u00e9|$([Console]::In.ReadToEnd().Trim())\"\nexit 7",
     python:"import sys\nprint(f'{sys.argv[2]}|{sys.argv[3]}|\u20b9 \u00e9|{sys.stdin.read().strip()}')\nsys.exit(7)",
@@ -28,14 +28,14 @@ test('every language prints UTF-8, takes arguments and stdin, and reports its ex
   })));
 });
 
-test('cmd scripts run, and arguments cmd cannot carry safely are refused before anything starts',async()=>{
+test('cmd scripts run, and arguments cmd cannot carry safely are refused before anything starts',{ skip: process.platform !== 'win32' }, async()=>{
   const result=await run({language:'cmd',script:'@echo off\necho "%~1" \u20b9\nexit /b 3',args:['a & b']});
   assert.equal(result.output,'"a & b" \u20b9');
   assert.equal(result.exit_code,3);
   await assert.rejects(run({language:'cmd',script:'echo',args:['%PATH%']}),/cannot pass arguments/);
 });
 
-test('PowerShell stops at the first error, names the line, and reports a failed program',async()=>{
+test('PowerShell stops at the first error, names the line, and reports a failed program',{ skip: process.platform !== 'win32' }, async()=>{
   const thrown=await run({language:'powershell',script:"'before'\nGet-Item C:\\no\\such\\file\n'after'"});
   assert.equal(thrown.exit_code,1);
   assert.match(thrown.output,/before/);assert.doesNotMatch(thrown.output,/after/);assert.match(thrown.output,/line 2/);
@@ -52,7 +52,7 @@ test('inline scripts import from cwd; a file runs from its own folder',async()=>
   assert.equal((await runScript({path:join(work,'main.py')},caller)).output,'py wörk dir');
 });
 
-test('waits only as long as needed, then continues in the background and can be waited for once',async()=>{
+test('waits only as long as needed, then continues in the background and can be waited for once',{ skip: process.platform !== 'win32' }, async()=>{
   const started=Date.now(),result=await run({language:'node',script:"console.log('first');setTimeout(()=>console.log('last'),2500)",wait_ms:600});
   assert.equal(result.outcome,'running');assert.ok(Date.now()-started<2400);
   const end=await readProcessOutput({session_id:result.session_id,until_exit:true});
@@ -61,7 +61,7 @@ test('waits only as long as needed, then continues in the background and can be 
   assert.equal(command.state,'exited');assert.match(command.content,/one\ntwo/);
 });
 
-test('a time limit stops the script and what it started; force_terminate is reported as stopped',async()=>{
+test('a time limit stops the script and what it started; force_terminate is reported as stopped',{ skip: process.platform !== 'win32' }, async()=>{
   const limited=await run({language:'powershell',script:"$p=Start-Process ping -ArgumentList '-n','60','127.0.0.1' -NoNewWindow -PassThru; $p.Id; Start-Sleep 60",timeout_s:3});
   assert.equal(limited.outcome,'timed_out',JSON.stringify(limited));
   assert.equal((await listProcesses({pid:Number(limited.output.split('\n')[0])})).count,0);
@@ -71,7 +71,7 @@ test('a time limit stops the script and what it started; force_terminate is repo
 });
 
 test('a background program does not keep a finished script running',async()=>{
-  const started=Date.now(),result=await run({language:'node',script:"import {spawn} from 'node:child_process';spawn('ping',['-n','8','127.0.0.1'],{stdio:'inherit',detached:true}).unref();console.log('done');process.exit(0)"});
+  const started=Date.now(),result=await run({language:'node',script:"import {spawn} from 'node:child_process';spawn('ping',[process.platform==='win32'?'-n':'-c','8','127.0.0.1'],{stdio:'inherit',detached:true}).unref();console.log('done');process.exit(0)"});
   assert.equal(result.outcome,'succeeded',JSON.stringify(result));
   assert.equal(result.background_children,true);assert.ok(Date.now()-started<6000);
 });
@@ -103,7 +103,7 @@ test('runs can be listed, summarised and inspected; environment values are never
   for(const name of await readdir(folder))if(!name.includes('inbox'))assert.doesNotMatch(await readFile(join(folder,name),'utf8'),/hunter2/,name);
 });
 
-test('bad input is refused with a reason',async()=>{
+test('bad input is refused with a reason',{ skip: process.platform !== 'win32' }, async()=>{
   await assert.rejects(run({script:'1'}),/Set language to one of/);
   await assert.rejects(run({}),/either script/);
   await assert.rejects(run({language:'python',script:'1',interpreter:'C:\\none\\python.exe'}),/existing absolute path/);

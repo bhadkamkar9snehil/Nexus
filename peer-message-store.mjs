@@ -1,9 +1,10 @@
 // Local coordination storage: #38 identities, #39 mailbox and event journal.
+import {peersFolder} from './data-folder.mjs';
 import {DatabaseSync,backup} from 'node:sqlite';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,statSync,writeFileSync,existsSync,appendFileSync,copyFileSync,readdirSync,openSync,readSync,closeSync,constants} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
-const dir=root=>process.env.NEXUS_PEERS_DIR||join(root,'secrets');
+const dir=root=>peersFolder(root);
 const eventDir=root=>process.env.NEXUS_EVENTS_DIR||dir(root);
 const path=root=>join(dir(root),'peer-messages.sqlite');
 export const sharedEventStore=root=>resolve(eventDir(root))===resolve(dir(root));
@@ -261,7 +262,7 @@ function importLegacyCursors(db,directory){
 }
 export function readEventCursors(root){return use(root,db=>Object.fromEntries(db.prepare('SELECT id,state FROM event_cursors').all().map(r=>[r.id,JSON.parse(r.state)])),{events:true})}
 export function saveEventCursors(root,states){return use(root,db=>transaction(db,()=>{
- const q=db.prepare('INSERT INTO event_cursors(id,state) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state');
+ const q=db.prepare('INSERT INTO event_cursors(id,state) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state WHERE state<>excluded.state');
  for(const [id,state] of Object.entries(states))q.run(id,JSON.stringify(redact(state)));
 }),{events:true})}
 // Session records live in the coordination database; existing host discovery remains a projection.
@@ -408,6 +409,8 @@ export function cancelOutbound(root,id,{now=Date.now()}={}){
   return transition(db,r,r.mode==='modern'?'uncertain':'cancelled',{now,error:r.mode==='modern'?'Retries cancelled; prior delivery not confirmed':'Cancelled before transmission',clear:r.mode!=='modern'});
  }));
 }
+/** Whether a message still waits for its computer to come back. */
+export function outboundWaiting(root){return use(root,db=>Boolean(db.prepare("SELECT 1 FROM outbox WHERE state='queued' LIMIT 1").get()))}
 export function wakeOutbound(root,peer,now=Date.now()){
  return use(root,db=>db.prepare("UPDATE outbox SET next_attempt=? WHERE peer=? AND state='queued' AND next_attempt>? AND (error IS NULL OR error IN ('Peer unreachable','Network response lost','Recovered interrupted delivery'))").run(now,peer,now).changes);
 }

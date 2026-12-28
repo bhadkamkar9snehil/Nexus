@@ -1,6 +1,7 @@
 // Peer-to-peer connections between Nexus installations: no hub. Each side keeps the other's token and a per-peer
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
-import {periodic} from './coordination-lock.mjs';
+import {peersFolder} from './data-folder.mjs';
+import {whenChanged} from './coordination-lock.mjs';
 import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
@@ -16,7 +17,7 @@ import {resolveMention} from './fleet-mentions.mjs';
 const kinds = ['mail', 'chat'];
 const maxBody = 128 * 1024;
 const DEFAULT_MAILBOX_SETTINGS = { retentionDays: 30, maxMessages: 200 };
-const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
+const folder = (root) => peersFolder(root);
 const file = (root, name) => join(folder(root), name);
 
 async function load(root) {
@@ -30,7 +31,7 @@ const clean = ({ name, url, enabled, allow, outbound, own, responder }) => ({ na
 
 /** The name this installation introduces itself with: the computer name unless `self` is set in peers.json. */
 export async function selfName(root) {
-  return String((await load(root)).self || hostname()).toLowerCase().replace(/[^\w.-]/g, '-').slice(0, 40);
+  return String((await load(root)).self || hostname().replace(/\.local$/i, '')).toLowerCase().replace(/[^\w.-]/g, '-').slice(0, 40);
 }
 
 export async function listPeers(root) { return (await load(root)).peers.map(clean); }
@@ -318,8 +319,9 @@ export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={})
  }));
 }
 export function startOutbox(root,{log=()=>{}}={}){
- const stop=periodic(()=>tickOutbox(root),2000,e=>log('Peer outbox: '+(e?.code??e?.name??'error')));
- const receipts=periodic(()=>tickProcessingReceipts(root,{log}),10000,e=>log('Receipt poll: '+(e?.code??e?.name??'error')));
+ const folders=[peersFolder(root)];
+ const stop=whenChanged(()=>tickOutbox(root),{folders,ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
+ const receipts=whenChanged(()=>tickProcessingReceipts(root,{log}),{folders,ms:10000,onError:e=>log('Receipt poll: '+(e?.code??e?.name??'error'))});
  return()=>{stop();receipts()};
 }
 

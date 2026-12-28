@@ -2,6 +2,7 @@
 // Own devices: Tailscale already authenticates every packet on the tailnet and knows which account owns each device, so a
 // computer that contacts /peer/hello from a tailnet address owned by the same account is trusted and paired in one exchange.
 // Others (teammates, non-Tailscale LAN): one device shows a short-lived one-time code, the other enters it (AnyDesk style).
+import {peersFolder} from './data-folder.mjs';
 import {periodic} from './coordination-lock.mjs';
 import { execFile } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -10,11 +11,11 @@ import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { addPeer, listPeers, removePeer, selfName, setPeer, updateRoutes } from './peers.mjs';
 import { cleanAddresses } from './peer-routes.mjs';
-import {wakeOutbound} from './peer-message-store.mjs';
+import {outboundWaiting,wakeOutbound} from './peer-message-store.mjs';
 import { isRelayAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 
 export const PEER_PORT = Number(process.env.NEXUS_WEBHOOK_PORT || 8770);
-const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
+const folder = (root) => peersFolder(root);
 const codesFile = (root) => join(folder(root), 'pairing-codes.json');
 const CODE_TTL_MS = 10 * 60_000;
 
@@ -51,7 +52,8 @@ export async function tailnet(run = runTailscale) {
 
 // ---- Addresses of this computer ------------------------------------------------------------------------------------
 export async function localAddresses(run = runTailscale) {
-  const lan = Object.values(networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
+  // A Mac answers other computers on its Tailscale address only (webhook.mjs), so it offers no other one.
+  const lan = process.platform === 'darwin' ? [] : Object.values(networkInterfaces()).flat().filter(i => i && i.family === 'IPv4' && !i.internal).map(i => i.address);
   const ts = (await tailnet(run))?.self.ip;
   return [...new Set([...(ts ? [ts] : []), ...lan])].map(ip => `http://${ip}:${PEER_PORT}`);
 }
@@ -74,8 +76,8 @@ export async function discoverAndPair(root, { run = runTailscale, fetcher = fetc
   if (!net) return [];
   const paired = [];
   const known = await listPeers(root);
-  // Nexus runs on Windows only; phones, Linux boxes and sleeping computers are skipped.
-  for (const device of net.devices.filter(d => d.mine && d.online && d.ip && d.os === 'windows')) {
+  // Nexus runs on Windows and macOS; phones, Linux boxes and sleeping computers are skipped.
+  for (const device of net.devices.filter(d => d.mine && d.online && d.ip && ['windows', 'macOS'].includes(d.os))) {
     const url = `http://${device.ip}:${PEER_PORT}`;
     const existing = known.find(p => p.url === url && p.paired);
     if (existing) {
@@ -99,10 +101,17 @@ export async function discoverAndPair(root, { run = runTailscale, fetcher = fetc
   return paired;
 }
 
-/** Background loop for the monitor host. */
+const interfaces = () => Object.entries(networkInterfaces()).flatMap(([name, list]) => list.filter(i => !i.internal && !/^fe80/.test(i.address)).map(i => name + i.address)).sort().join();
+const QUIET_MS = 5 * 60_000;
+/** Background loop for the monitor host. Every look starts the Tailscale program, so while the network stays the same, every own computer
+ * is paired and no message waits for one to come back, it looks only every five minutes. */
 export function startPeerDiscovery(root, { intervalMs = 30_000, log = () => {} } = {}) {
-  let online=new Set();
-  return periodic(async()=>{const next=new Set();await discoverAndPair(root,{log,onOnline:name=>{next.add(name);if(!online.has(name))wakeOutbound(root,name);}});online=next;},intervalMs,e=>log('Peer discovery: '+e.message),4000);
+  let online=new Set(),network,lookedAt=0;
+  return periodic(async()=>{
+    const now=interfaces();
+    if(now===network&&online.size&&Date.now()-lookedAt<QUIET_MS&&!outboundWaiting(root))return;
+    network=now;lookedAt=Date.now();
+    const next=new Set();await discoverAndPair(root,{log,onOnline:name=>{next.add(name);if(!online.has(name))wakeOutbound(root,name);}});online=next;},intervalMs,e=>log('Peer discovery: '+e.message),4000);
 }
 
 // ---- One-time pairing codes (teammates, devices outside the tailnet) --------------------------------------------------
@@ -110,12 +119,14 @@ const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 /** Creates a single-use code valid for ten minutes. It carries this computer's name and addresses, so entering it is enough. */
 export async function createPairingCode(root, run = runTailscale, autoReply) {
+  const addresses = [...await localAddresses(run), ...[await relayAddress(root)].filter(Boolean)];
+  if (!addresses.length) throw new Error('This computer has no address to pair with. Start Tailscale and try again.');
   const secret = randomBytes(9).toString('base64url');
   const codes = (await readCodes(root)).filter(c => c.expires > Date.now());
   codes.push({ secret, expires: Date.now() + CODE_TTL_MS, autoReply });
   await mkdir(folder(root), { recursive: true });
   await writeFile(codesFile(root), JSON.stringify(codes));
-  return { code: 'nexus-' + b64({ n: await selfName(root), a: [...await localAddresses(run), ...[await relayAddress(root)].filter(Boolean)], s: secret }), expiresInMinutes: CODE_TTL_MS / 60000 };
+  return { code: 'nexus-' + b64({ n: await selfName(root), a: addresses, s: secret }), expiresInMinutes: CODE_TTL_MS / 60000 };
 }
 async function readCodes(root) { try { return JSON.parse(await readFile(codesFile(root), 'utf8')); } catch { return []; } }
 

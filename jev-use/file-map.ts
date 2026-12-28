@@ -8,6 +8,7 @@ import { inflateRawSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { join, extname } from 'node:path';
 import { choice } from '@typesafe-ai/sdk';
+import { FILING, LIMITS } from './jev-policy.js';
 import { jevClient } from './key-routing.js';
 import { startUffs, uffsExecutable, usesEverything } from './find-files.js';
 import { everything, everythingPaths, folderFilter, scanFolder } from './everything.js';
@@ -125,21 +126,21 @@ function sample(path: string, size: number): string {
 }
 
 async function classify(units: Unit[], projects: Record<string, string>, samples: Map<string, string[]>, log: (s: string) => void, addUsage: (u: unknown) => void) {
-  const client = jevClient({ timeout: 60_000, retry: { maxRetries: 2 }, logLevel: 'off' });
+  const client = jevClient(LIMITS.bulkMs);
   const out = new Map<string, Verdict>();
   const BATCH = 10, PAR = 4;
   const batches: Unit[][] = []; for (let i = 0; i < units.length; i += BATCH) batches.push(units.slice(i, i + BATCH));
   let next = 0, done = 0;
-  const describe = (u: Unit, i: number) => u.loose
-    ? { id: 'q' + i, file: u.unit, mb: +(u.bytes / 2 ** 20).toFixed(1), content: samples.get(u.unit)?.[0] ?? '' }
-    : { id: 'q' + i, folder: u.unit, files: u.n, gb: +(u.bytes / 2 ** 30).toFixed(2), exts: u.ext, names: u.files, content: samples.get(u.unit) ?? [] };
+  const describe = (u: Unit) => u.loose
+    ? { file: u.unit, mb: +(u.bytes / 2 ** 20).toFixed(1), content: samples.get(u.unit)?.[0] ?? '' }
+    : { folder: u.unit, files: u.n, gb: +(u.bytes / 2 ** 30).toFixed(2), exts: u.ext, names: u.files, content: samples.get(u.unit) ?? [] };
   await Promise.all(Array.from({ length: PAR }, async () => {
     while (next < batches.length) {
       const b = batches[next++];
       const questions: Record<string, ReturnType<typeof choice>> = {};
-      b.forEach((u, i) => { questions['q' + i] = choice(`Which project does item "q${i}" (${u.unit.split('\\').pop()}) belong to? XStudio is a platform used by many projects: pick the client/project the material serves, and use XStudio-Platform only for the platform's own files. Judge by name, extension and content samples of that item only.`, projects); });
+      b.forEach((u, i) => { questions['q' + i] = choice(FILING.project('items.q' + i), projects); });
       try {
-        const r = await client.systemOne({ state: { items: JSON.stringify(b.map(describe)) }, questions });
+        const r = await client.systemOne({ state: { items: Object.fromEntries(b.map((u, i) => ['q' + i, describe(u)])) }, questions });
         addUsage(r.usage);
         b.forEach((u, i) => { const a = r.answers['q' + i]; out.set(u.unit, a.type === 'choice' ? { project: a.choice, confidence: a.confidence } : { project: 'Review', confidence: 0 }); });
       } catch { b.forEach(u => out.set(u.unit, { project: 'Review', confidence: 0 })); }
@@ -285,7 +286,7 @@ export async function rootPlan(opts: { roots: string[]; outDir: string; limit?: 
   choices['NEW'] = 'No existing folder fits; needs a new project folder';
   choices['LEAVE'] = 'Not project material (installer, temp, generic); leave in place or discard later';
   const todo = opts.limit ? loose.slice(0, opts.limit) : loose;
-  const client = jevClient({ timeout: 60_000, retry: { maxRetries: 2 }, logLevel: 'off' });
+  const client = jevClient(LIMITS.bulkMs);
   const out: { path: string; size: number; dest: string; confidence: number }[] = [];
   const BATCH = 5, PAR = 4; let next = 0;
   const batches: typeof todo[] = []; for (let i = 0; i < todo.length; i += BATCH) batches.push(todo.slice(i, i + BATCH));
@@ -293,9 +294,9 @@ export async function rootPlan(opts: { roots: string[]; outDir: string; limit?: 
     while (next < batches.length) {
       const b = batches[next++];
       const questions: Record<string, ReturnType<typeof choice>> = {};
-      b.forEach((f, i) => { questions['q' + i] = choice(`Which existing project folder should file "${f.path.split('\\').pop()}" (item q${i}) be filed in? Judge by its name, type and content excerpt only.`, choices); });
+      b.forEach((f, i) => { questions['q' + i] = choice(FILING.folder('files.q' + i), choices); });
       try {
-        const r = await client.systemOne({ state: { files: JSON.stringify(b.map((f, i) => ({ id: 'q' + i, name: f.path.split('\\').pop(), mb: +(f.size / 2 ** 20).toFixed(1), content: sample(f.path, f.size) }))) }, questions });
+        const r = await client.systemOne({ state: { files: Object.fromEntries(b.map((f, i) => ['q' + i, { name: f.path.split('\\').pop(), mb: +(f.size / 2 ** 20).toFixed(1), content: sample(f.path, f.size) }])) }, questions });
         addUsage(r.usage);
         b.forEach((f, i) => { const a = r.answers['q' + i]; out.push({ path: f.path, size: f.size, dest: a.type === 'choice' ? a.choice : 'LEAVE', confidence: a.type === 'choice' ? a.confidence : 0 }); });
       } catch { b.forEach(f => out.push({ path: f.path, size: f.size, dest: 'LEAVE', confidence: 0 })); }

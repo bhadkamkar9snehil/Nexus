@@ -1,5 +1,7 @@
-import { choice, noul, TypeSafeClient } from '@typesafe-ai/sdk';
+import { choice, TypeSafeClient } from '@typesafe-ai/sdk';
 
+import type { JevClient } from '../key-routing.js';
+import { ACTION, JEV_MODEL } from '../jev-policy.js';
 import {
   chooseMock,
   type BrowserSnapshot,
@@ -16,40 +18,27 @@ import {
   type HistoryEntry,
 } from './tasks.js';
 
-type TypeSafeClientLike = Pick<TypeSafeClient, 'systemOne'>;
+type TypeSafeClientLike = JevClient;
 
 export type ProviderChoice = Readonly<{
   selectedId: string;
   confidence: number;
   probabilities: Readonly<Record<string, number>>;
-  model?: string; fit?: number;
-  usage?: { input_tokens: number; output_tokens: number };
+  model?: string;
+  usage?: { input_tokens: number | null; output_tokens: number | null };
 }>;
-
-function readFit(question:string|undefined,answer:unknown):{fit?:number}{
-  if(!question)return {};
-  const a=answer as {type?:string;noul?:number}|undefined;
-  const p=a?.noul;
-  if(a?.type!=='noul'||typeof p!=='number'||!Number.isFinite(p)||p<0||p>1)throw Error('Invalid relevance probability');
-  return {fit:p};
-}
 
 export async function chooseBoundedWithTypeSafe(
   client: TypeSafeClientLike,
   goal: string,
   observation: Readonly<Record<string, unknown>>,
-  criteria: Readonly<Record<string, string>>, fitQuestion?: string
+  criteria: Readonly<Record<string, string>>
 ): Promise<ProviderChoice> {
   const response = await client.systemOne({
-    state: {
-      observation: JSON.stringify(observation),
-    },
-    questions: {
-      candidate: choice(goal, { ...criteria }), ...(fitQuestion?{fits:noul(fitQuestion)}:{})
-    },
+    state: { goal, ...observation } as Record<string, any>,
+    questions: { candidate: choice(ACTION.question, { ...criteria }) },
   });
   const answer = response.answers.candidate;
-  const fit=readFit(fitQuestion,response.answers.fits);
   if (answer.type !== 'choice') throw new Error('Jev returned the wrong answer type');
   if (!Object.hasOwn(criteria, answer.choice)) {
     throw new Error(`Jev selected unknown candidate: ${answer.choice}`);
@@ -73,7 +62,7 @@ export async function chooseBoundedWithTypeSafe(
     selectedId: answer.choice,
     confidence: answer.confidence,
     probabilities: Object.freeze(probabilities),
-    usage: response.usage,...fit,
+    usage: response.usage,
     ...(model ? { model } : {}),
   });
 }
@@ -207,7 +196,7 @@ export function chooseLiveForTask(
   candidates: Candidate[],
   history: readonly HistoryEntry[]
 ) {
-  return chooseForTask(new TypeSafeClient(), task, sources, candidates, history);
+  return chooseForTask(new TypeSafeClient({ defaultModel: JEV_MODEL }), task, sources, candidates, history);
 }
 
 /**

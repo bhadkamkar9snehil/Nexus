@@ -2,13 +2,14 @@
 // so no inbound port, VPN or per-user Cloudflare account is needed. Everything is sealed with AES-256-GCM; the key is part
 // of the peer address (shared inside the pairing code) and is never sent to the relay.
 //   node relay-client.mjs setup https://nexus-relay.<subdomain>.workers.dev
+import {peersFolder} from './data-folder.mjs';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 
-const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
+const folder = (root) => peersFolder(root);
 const ADDRESS = /^(https?:\/\/[^\s#]+?\/box\/[0-9a-f]{64})\/k\/([\w-]{43})$/;
 const TOOLS = '/peer/tools';
 const PATHS = new Set(['/peer/message', '/peer/pair','/peer/fleet','/peer/agent-message', TOOLS]);

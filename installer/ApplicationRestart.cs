@@ -83,13 +83,13 @@ internal static class ApplicationRestart
 
         async Task<(int Exit, JsonNode? Response)> InvokeAsync(bool foreground)
         {
-            var info = new ProcessStartInfo(driver, "call hotkey")
+            var info = new ProcessStartInfo(driver, "call press_key")
                 { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
             using var child = Process.Start(info)!;
             var output = child.StandardOutput.ReadToEndAsync();
             var problems = child.StandardError.ReadToEndAsync();
             var request = new Dictionary<string, object> { ["pid"] = target.Id, ["window_id"] = target.MainWindowHandle.ToInt64(),
-                ["keys"] = new[] { "ctrl", "q" }, ["session"] = $"nexus-restart-{id:D}" };
+                ["key"] = "q", ["modifiers"] = new[] { "ctrl" }, ["session"] = $"nexus-restart-{id:D}" };
             if (foreground) request["delivery_mode"] = "foreground";
             await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request));
             child.StandardInput.Close();

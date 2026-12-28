@@ -14,7 +14,7 @@ test('restart requires an explicitly confirmed, observed process identity', asyn
   await assert.rejects(restartStatus('../other'), /Invalid restart id/);
 });
 
-test('stale supervisor state is reported as unknown', async () => {
+test('stale supervisor state is reported as unknown', { skip: process.platform !== 'win32' }, async () => {
   const old = process.env.LOCALAPPDATA;
   const root = await mkdtemp(join(tmpdir(), 'nexus-restart-status-'));
   const id = '01234567-89ab-cdef-0123-456789abcdef';

@@ -10,7 +10,7 @@ export function fileRoots(envName:string) {
 }
 /** Folders that are huge or generated. Searches skip them by default; they are not secret. */
 export const noisyPath=(path:string)=>/(^|[\\/])(?:\.git|ChromeProfile|EdgeProfile|node_modules|\.nexus-transfer-[^\\/]*)(?:[\\/]|$)/i.test(path);
-/** The owner's own agents reach every file their Windows account can (owner direction 2026-12-27). Configured roots still narrow
+/** The owner's own agents reach every file their user account can (owner direction 2026-12-27). Configured roots still narrow
  * access. Managed fleet assignments and auto-replies can be started by a teammate, so they keep the default folders. */
 export function fullAccess(envName='NEXUS_READ_ROOTS') {
   const {NEXUS_FILE_ACCESS,NEXUS_FLEET_AGENT,NEXUS_RESPONDER}=process.env;

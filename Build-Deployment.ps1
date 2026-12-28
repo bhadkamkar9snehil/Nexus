@@ -1,8 +1,9 @@
-param([string]$Version = 'dev', [string]$SourceRef = 'HEAD', [switch]$Installer, [switch]$InstallerOnly)
+param([string]$Version = 'dev', [string]$SourceRef = 'HEAD', [switch]$Installer, [switch]$InstallerOnly, [switch]$Mac)
 $ErrorActionPreference = 'Stop'
 if ($InstallerOnly -and -not $Installer) { throw 'InstallerOnly requires Installer.' }
 . (Join-Path $PSScriptRoot 'Node-Modules.ps1')
 . (Join-Path $PSScriptRoot 'Build-Steps.ps1')
+. (Join-Path $PSScriptRoot 'Cua-Driver.ps1')
 
 # The payload ships the packed libraries in place of the build's packages.
 function Use-PackedModules([string]$stage) {
@@ -62,38 +63,20 @@ $assets = @(
     Start-BuildStep 'Compiled MCP server' 'node.exe' @((Join-Path $stage 'jev-use\build-server.mjs'))
     Start-BuildStep 'Packed libraries' 'node.exe' @((Join-Path $stage 'jev-use\pack-modules.mjs'))
 )
-# The Windows CI baseline is also the redistributable Node runtime.
-$nodeVersion = 'v22.22.0'
-$nodeAsset = "node-$nodeVersion-win-x64.zip"
-# Download once and keep the verified archive; the checksum is re-checked on every use.
 $cache = Join-Path $env:LOCALAPPDATA 'NexusBuildCache'
 New-Item -ItemType Directory -Path $cache -Force | Out-Null
-$nodeZip = Join-Path $cache $nodeAsset
-$expectedFile = Join-Path $cache "$nodeAsset.sha256"
-if (-not (Test-Path -LiteralPath $nodeZip) -or -not (Test-Path -LiteralPath $expectedFile)) {
-    Invoke-WebRequest "https://nodejs.org/dist/$nodeVersion/$nodeAsset" -UseBasicParsing -OutFile $nodeZip
-    $sums = (Invoke-WebRequest "https://nodejs.org/dist/$nodeVersion/SHASUMS256.txt" -UseBasicParsing).Content
-    Set-Content -LiteralPath $expectedFile -Value ((($sums -split "`n" | Where-Object { $_.Trim().EndsWith(" $nodeAsset") }) -split '\s+')[0]) -Encoding ASCII
-}
-$expected = (Get-Content -LiteralPath $expectedFile -Raw).Trim()
-if (-not $expected -or (Get-FileHash -LiteralPath $nodeZip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { Remove-Item -LiteralPath $nodeZip, $expectedFile -Force; throw 'Node checksum mismatch.' }
-$nodeArchive = [IO.Compression.ZipFile]::OpenRead($nodeZip)
-try {
-    $entryRoot = "node-$nodeVersion-win-x64"
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($nodeArchive.GetEntry("$entryRoot/node.exe"), (Join-Path $runtime 'node.exe'))
-    [IO.Compression.ZipFileExtensions]::ExtractToFile($nodeArchive.GetEntry("$entryRoot/LICENSE"), (Join-Path $runtime 'NODE-LICENSE'))
-} finally { $nodeArchive.Dispose() }
-Copy-Licence 'https://raw.githubusercontent.com/skyllc-ai/UltraFastFileSearch/v0.6.47/LICENSES/MPL-2.0.txt' 'UFFS-MPL-2.0-v0.6.47.txt' $cache (Join-Path $runtime 'UFFS-MPL-2.0.txt')
-Copy-Licence 'https://raw.githubusercontent.com/BurntSushi/ripgrep/15.1.0/LICENSE-MIT' 'RIPGREP-LICENSE-MIT-15.1.0' $cache (Join-Path $runtime 'RIPGREP-LICENSE-MIT')
-$driver = (Get-Command cua-driver -ErrorAction Stop).Source
-foreach ($path in @($driver, (Join-Path (Split-Path $driver) 'cua-driver-uia.exe'))) {
-    if (Test-Path -LiteralPath $path) { [IO.File]::Copy($path, (Join-Path $runtime (Split-Path $path -Leaf))) }
-}
-foreach ($name in 'uffs','uffsd','uffs-broker','rg') {
-    $alias = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links\$name.exe"
-    $path = if (Test-Path -LiteralPath $alias) { $alias } else { (Get-Command $name -ErrorAction Stop).Source }
-    [IO.File]::Copy($path, (Join-Path $runtime "$name.exe"))
-}
+$node = Get-Runtime $stage 'node'; $search = Get-Runtime $stage 'uffs'; $grep = Get-Runtime $stage 'ripgrep'
+$nodeDir = Install-Runtime $node 'node.exe'
+[IO.File]::Copy((Join-Path $nodeDir 'node.exe'), (Join-Path $runtime 'node.exe'))
+[IO.File]::Copy((Join-Path $nodeDir 'LICENSE'), (Join-Path $runtime 'NODE-LICENSE'))
+$grepDir = Install-Runtime $grep 'rg.exe'
+[IO.File]::Copy((Join-Path $grepDir 'rg.exe'), (Join-Path $runtime 'rg.exe'))
+[IO.File]::Copy((Join-Path $grepDir 'LICENSE-MIT'), (Join-Path $runtime 'RIPGREP-LICENSE-MIT'))
+$searchDir = Install-Runtime $search 'uffs.exe'
+foreach ($name in 'uffs','uffsd','uffs-broker') { [IO.File]::Copy((Join-Path $searchDir "$name.exe"), (Join-Path $runtime "$name.exe")) }
+Copy-Licence "https://raw.githubusercontent.com/skyllc-ai/UltraFastFileSearch/v$($search.version)/LICENSES/MPL-2.0.txt" "UFFS-MPL-2.0-v$($search.version).txt" $cache (Join-Path $runtime 'UFFS-MPL-2.0.txt')
+$driverDir = Install-CuaDriver $stage
+foreach ($name in 'cua-driver.exe','cua-driver-uia.exe') { [IO.File]::Copy((Join-Path $driverDir $name), (Join-Path $runtime $name)) }
 $lock = (Get-FileHash -LiteralPath (Join-Path $stage 'jev-use\package-lock.json') -Algorithm SHA256).Hash
 Set-Content -LiteralPath (Join-Path $stage '.bundled-lock.sha256') -Value $lock -Encoding ASCII
 Set-Content -LiteralPath (Join-Path $stage 'VERSION') -Value $Version -Encoding ASCII
@@ -136,6 +119,12 @@ if (-not $InstallerOnly) {
     Write-Host ('Deployment ZIP: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
 }
 if ($Installer) { Build-Installer $stage $outputDir $Version }
+if ($Mac) {
+    $phase.Restart()
+    & node (Join-Path $PSScriptRoot 'tools\build-mac.mjs') $Version --ref $SourceRef --stage $stage --out $outputDir
+    if ($LASTEXITCODE -ne 0) { throw 'Mac package build failed.' }
+    Write-Host ('Mac package: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
+}
 Write-Host ('Build total: {0:N1}s' -f $total.Elapsed.TotalSeconds)
 } finally {
     # Unlink the shared packages first, so that deleting the stage cannot reach them.

@@ -1,3 +1,5 @@
+import { watchFolder } from '../coordination-lock.mjs';
+import { peersFolder } from '../data-folder.mjs';
 import { userInfo } from 'node:os';
 import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import * as z from 'zod';
@@ -8,10 +10,11 @@ import { EventError, subscribe, unsubscribe } from '../events-webhooks.mjs';
 //   poll    events/poll        stateless, cursor in every response
 //   push    events/stream      a long-lived request on the stdio connection; notifications/events/* until cancelled
 //   webhook events/subscribe   https callback, Standard Webhooks signatures; delivered by the monitor host
-// The principal for webhook subscriptions is the Windows user that owns this server process (a stdio server is launched
+// The principal for webhook subscriptions is the user account that owns this server process (a stdio server is launched
 // by that user's agent host); the subscription key (principal, url, name, arguments) isolates principals as the spec requires.
 export const EVENTS_EXTENSION_ID = 'io.modelcontextprotocol/events';
 const NOT_FOUND = -32023;
+const PRINCIPAL = process.platform === 'win32' ? 'windows:' : 'mac:';
 const POLL_MS = 5000, DEFAULT_MAX = 50, MAX_EVENTS = 200, DEFAULT_HEARTBEAT = 30_000;
 const SUB = 'io.modelcontextprotocol/subscriptionId';
 
@@ -68,11 +71,17 @@ const UnsubscribeParams = z.object({ name: z.string(), arguments: Args, delivery
 const anyResult = z.object({}).passthrough();
 
 const invalid = (reason: string) => new ProtocolError(-32602, 'InvalidParams', { reason });
-const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => {
-  const t = setTimeout(done, ms);
-  signal.addEventListener('abort', done, { once: true });
-  function done() { clearTimeout(t); signal.removeEventListener('abort', done); resolve(); }
-});
+/** Waits until something is written to the event store, or until `ms` have passed. A write between two waits is not missed. */
+function storeChanges(root: string, signal: AbortSignal) {
+  let dirty = false, wake: (() => void) | undefined;
+  const unwatch = watchFolder(process.env.NEXUS_EVENTS_DIR || peersFolder(root), () => { dirty = true; wake?.(); });
+  signal.addEventListener('abort', () => { unwatch?.(); wake?.(); }, { once: true });
+  return (ms: number) => new Promise<void>(resolve => {
+    const done = () => { clearTimeout(timer); wake = undefined; dirty = false; resolve(); };
+    const timer = setTimeout(done, dirty || signal.aborted ? 0 : unwatch ? ms : 300);
+    wake = done;
+  });
+}
 
 /** Validates the event name, its arguments and the cursor. */
 function prepare(params: { name: string; arguments?: Record<string, unknown>; cursor?: string | null }) {
@@ -133,6 +142,7 @@ export function attachEvents(server: Server, root: string) {
     if (afterSeq !== undefined && afterSeq + 1 < start.first) position = start.first - 1;
     const floor = params.maxAgeMs === undefined || afterSeq === undefined ? 0 : Date.now() - params.maxAgeMs;
     let lastSent = Date.now();
+    const changed = storeChanges(root, signal);
     while (!signal.aborted) {
       const { head, first, rows } = await readEvents(root, { name: params.name, afterSeq: position, match });
       if (position + 1 < first) { // retention gap mid-stream: a fresh active with truncated, then carry on
@@ -146,7 +156,7 @@ export function attachEvents(server: Server, root: string) {
       }
       position = Math.max(position, head);
       if (Date.now() - lastSent >= heartbeatMs) { await send('notifications/events/heartbeat', { cursor: cursorOf(position) }); lastSent = Date.now(); }
-      await sleep(300, signal);
+      await changed(Math.max(50, lastSent + heartbeatMs - Date.now()));
     }
     return {};
   });
@@ -156,13 +166,13 @@ export function attachEvents(server: Server, root: string) {
     const { args } = prepare(params);
     const { head, first } = await readEvents(root, { name: params.name, afterSeq: Number.MAX_SAFE_INTEGER });
     try {
-      return await subscribe(root, { principal: 'windows:' + userInfo().username.toLowerCase(), name: params.name, args, url: params.delivery.url, secret: params.delivery.secret,
+      return await subscribe(root, { principal: PRINCIPAL + userInfo().username.toLowerCase(), name: params.name, args, url: params.delivery.url, secret: params.delivery.secret,
         ttlMs: params.ttlMs, cursor: params.cursor, maxAgeMs: params.maxAgeMs, head, first });
     } catch (error) { throw asProtocolError(error); }
   });
   server.setRequestHandler('events/unsubscribe', { params: UnsubscribeParams, result: anyResult }, async (params) => {
     const { args } = prepare(params);
-    try { await unsubscribe(root, { principal: 'windows:' + userInfo().username.toLowerCase(), name: params.name, args, url: params.delivery.url }); } catch (error) { throw asProtocolError(error); }
+    try { await unsubscribe(root, { principal: PRINCIPAL + userInfo().username.toLowerCase(), name: params.name, args, url: params.delivery.url }); } catch (error) { throw asProtocolError(error); }
     return {};
   });
 }

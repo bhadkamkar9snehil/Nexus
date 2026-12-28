@@ -1,5 +1,6 @@
 // Durable targeted owner chat batches. No provider or Hermes dependency. Single managed monitor.
-import { serialize } from './coordination-lock.mjs';
+import {peersFolder} from './data-folder.mjs';
+import { serialize, whenChanged } from './coordination-lock.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,existsSync} from 'node:fs';
 import {join} from 'node:path';
@@ -7,7 +8,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {loadFleet,publicFleet,routeFleet} from './fleet.mjs';
 import {outboundStatus} from './peer-message-store.mjs';
 import {getPeer,readMailbox,markRead,sendMessage} from './peers.mjs';
-const dir=root=>process.env.NEXUS_PEERS_DIR||join(root,'secrets');
+const dir=root=>peersFolder(root);
 const file=root=>join(dir(root),'fleet-chat.sqlite');
 const hash=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const locks=new Map();
@@ -116,6 +117,6 @@ export async function tickChat(root,{now=Date.now(),responder,execute,send=sendM
 export function startChat(root,{execute,loadResponder,log=()=>{}}={}){
  recoverChat(root);let outstanding=0;
  const tick=()=>{if(outstanding>=4)return;outstanding++;void loadResponder(root).then(responder=>tickChat(root,{responder,execute})).catch(e=>log('Fleet chat: '+e.message)).finally(()=>outstanding--)};
- const timer=setInterval(tick,3000);timer.unref();tick();return()=>clearInterval(timer);
+ return whenChanged(tick,{folders:[dir(root)],ms:3000,onError:e=>log('Fleet chat: '+e.message)});
 }
 import { richReplyGuidance } from './fleet-wire.mjs';

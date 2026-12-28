@@ -85,7 +85,7 @@ const virtual = {
 const store = join(out, '.packed');
 await build({
   entryPoints: Object.fromEntries(packed.map(name => [id(name), 'entry:' + name])), outdir: store, outExtension: { '.js': '.mjs' }, bundle: true, splitting: true,
-  format: 'esm', platform: 'node', target: 'node22', minify: true, keepNames: true, legalComments: 'none', logLevel: 'error', plugins: [virtual],
+  format: 'esm', platform: 'node', target: 'node' + process.versions.node, minify: true, keepNames: true, legalComments: 'none', logLevel: 'error', plugins: [virtual],
   banner: { js: "import{createRequire as __cr}from'node:module';import{fileURLToPath as __f}from'node:url';const require=__cr(import.meta.url),__filename=__f(import.meta.url),__dirname=__f(new URL('.',import.meta.url));" },
 });
 for (const name of new Set(packed.map(packageOf))) {

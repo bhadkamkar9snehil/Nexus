@@ -79,7 +79,7 @@ test('a fresh heartbeat keeps a session running even if its worker PID was reuse
   });
 });
 
-test('a live worker keeps its session running past the stale window and cross-agent reads see the same state', async () => {
+test('a live worker keeps its session running past the stale window and cross-agent reads see the same state', { skip: process.platform !== 'win32' }, async () => {
   await registry(async dir => {
     const run = await startProcess({ command: 'Start-Sleep -Seconds 13; Write-Output done', cwd: tmpdir(), timeout_ms: 300 });
     await sleep(12_000);

@@ -1,0 +1,9 @@
+export type JevVersions={current?:string;versions:Record<string,{first_seen:string;checked_at?:string;accuracy?:number;[key:string]:unknown}>};
+export function versionFile(root:string):string;
+export function readVersions(root:string):JevVersions;
+export function writeVersions(root:string,value:JevVersions):void;
+export function noteVersion(root:string,model:unknown):boolean;
+export type VersionQuality={at:string;cases:number;correct:number;confident_mistakes:number;errors:number};
+export function worse(quality:VersionQuality,before:VersionQuality|undefined):string|undefined;
+export function checkNewVersion(root:string,deps:{measure:(version:string)=>Promise<VersionQuality>;peers:(root:string)=>Promise<string[]>;call:(root:string,peer:string,body:unknown)=>Promise<any>;notify:(title:string,body:string,view?:string)=>void}):Promise<boolean>;
+export function startVersionCheck(root:string,options?:{log?:(text:string)=>void}):Promise<()=>void>;

@@ -74,7 +74,8 @@ test('hello is refused for devices of another account, without Tailscale, and fo
 
 test('a pairing code pairs two computers once and carries the addresses', async () => {
   const teammate = await install('dhaval-pc'), mine = await install('laptop');
-  const run = (async () => null) as never; // no Tailscale: LAN addresses only
+  if (process.platform === 'darwin') await assert.rejects(createPairingCode(mine, (async () => null) as never, false), /Start Tailscale/, 'a Mac offers no LAN address');
+  const run = (async () => ({ Self: { HostName: 'laptop', TailscaleIPs: ['100.64.0.9'], UserID: 1, Online: true } })) as never;
   const { code } = await createPairingCode(mine, run, false);
   assert.match(code, /^nexus-[\w-]+$/);
   const decoded = JSON.parse(Buffer.from(code.slice(6), 'base64url').toString());

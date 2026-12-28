@@ -1,11 +1,20 @@
 # Shared, fail-closed Stable release mirror helpers. No credentials in URLs or diagnostics.
-function Get-ReleaseInstallerContract([string]$Tag, [string]$Description) {
+function Get-ReleaseInstallerContract([string]$Tag, [string]$Description, [string]$Platform = 'windows-x64.exe') {
     if ($Tag -notmatch '^v\d+\.\d+\.\d+$') { throw 'Invalid Stable release tag.' }
-    $name = "Nexus-Harness-Setup-$($Tag.Substring(1))-windows-x64.exe"
+    $name = "Nexus-Harness-Setup-$($Tag.Substring(1))-$Platform"
     $pattern = '(?im)^\s*-\s*' + [regex]::Escape($name) + ':\s*SHA256\s+([a-f0-9]{64})\s*$'
     $matches = [regex]::Matches($Description, $pattern)
     if ($matches.Count -ne 1) { throw "Missing or ambiguous installer checksum for $Tag." }
     return [pscustomobject]@{ name = $name; sha256 = $matches[0].Groups[1].Value.ToLowerInvariant() }
+}
+# Every installer the release note lists. Releases before 1.45 have no Mac package.
+function Get-ReleaseContracts([string]$Tag, [string]$Description) {
+    Get-ReleaseInstallerContract $Tag $Description
+    if ($Description -match 'macos-arm64\.tar\.gz:') { Get-ReleaseInstallerContract $Tag $Description 'macos-arm64.tar.gz' }
+}
+function Assert-SameNotes([string]$Tag, $Release, $Contracts) {
+    $published = @(Get-ReleaseContracts $Tag ([string]$Release.body))
+    if (($published.sha256 -join ' ') -ne (@($Contracts).sha256 -join ' ')) { throw 'GitHub release notes checksum differs.' }
 }
 function Get-MirrorAssetState($Release, $Contract) {
     if ($null -eq $Release) { return 'missing-release' }
@@ -74,14 +83,13 @@ function Sync-GithubSource([string]$Repo, [string]$Tag, [string]$SourceRef, [str
     $remoteTag = @(Invoke-ReleaseGit @auth -C $mirror ls-remote --refs origin $tagRef)
     if ($remoteTag.Count -ne 1 -or ($remoteTag[0] -split '\s+')[0] -ne $localTag.Trim()) { throw 'Remote GitHub tag verification failed.' }
 }
-function Sync-GithubRelease([string]$Repo, [string]$Tag, [string]$SourceRef, [string]$Description, [string]$PackageUrl, [hashtable]$GitlabHeaders, [string]$LocalInstaller = '') {
-    $contract = Get-ReleaseInstallerContract $Tag $Description
+# $PackageBase is the GitLab package folder of this version; $LocalFolder holds the installers when they were just built.
+function Sync-GithubRelease([string]$Repo, [string]$Tag, [string]$SourceRef, [string]$Description, [string]$PackageBase, [hashtable]$GitlabHeaders, [string]$LocalFolder = '') {
+    $contracts = @(Get-ReleaseContracts $Tag $Description)
     $release = Get-GithubRelease $Repo $Tag
-    $state = Get-MirrorAssetState $release $contract
-    if ($state -eq 'verified') {
-        # Published asset is immutable for our purposes. Check its published note checksum too.
-        $note = Get-ReleaseInstallerContract $Tag ([string]$release.body)
-        if ($note.sha256 -ne $contract.sha256) { throw 'GitHub release notes checksum differs.' }
+    $states = @($contracts | ForEach-Object { Get-MirrorAssetState $release $_ })
+    if ($release) { Assert-SameNotes $Tag $release $contracts }
+    if (@($states | Where-Object { $_ -ne 'verified' }).Count -eq 0) {
         $tagLine = @(Invoke-ReleaseGit ls-remote --refs "https://github.com/$Repo.git" "refs/tags/$Tag")
         if ($tagLine.Count -ne 1) { throw 'GitHub release tag is missing.' }
         Write-Host "Verified matching GitHub release $Tag and installer SHA256."
@@ -90,42 +98,35 @@ function Sync-GithubRelease([string]$Repo, [string]$Tag, [string]$SourceRef, [st
     $scratch = Join-Path $env:TEMP ('nexus-release-mirror-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $scratch | Out-Null
     try {
-        if ($state -eq 'download-to-verify') {
-            $download = Join-Path $scratch $contract.name
-            & gh release download $Tag --repo $Repo --pattern $contract.name --dir $scratch
-            if ($LASTEXITCODE -ne 0) { throw 'Could not download existing GitHub installer for verification.' }
-            Assert-InstallerHash $download $contract
-            $note = Get-ReleaseInstallerContract $Tag ([string]$release.body)
-            if ($note.sha256 -ne $contract.sha256) { throw 'GitHub release notes checksum differs.' }
-            Sync-GithubSource $Repo $Tag $SourceRef (New-Item -ItemType Directory -Path (Join-Path $scratch 'source')).FullName
-            Write-Host "Verified existing GitHub release $Tag by downloaded installer."
-            return
+        $missing = @(); $unread = @()
+        for ($i = 0; $i -lt $contracts.Count; $i++) {
+            $contract = $contracts[$i]
+            if ($states[$i] -eq 'verified') { continue }
+            $file = Join-Path $scratch $contract.name
+            if ($states[$i] -eq 'download-to-verify') {
+                & gh release download $Tag --repo $Repo --pattern $contract.name --dir $scratch
+                if ($LASTEXITCODE -ne 0) { throw 'Could not download existing GitHub installer for verification.' }
+                $unread += $contract.name
+            } elseif ($LocalFolder) { $file = Join-Path $LocalFolder $contract.name; $missing += $file }
+            else { Invoke-WebRequest -Uri "$PackageBase/$($contract.name)" -Headers $GitlabHeaders -UseBasicParsing -OutFile $file -TimeoutSec 900; $missing += $file }
+            Assert-InstallerHash $file $contract
         }
-        $installer = $LocalInstaller
-        if (!$installer) {
-            $installer = Join-Path $scratch $contract.name
-            Invoke-WebRequest -Uri $PackageUrl -Headers $GitlabHeaders -UseBasicParsing -OutFile $installer -TimeoutSec 900
-        }
-        Assert-InstallerHash $installer $contract
-        Sync-GithubSource $Repo $Tag $SourceRef $scratch
-        $notesFile = Join-Path $scratch 'notes.md'
-        [IO.File]::WriteAllText($notesFile,$Description,[Text.UTF8Encoding]::new($false))
-        if ($state -eq 'missing-release') {
-            & gh release create $Tag $installer --verify-tag --repo $Repo --title "Nexus Harness $($Tag.Substring(1))" --notes-file $notesFile --latest
+        Sync-GithubSource $Repo $Tag $SourceRef (New-Item -ItemType Directory -Path (Join-Path $scratch 'source')).FullName
+        if (!$release) {
+            $notesFile = Join-Path $scratch 'notes.md'
+            [IO.File]::WriteAllText($notesFile,$Description,[Text.UTF8Encoding]::new($false))
+            & gh release create $Tag $missing --verify-tag --repo $Repo --title "Nexus Harness $($Tag.Substring(1))" --notes-file $notesFile --latest
             if ($LASTEXITCODE -ne 0) { throw 'Required GitHub release creation failed; retry the same GitLab job.' }
-        } elseif ($state -eq 'missing-asset') {
-            $note = Get-ReleaseInstallerContract $Tag ([string]$release.body)
-            if ($note.sha256 -ne $contract.sha256) { throw 'GitHub release notes checksum differs.' }
-            & gh release upload $Tag $installer --repo $Repo
+        } elseif ($missing) {
+            & gh release upload $Tag $missing --repo $Repo
             if ($LASTEXITCODE -ne 0) { throw 'Required GitHub installer upload failed; retry the same GitLab job.' }
         }
-        # Allow bounded API propagation delay; never mark the job successful without matching asset digest.
+        # Allow bounded API propagation delay; never mark the job successful without matching asset digests.
         for ($i=0;$i -lt 6;$i++) {
             $published = Get-GithubRelease $Repo $Tag
-            $finalState = Get-MirrorAssetState $published $contract
-            if ($finalState -eq 'verified') {
-                $note = Get-ReleaseInstallerContract $Tag ([string]$published.body)
-                if ($note.sha256 -ne $contract.sha256) { throw 'GitHub release notes checksum differs.' }
+            $open = @($contracts | Where-Object { $unread -notcontains $_.name -and (Get-MirrorAssetState $published $_) -ne 'verified' })
+            if ($open.Count -eq 0) {
+                Assert-SameNotes $Tag $published $contracts
                 Write-Host "Verified matching GitHub release $Tag and installer SHA256."
                 return
             }

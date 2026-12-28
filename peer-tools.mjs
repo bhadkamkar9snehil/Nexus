@@ -40,10 +40,8 @@ const broken = (name, error) => error.name === 'TimeoutError' ? gone(name, true)
 
 /** One request over one route. Returns {status, json}; throws when no answer came. */
 async function ask({ url, peer, body, started, left }, fetcher) {
-  const relay = routeOf(url) === 'relay', hold = Math.min(started ? HOLD_MS : FIRST_HOLD_MS, left);
-  // An older Nexus answers a direct request only when the tool has ended.
-  const limit = relay || started ? hold + ANSWER_MS : left;
-  const response = await peerFetch(url + '/peer/tools', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(limit),
+  const hold = Math.min(started ? HOLD_MS : FIRST_HOLD_MS, left);
+  const response = await peerFetch(url + '/peer/tools', { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(hold + ANSWER_MS),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound }, body: JSON.stringify({ ...body, hold_ms: hold, started }) }, fetcher);
   return { status: response.status, json: await response.json().catch(() => null) };
 }
@@ -64,7 +62,7 @@ async function remember(root, peer, address) {
 export async function callPeerTools(root, name, request, fetcher = fetch, probe = answers) {
   const peer = (await toolPeers(root)).find(p => p.name === name), routes = peer ? toolRoutes(peer) : [];
   if (!routes.length) throw Error('Unknown device ' + name + '. Call list_devices.');
-  const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (request.action === 'list' ? LIST_MS : TOTAL_MS);
+  const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (request.action !== 'call' ? LIST_MS : TOTAL_MS);
   let url = await firstRoute(routes, probe), started = false, failures = 0, failure;
   while (url && Date.now() < end) {
     let answer;
@@ -82,4 +80,19 @@ export async function callPeerTools(root, name, request, fetcher = fetch, probe 
     url = await nextRoute(url, routes, ++failures);
   }
   throw failure ?? gone(name, started);
+}
+
+const LOOK_MS = 10_000, ASLEEP_MS = 30_000;
+/** Tells the owner's other computers that this one is back, after a start and after sleep, so messages that wait there arrive at once.
+ * A computer that is off, or whose Nexus does not know this yet, is left alone. */
+export function startAwake(root, { call = callPeerTools, peers = toolPeers, clock = Date.now, lookMs = LOOK_MS } = {}) {
+  const tell = async () => { await Promise.allSettled((await peers(root)).map(peer => call(root, peer.name, { action: 'awake' }))); };
+  let looked = clock();
+  const timer = setInterval(() => {
+    const before = looked;
+    looked = clock();
+    if (looked - before > ASLEEP_MS) { reached.clear(); void tell().catch(() => {}); }
+  }, lookMs);
+  void tell().catch(() => {});
+  return () => clearInterval(timer);
 }

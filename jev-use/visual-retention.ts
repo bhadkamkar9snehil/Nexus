@@ -1,3 +1,4 @@
+import {secretsFolder} from '../data-folder.mjs';
 import {createHash} from 'node:crypto';
 import {readdir,readFile,stat,mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -8,7 +9,7 @@ const files=async(dir:string)=>readdir(dir).catch(e=>{if(e.code==='ENOENT')retur
 const exists=async(file:string)=>stat(file).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e;});
 const digest=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('hex');
 export async function visualRetention(root:string,args:Record<string,any>){
- const project=visualProject(args.project),dir=join(root,'secrets','visual-assets',project),ret=join(root,'secrets','visual-retention',project);
+ const project=visualProject(args.project),dir=join(secretsFolder(root),'visual-assets',project),ret=join(secretsFolder(root),'visual-retention',project);
  if(args.action==='pin'){
   const asset=id(args.asset_id);await readVisualAsset(root,project,asset);
   if(typeof args.reason!=='string'||!args.reason.trim()||args.reason.length>1000)throw new Error('Pin reason required');
@@ -23,9 +24,9 @@ export async function visualRetention(root:string,args:Record<string,any>){
  const protectedIds=new Set<string>();
  // Protect registered references, reviewed memory observations and active watch evidence.
  for(const [folder,pattern] of [
-  [join(root,'secrets','visual-workflows',project,'contracts'),/\.json$/],
-  [join(root,'secrets','visual-memory',project),/\.json$/],
-  [join(root,'secrets','visual-watches'),/\.state\.json$/],
+  [join(secretsFolder(root),'visual-workflows',project,'contracts'),/\.json$/],
+  [join(secretsFolder(root),'visual-memory',project),/\.json$/],
+  [join(secretsFolder(root),'visual-watches'),/\.state\.json$/],
   [ret,/\.pin\.json$/]
  ] as const){
   const names=await files(folder);

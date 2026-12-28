@@ -1,10 +1,11 @@
 // Which GitLab events this installation accepts, which raise a Windows notification, and which peers receive a copy.
+import {secretsFolder} from './data-folder.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const eventKinds = ['release', 'pipeline', 'merge_request', 'push', 'tag_push', 'note', 'issue'];
 const defaults = { events: eventKinds, projects: [], notify: ['release', 'pipeline', 'merge_request'], forward: [], forwardEvents: eventKinds };
-const file = (root) => join(root, 'secrets', 'webhooks.json');
+const file = (root) => join(secretsFolder(root),'webhooks.json');
 
 export async function loadWebhookConfig(root) {
   try { return { ...defaults, ...JSON.parse(await readFile(file(root), 'utf8')) }; } catch { return { ...defaults }; }
@@ -24,7 +25,7 @@ export async function configureWebhooks(root, change) {
   if (change.notify !== undefined) next.notify = list(change.notify, 'notify', eventKinds);
   if (change.forward !== undefined) next.forward = list(change.forward, 'forward');
   if (change.forwardEvents !== undefined) next.forwardEvents = list(change.forwardEvents, 'forwardEvents', eventKinds);
-  await mkdir(join(root, 'secrets'), { recursive: true });
+  await mkdir(secretsFolder(root), { recursive: true });
   await writeFile(file(root), JSON.stringify(next, null, 2));
   return next;
 }

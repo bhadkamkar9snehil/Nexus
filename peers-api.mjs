@@ -40,6 +40,7 @@ const responderState = ({ enabled, autonomy }) => ({ enabled, autonomy });
 
 // Exact routes use one lookup. The four parameterized routes retain their original prefix semantics.
 const routes = new Map([
+  ['POST /api/mac/control', async request => (await import('./mac/control.mjs')).mayControl(request)],
   ['GET /api/fleet/policy-replay', async ({ root }) => ({status:200,json:await policyReport(root)})],
   ['POST /api/fleet/policy-change', async ({ root, body }) => ({status:200,json:await changePolicy(root,body)})],
   ['POST /api/fleet/time', async ({ root, body }) => ({status:200,json:await fleetTiming(root,body)})],

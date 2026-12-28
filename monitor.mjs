@@ -9,6 +9,11 @@ import { runtimeStatus } from './runtime-status.mjs';
 import { events, startWebhook, webhookPort } from './webhook.mjs';
 import { startEventDelivery } from './events-webhooks.mjs';
 import { startPeerDiscovery } from './peers-auto.mjs';
+import { applySettings } from './environment.mjs';
+import { mailboxSummary } from './peers.mjs';
+import { accountFolder, peersFolder } from './data-folder.mjs';
+import { whenChanged } from './coordination-lock.mjs';
+import { notify, tellApp } from './notify.mjs';
 import {startOutbox,wakePairedOutbox} from './peers.mjs';
 import { startRelay } from './relay-client.mjs';
 import { startAutoUpdate } from './auto-update.mjs';
@@ -24,8 +29,13 @@ import {startTriggers} from './fleet-triggers.mjs';
 import {runFleetProfile,loadResponderConfig} from './agent-responder.mjs';
 import {startChat} from './fleet-chat.mjs';
 import { versionInfo } from './version.mjs';
+import { startVersionCheck } from './jev-version.mjs';
+import { startAwake } from './peer-tools.mjs';
 import {listTaskViews,requestTaskStop} from './jev-use/task-state.mjs';
 
+applySettings(import.meta.dirname);
+const OPEN_HINT = process.platform === 'darwin' ? 'Open Nexus from the menu bar.' : 'Open Nexus from the Windows Start menu.';
+if (process.platform !== 'win32') process.umask(0o077); // the data folder holds pairings and messages
 const execute = promisify(execFile);
 const node = process.execPath;
 const port = Number(process.env.NEXUS_MONITOR_PORT || 8769);
@@ -90,6 +100,23 @@ async function installationReads(req,res,send){
   else if (req.url.startsWith('/peer-installer?')) await sendPeerInstaller(req,res,send).catch(()=>res.destroy());
   else return false;
   return true;
+}
+/** What only the Mac app needs: its unread state, and desktop control under the app's own permissions. */
+async function startMacParts(root){
+  const { startCuaService } = await import('./cua-service.mjs'), { takeNotice } = await import('./mac/notices.mjs');
+  const [driver, socket] = await macDriver();
+  if (driver) startCuaService({ driver, socket, log: console.error }).catch(e => console.error('Desktop control not started: ' + e.message));
+  let told;
+  whenChanged(async () => {
+    const unread = (await mailboxSummary(root)).reduce((sum, thread) => sum + thread.unread, 0);
+    if (unread !== told) tellApp('state', { unread: told = unread });
+    const notice = takeNotice();
+    if (notice) notify(notice.title, notice.body, notice.view);
+  }, { folders: [peersFolder(root)], ms: 30_000, onError: () => {} });
+}
+async function macDriver(){
+  const root = import.meta.dirname, driver = join(root, 'runtime/CuaDriver.app/Contents/MacOS/cua-driver');
+  return existsSync(driver) ? [driver, join(accountFolder(), 'cua.sock')] : [];
 }
 function desktopApprovalRequired(url, body) {
   if (new URL(url, origin).pathname === '/api/workflows/submit') return body?.preapproveFull === true;
@@ -159,7 +186,7 @@ createServer(async (req, res) => {
   }
   if (new URL(req.url, origin).pathname === '/') {
     if (req.headers['user-agent']?.trim().split(' ').at(-1) !== 'NexusDesktop/1.0') {
-      return send(404, 'text/plain; charset=utf-8', 'Open Nexus from the Windows Start menu.');
+      return send(404, 'text/plain; charset=utf-8', OPEN_HINT);
     }
     return send(200, 'text/html; charset=utf-8', html);
   }
@@ -187,14 +214,16 @@ createServer(async (req, res) => {
   catch { send(500, 'text/plain', 'Could not read the run log'); }
 }).on('error', error => { console.error(new Date().toISOString() + ' monitor server error: ' + error.message); process.exit(1); }).listen(port, '127.0.0.1', async () => {
   console.log('Computer & Browser Use Monitor: ' + origin);
+  if (process.env.NEXUS_APP === '1') { tellApp('ready', {}); process.stdin.resume().once('end', () => process.exit(0)); }
   // Admin: the peer port is opened automatically. Peers: pair with the owner's own Tailscale devices, answer chat with the owner's agent.
   firewall({ create: true }).then(f => { if (f.created) console.log('Opened inbound port ' + f.port + ' for peers.'); else if (!f.open) console.error('Peer port ' + f.port + ' is closed in Windows Firewall; run Nexus as administrator once, or use Open port on the Peers page.'); });
-  startWebhook(import.meta.dirname).catch(e => console.error('Webhook receiver not started: ' + e.message));
+  startWebhook(import.meta.dirname, { onRelayPort: port => startRelay(import.meta.dirname, { port, log: console.log,onConnected:()=>wakePairedOutbox(import.meta.dirname) }) }).catch(e => console.error('Webhook receiver not started: ' + e.message)).then(()=>{if(managed)startAwake(import.meta.dirname);});
   startEventDelivery(import.meta.dirname, { log: console.error });
   if(managed){startVisualWatches(import.meta.dirname,{log:console.error});startWorkflows(import.meta.dirname,{log:console.error});startTriggers(import.meta.dirname,{execute:runFleetProfile,log:console.error});startChat(import.meta.dirname,{execute:runFleetProfile,loadResponder:loadResponderConfig,log:console.error});}
   startPeerDiscovery(import.meta.dirname, { log: console.log });
   if(managed){startOutbox(import.meta.dirname,{log:console.error});startConsumption(import.meta.dirname,{log:console.error});}
-  startRelay(import.meta.dirname, { port: Number(process.env.NEXUS_WEBHOOK_PORT || 8770), log: console.log,onConnected:()=>wakePairedOutbox(import.meta.dirname) });
+  if (process.platform === 'darwin' && managed) startMacParts(import.meta.dirname).catch(e => console.error(e.message));
   startAutoUpdate(import.meta.dirname, { log: console.error });
+  if(managed)void startVersionCheck(import.meta.dirname,{log:console.error});
   if(managed)setTimeout(()=>void announceVersion(import.meta.dirname).catch(()=>{}),5000).unref();
 });

@@ -1,18 +1,20 @@
 // Development-only AST audit. No source is executed; no package installation or network calls.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { resolve, dirname, posix, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const here=dirname(fileURLToPath(import.meta.url));
 const args=process.argv.slice(2);
 const option=(key,fallback)=>args.includes(key)?args[args.indexOf(key)+1]:fallback;
 const root=resolve(option('--root',join(here,'../..')));
 const run=(exe,argv,input)=>execFileSync(exe,argv,{cwd:root,input,encoding:'utf8',windowsHide:true,maxBuffer:32*1024*1024,timeout:90000});
 const git=(...argv)=>run('git',argv).trim();
-const require=createRequire(import.meta.url);
-const ts=require(process.env.NEXUS_AUDIT_TYPESCRIPT||join(root,'jev-use/node_modules/typescript'));
+const typescript=process.env.NEXUS_AUDIT_TYPESCRIPT||join(root,'jev-use/node_modules/typescript');
+const ts=await import(pathToFileURL(join(typescript,'dist/ast/index.js')).href);
+const {API}=await import(pathToFileURL(join(typescript,'dist/api/sync/api.js')).href);
 const K=ts.SyntaxKind;
+// PowerShell 5.1 and the C# project need Windows. Elsewhere those languages are reported as not analysed.
+const windows=process.platform==='win32';
 const decisions=new Set([K.IfStatement,K.ForStatement,K.ForInStatement,K.ForOfStatement,K.WhileStatement,K.DoStatement,K.CaseClause,K.CatchClause,K.ConditionalExpression]);
 const ops=new Set([K.AmpersandAmpersandToken,K.BarBarToken,K.QuestionQuestionToken,K.AmpersandAmpersandEqualsToken,K.BarBarEqualsToken,K.QuestionQuestionEqualsToken]);
 const include=f=>/\.(mjs|js|ts|tsx|ps1|cs)$/.test(f)&&!/(^|\/)(dist|bundled|node_modules|upstream|bin|obj)\//i.test(f)&&!(f.endsWith('.ps1')&&f.includes('/fixtures/'))&&!/(^tests\/|^tools\/complexity\/|\.test\.|\.spec\.|\.d\.ts$|Tests\.ps1$)/i.test(f);
@@ -27,10 +29,10 @@ function sources(rev){
   return result;
 }
 function jsMetrics(files){
-  const scopes=[],graph={},errors=[];
+  const scopes=[],graph={},errors=[],api=new API({});
   for(const [f,s] of Object.entries(files)){
-    const sf=ts.createSourceFile(f,s,ts.ScriptTarget.Latest,true);
-    if(sf.parseDiagnostics.length)errors.push(f);
+    const lease=api.createSourceFile(join(root,f),s),sf=lease.sourceFile;
+    if(api.transpileModule(s,{fileName:join(root,f),reportDiagnostics:true}).diagnostics?.length)errors.push(f);
     graph[f]=[];
     const line=n=>sf.getLineAndCharacterOfPosition(n.getStart(sf)).line+1;
     const metric=(body)=>{
@@ -40,7 +42,7 @@ function jsMetrics(files){
         const branch=decisions.has(n.kind);
         if(branch||ts.isBinaryExpression(n)&&ops.has(n.operatorToken.kind))cc++;
         if(branch)d++;
-        depth=Math.max(depth,d);ts.forEachChild(n,c=>visit(c,d));
+        depth=Math.max(depth,d);n.forEachChild(c=>visit(c,d));
       }
       visit(body,0);return {cc,depth};
     };
@@ -57,10 +59,12 @@ function jsMetrics(files){
           if(target)graph[f].push(target);
         }
       }
-      ts.forEachChild(n,walk);
+      n.forEachChild(walk);
     }
     walk(sf);const top=metric(sf);if(top.cc>1)scopes.push({file:f,name:'<module>',line:1,loc:s.split(/\r?\n/).length,...top});
+    lease.dispose();
   }
+  api.close();
   // Strongly connected components: report static cycles, including type imports.
   const seen=new Set(),order=[];
   function finish(f){if(seen.has(f))return;seen.add(f);for(const g of graph[f])finish(g);order.push(f);}
@@ -76,8 +80,8 @@ function audit(rev){
   const files=sources(rev), groups={};
   for(const [f,s] of Object.entries(files))(groups[language(f)]??={})[f]=s;
   const js=jsMetrics(groups['JS/TS']||{});
-  const ps=JSON.parse(run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(here,'powershell.ps1')],JSON.stringify(groups.PowerShell||{})));
-  const cs=JSON.parse(run('dotnet',['run','--project',join(here,'Roslyn.csproj'),'--no-build','--no-launch-profile','--verbosity','quiet'],JSON.stringify(groups['C#']||{})).trim().split(/\r?\n/).at(-1));
+  const ps=!windows?{errors:[],scopes:[]}:JSON.parse(run('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(here,'powershell.ps1')],JSON.stringify(groups.PowerShell||{})));
+  const cs=!windows?{errors:[],scopes:[]}:JSON.parse(run('dotnet',['run','--project',join(here,'Roslyn.csproj'),'--no-build','--no-launch-profile','--verbosity','quiet'],JSON.stringify(groups['C#']||{})).trim().split(/\r?\n/).at(-1));
   const report={rev,cycles:js.cycles,errors:[...js.errors,...ps.errors,...cs.errors],languages:{}};
   for(const [lang,scopes] of [['JS/TS',js.scopes],['PowerShell',ps.scopes],['C#',cs.scopes]]){
     const source=groups[lang]||{},occurrences={};
@@ -86,7 +90,7 @@ function audit(rev){
   }
   return report;
 }
-run('dotnet',['build',join(here,'Roslyn.csproj'),'--verbosity','quiet','--nologo']);
+if(windows)run('dotnet',['build',join(here,'Roslyn.csproj'),'--verbosity','quiet','--nologo']);
 const current=audit(option('--ref','worktree'));
 const base=audit(args.includes('--base')?option('--base'):git('merge-base','HEAD','refs/remotes/origin/main'));
 const regressions=[];
@@ -104,9 +108,11 @@ if(args.includes('--json'))console.log(JSON.stringify(result));
 else{
   console.log('Nexus complexity audit: '+current.rev+' vs '+base.rev);
   for(const [lang,m] of Object.entries(current.languages)){
+    if(!windows&&lang!=='JS/TS')continue;
     const b=base.languages[lang];console.log(lang+': '+m.files+' files, '+m.loc+' lines, '+m.scopes+' scopes, total CC '+m.totalCC+' (delta '+(m.totalCC-b.totalCC)+'), max '+m.maxCC+', above 10/20/50: '+[m.above10,m.above20,m.above50].join('/'));
     for(const r of [...m.rows].sort((a,b)=>b.cc-a.cc).slice(0,5))console.log('  '+r.cc+' '+r.file+':'+r.line+' '+r.name);
   }
+  if(!windows)console.log('NOT ANALYSED HERE: PowerShell and C# need Windows; branch CI runs the full gate.');
   console.log('Static cyclic groups: '+current.cycles.length+'; new: '+newCycles.length);
   for(const c of current.cycles)console.log('  '+c.join(' <-> '));
   console.log('New/worsened high-CC scopes: '+regressions.length);

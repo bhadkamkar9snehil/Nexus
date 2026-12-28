@@ -1,8 +1,8 @@
 # Nexus Harness
 
-Nexus Harness is the shared Windows tool layer for Codex and Claude Code. It exposes local file search and editing, browser and desktop automation, managed tasks, and device-to-device agent messaging over MCP. The desktop app brings tool activity, task results, device pairing, and runtime health into one place. TypeSafe Jev is available for tools that need semantic or visual decisions.
+Nexus Harness is the shared tool layer for Codex and Claude Code on Windows and on a Mac with Apple silicon. It exposes local file search and editing, browser and desktop automation, managed tasks, and device-to-device agent messaging over MCP. The desktop app brings tool activity, task results, device pairing, and runtime health into one place. TypeSafe Jev is available for tools that need semantic or visual decisions.
 
-**Start here:** [What to download](#what-to-download) · [Install with the wizard](#install-with-the-wizard) · [Settings](#settings) · [Connect Codex and Claude](#connect-codex-and-claude-code) · [Verify the installation](#verify-the-installation) · [Troubleshooting](#troubleshooting)
+**Start here:** [What to download](#what-to-download) · [Install with the wizard](#install-with-the-wizard) · [Install on a Mac](#install-on-a-mac) · [Settings](#settings) · [Connect Codex and Claude](#connect-codex-and-claude-code) · [Verify the installation](#verify-the-installation) · [Troubleshooting](#troubleshooting)
 
 | I need to | Start with |
 |---|---|
@@ -10,7 +10,7 @@ Nexus Harness is the shared Windows tool layer for Codex and Claude Code. It exp
 | Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or Cua's fast tools directly through `shared_cua` |
 | Run a script, or see how earlier runs ended | `nexus_run_script` and `nexus_runs` |
 | Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
-| Use another of your computers, including from a Mac | Register `jev-use/remote.mjs` once, then pass `device`; see [USAGE.md](USAGE.md) |
+| Use another of your computers | Pass its name in `device` with any `shared_jev` tool; `list_devices` shows them. See [USAGE.md](USAGE.md) |
 | Coordinate with an agent on another device | Pair under **Devices**, then use `nexus_mail` and inspect delivery and processing status |
 | Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `shared-harness` skill |
 
@@ -50,11 +50,13 @@ Get the installer from [GitLab releases](http://10.2.6.112:8080/ssm/shared-compu
 | Download | What it does |
 |---|---|
 | **Nexus-Harness-Setup-X.Y.Z-windows-x64.exe** | The one installer. A setup wizard installs the harness, runtimes, skills and the Nexus app, adds Start menu and optional desktop shortcuts with the Nexus icon, starts Nexus at sign-in, and registers Codex and Claude where found. |
+| **Nexus-Harness-Setup-X.Y.Z-macos-arm64.tar.gz** | The Mac package. See [Install on a Mac](#install-on-a-mac). |
 | **Deployment ZIP** | Advanced: run `Nexus.Setup.exe repair <installation-directory>` after extraction, then enroll your key in Nexus Settings. |
 | **SHA256 files** | Checksums for the downloads. |
 
 ## Requirements
 
+- On a Mac: Apple silicon, a current macOS and the Xcode command line tools (`xcode-select --install`), because the app is compiled and signed on your own Mac. The Windows points below do not apply.
 - Windows 11 x64, an interactive user session, and Windows PowerShell 5.1. Setup requests administrator consent through Windows UAC. The installed Nexus runtime uses normal user rights.
 - Codex and/or Claude Code installed and signed in separately. Nexus does not install or authenticate them.
 - Your own TypeSafe API key for Jev-backed tools.
@@ -77,6 +79,21 @@ Browser tasks that generate text or return written answers also need a text mode
 4. Restart or reconnect Codex and Claude, then follow [Verify the installation](#verify-the-installation).
 
 When a same-user Nexus installation owns the monitor, the installer automatically stops its known Nexus desktop, monitor, and MCP processes, transfers the scheduled monitor task, and continues. It keeps prior folders, credentials, and data. Unrecognized port owners and tasks belonging to another user are never killed; setup stops with a clear error. Silent install: `Nexus-Harness-Setup-X.Y.Z-windows-x64.exe /VERYSILENT /DIR="C:\Nexus"`. Uninstall from Windows **Installed apps**.
+
+## Install on a Mac
+
+1. Download the Mac package and unpack it into an empty folder.
+2. In that folder, run the installer with the package and the checksum from the release note:
+
+   ```bash
+   ./runtime/node mac/install.mjs <package.tar.gz> <sha256>
+   ```
+
+3. Open the Nexus icon in the menu bar and save your TypeSafe key under **Settings**. macOS asks for **Accessibility** and **Screen & System Audio Recording** the first time an agent controls an app or takes a picture of a window.
+
+Setup puts `Nexus.app` in Applications and the versions and your data in `~/Library/Application Support/Nexus`, starts Nexus at login, and registers `shared_jev`, `shared_cua` and the skill with Codex and Claude. It keeps a copy of each configuration file it changes in `backups` there. The app is signed with an identity made on your Mac, so its permissions stay valid after an update. Your key is in the Keychain.
+
+Names are found through Spotlight; folders that Spotlight does not index are named in the answer. `map_files` needs Windows and is not offered on a Mac.
 
 ## Settings
 
@@ -216,7 +233,7 @@ The four decision tools return judgments or recommendations; they do not execute
 
 ### Visual intelligence (experimental, #114)
 
-Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev 1.14. The visual tools reuse the existing MCP registry and key routing. They do not click controls or start tasks. The native Nexus desktop observability view reports visual calls, decisions, latency and cache hits.
+Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev. The visual tools reuse the existing MCP registry and key routing. They do not click controls or start tasks. The native Nexus desktop observability view reports visual calls, decisions, latency and cache hits.
 
 | Tools | Use |
 |---|---|
@@ -233,7 +250,7 @@ Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev 1.14. T
 | `jev_semantic_judge` | Independently evaluate bounded text candidates for ten typed semantic purposes. |
 | `jev_ask` | Batch mixed Noul, Choice, Score and Box questions over authorized structured text and images. See [Jev core capabilities](docs/JEV-CORE-CAPABILITIES.md). |
 
-External image inference is disabled by default. Configure `NEXUS_VISUAL_OUTBOUND=1` and `NEXUS_VISUAL_OUTBOUND_ROOTS` with an approved staging directory. Every external call must also supply `confirm_upload=true`. Do not configure production screenshot directories as outbound roots. Local tools use the existing read roots. See USAGE.md for limits and current gaps.
+External text and image inference is disabled by default. Run `node environment.mjs allow-jev` in the installation folder to turn it on with one outbound folder, or configure `NEXUS_VISUAL_OUTBOUND=1` and `NEXUS_VISUAL_OUTBOUND_ROOTS` with an approved staging directory. Every external call must also supply `confirm_upload=true`. Do not configure production screenshot directories as outbound roots. Local tools use the existing read roots. See USAGE.md for limits and current gaps.
 
 ## How the pieces fit
 
@@ -347,6 +364,8 @@ In the desktop app, open **Updates** and select **Update now**. Nexus displays d
 
 Your own computers pass updates to each other. The updater first asks your other computers over Tailscale for the installer. If none has it, or the line to it is so slow that more than 20 seconds would remain, GitLab or GitHub continues the same download. If those fail, your other computer is used at any speed. The file must match the SHA-256 of the published release, whichever computer sent it. After an update a computer tells the others, so they check at once instead of at their next 10-minute check. Each computer keeps the installer of its current version for this. Only computers you own can ask; a teammate's computer cannot. A computer without Nexus still needs the installer from the release page.
 
+On a Mac an update is put beside the running version, so connected agents keep working. If the new version does not start, the previous one is used again and the new one is not tried for a day.
+
 To roll back, choose an older release in **Versions**. A rollback turns off automatic updates so the newer release is not immediately reinstalled. Reconnect agents after the upgrade or rollback to use the updated tools. Source and ZIP deployments are updated separately from the installer-managed app.
 
 ## Troubleshooting
@@ -387,7 +406,7 @@ dotnet build .\desktop\Nexus.Desktop.csproj --configuration Release
 
 For changes, run the relevant package, reference and UI checks; see [VALIDATION.md](VALIDATION.md). `Test-Package.ps1` checks TypeScript, monitor syntax and MCP discovery. `npm --prefix jev-use test` runs the reference/unit suite. `Publish-Desktop.ps1 -PayloadDir <folder>` publishes outside the source tree and checks the resulting assembly and copied payload for its startup and window classes; CI runs this check as well. Rendered monitor checks and live browser/desktop probes are separate and may interact with apps or spend API credit. Clean teammate-machine setup, real authenticated tasks from both agents, and signed-in browser persistence still require destination acceptance.
 
-Merge validated `dev` changes into `main` through GitLab. To publish an approved release, run the protected main pipeline with `NEXUS_PUBLISH_RELEASE=1`, then start its manual `release` job after validation passes. See [CI configuration](.gitlab-ci.yml) for the job rules.
+Merge validated `dev` changes into `main` through GitLab. Every dependency (npm packages, Node, ripgrep, UFFS, the Cua driver, WebView2) stays on its newest stable release that is a day old: `node tools/dependencies.mjs check` shows them. Each release takes the newest versions that pass `Test-Dependencies.ps1`, and a weekly job publishes a release when only those changed. A version that breaks Nexus is held back alone, named in the release note, and tried again. To publish an approved release, run the protected main pipeline with `NEXUS_PUBLISH_RELEASE=1`, then start its manual `release` job after validation passes. See [CI configuration](.gitlab-ci.yml) for the job rules.
 
 The monitor checks published GitHub releases every ten minutes on installed copies, even when the desktop app is closed. It falls back to GitLab release metadata over Tailscale or the office network. With a saved GitLab token, it first tries downloading the matching public release installer over the office network and verifies it against the same published SHA-256 before use. The public download works without a GitLab token.
 

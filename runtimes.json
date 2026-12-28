@@ -1,0 +1,42 @@
+{
+  "node": {
+    "version": "26.15.1",
+    "win-x64": {
+      "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-win-x64.zip",
+      "sha256": "d2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e"
+    },
+    "darwin-arm64": {
+      "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.gz",
+      "sha256": "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515"
+    }
+  },
+  "ripgrep": {
+    "version": "16.0.0",
+    "win-x64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-x86_64-pc-windows-msvc.zip",
+      "sha256": "f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931"
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/16.0.0/ripgrep-16.0.0-aarch64-apple-darwin.tar.gz",
+      "sha256": "5a145656d5067144001bfce6648767fd3254599aa736f1ffdb7fb907760b8ca1"
+    }
+  },
+  "uffs": {
+    "version": "0.6.47",
+    "win-x64": {
+      "url": "https://github.com/skyllc-ai/UltraFastFileSearch/releases/download/v0.6.47/uffs-windows-x64-full.zip",
+      "sha256": "1a9d299b0d0f0c801e1c400257ba7d888ef08d3ee95320390f3295e4bbc32598"
+    }
+  },
+  "cua": {
+    "version": "0.87.0",
+    "win-x64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.87.0/cua-driver-rs-0.87.0-windows-x86_64-cli.zip",
+      "sha256": "3318de3886c23a0724a31b163daf24260e8ccce78384299cb0e58ad6ea4bd03b"
+    },
+    "darwin-arm64": {
+      "url": "https://github.com/trycua/cua/releases/download/cua-driver-rs-v0.87.0/cua-driver-rs-0.87.0-darwin-arm64-cli.tar.gz",
+      "sha256": "0506b681f714c0c727137157a58694656a25fbce73f656868e006c4297c06f6f"
+    }
+  }
+}

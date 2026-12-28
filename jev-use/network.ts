@@ -8,6 +8,18 @@ import { promisify } from 'node:util';
 import { connect as tlsConnect } from 'node:tls';
 
 const exec = promisify(execFile);
+const mac = process.platform === 'darwin';
+const pingOnce = (host: string, timeout: number) => mac
+  ? command('/sbin/ping', ['-n', '-c', '1', '-W', String(timeout), host], timeout + 1000)
+  : command('ping.exe', ['-n', '1', '-w', String(timeout), host], timeout + 1000);
+const traceRoute = (host: string, timeout: number) => mac
+  ? command('/usr/sbin/traceroute', ['-n', '-q', '1', '-m', '16', '-w', String(Math.ceil(timeout / 1000)), host], Math.min(timeout * 16 + 1000, 30000))
+  : command('tracert.exe', ['-d', '-h', '16', '-w', String(timeout), host], Math.min(timeout * 16 + 1000, 30000));
+const SYSTEM_VIEWS: [string, string, string[]][] = mac ? [
+  ['ipconfig', '/sbin/ifconfig', []], ['firewall', '/usr/libexec/ApplicationFirewall/socketfilterfw', ['--getglobalstate']], ['routes', '/usr/sbin/netstat', ['-rn']], ['neighbors', '/usr/sbin/arp', ['-an']],
+] : [
+  ['ipconfig', 'ipconfig.exe', ['/all']], ['firewall', 'netsh.exe', ['advfirewall', 'show', 'allprofiles']], ['routes', 'route.exe', ['print']], ['neighbors', 'arp.exe', ['-a']],
+];
 export function subnetHosts(cidr: string) {
   const [ip, prefixText, extra] = cidr.split('/');
   const prefix = Number(prefixText);
@@ -96,17 +108,15 @@ export async function probeNetwork(options: { host?: string; ports?: number[]; t
     resolver.setServers([server]);
     return resolver.resolve4(host!).then(addresses => ({ server, addresses })).catch(e => ({ server, error: String(e.code ?? 'DNS_ERROR') }));
   }));
-  const system = options.system ? Object.fromEntries(await Promise.all([
-    ['ipconfig', 'ipconfig.exe', ['/all']], ['firewall', 'netsh.exe', ['advfirewall', 'show', 'allprofiles']], ['routes', 'route.exe', ['print']], ['neighbors', 'arp.exe', ['-a']],
-  ].map(async ([name, file, args]) => [name, await command(file as string, args as string[], timeout)]))) : null;
-  const ping = options.ping ? await command('ping.exe', ['-n', '1', '-w', String(timeout), host!], timeout + 1000) : null;
-  const trace = options.trace ? await command('tracert.exe', ['-d', '-h', '16', '-w', String(timeout), host!], Math.min(timeout * 16 + 1000, 30000)) : null;
+  const system = options.system ? Object.fromEntries(await Promise.all(SYSTEM_VIEWS.map(async ([name, file, args]) => [name, await command(file, args, timeout)]))) : null;
+  const ping = options.ping ? await pingOnce(host!, timeout) : null;
+  const trace = options.trace ? await traceRoute(host!, timeout) : null;
   const discovery: { host: string; status: string }[] = [];
   if (discoveryHosts) {
     const hosts = discoveryHosts;
     for (let i = 0; i < hosts.length; i += 16) {
       discovery.push(...await Promise.all(hosts.slice(i, i + 16).map(async target => {
-        const r = await command('ping.exe', ['-n', '1', '-w', String(timeout), target], timeout + 1000);
+        const r = await pingOnce(target, timeout);
         return { host: target, status: r.status === 'done' && /TTL[=]/i.test(r.output) ? 'responded' : r.status === 'done' ? 'no_reply' : r.status };
       })));
     }

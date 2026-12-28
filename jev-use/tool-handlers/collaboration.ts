@@ -10,6 +10,13 @@ import type { ToolInvocation } from '../tool-context.js';
 
 const mailKind = (kind: unknown): string => (kind as string | undefined) ?? 'conversation';
 
+/** The address GitLab can send to: a real network adapter first, then a VPN address (100.64.0.0/10), never a virtual switch. */
+export function receiverAddress(adapters: ReturnType<typeof networkInterfaces>) {
+  const found = Object.entries(adapters).filter(([name]) => !/vEthernet|VMware|VirtualBox|WSL|^(bridge|utun|awdl|llw)\d/i.test(name))
+    .flatMap(([, list]) => list ?? []).filter(i => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map(i => i.address);
+  const vpn = (address: string) => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address);
+  return found.find(address => !vpn(address)) ?? found[0];
+}
 export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation>) {
   registry.bind('nexus_peers', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
@@ -28,7 +35,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
             const pick = (key: string) => args[key] as string[] | undefined;
             output = JSON.stringify({ status: 'done', config: await configureWebhooks(root, { events: pick('events'), projects: pick('projects'), notify: pick('notify'), forward: pick('forward'), forwardEvents: pick('forwardEvents') }) });
           } else if (action === 'status') {
-            const address = Object.values(networkInterfaces()).flat().find(i => i && i.family === 'IPv4' && !i.internal)?.address;
+            const address = receiverAddress(networkInterfaces());
             const port = Number(process.env.NEXUS_WEBHOOK_PORT || 8770);
             const recent = await fetch(`http://127.0.0.1:${process.env.NEXUS_MONITOR_PORT || 8769}/webhook-events`, { signal: AbortSignal.timeout(2000) }).then(r => r.json()).then(j => j.events).catch(() => null);
             output = JSON.stringify({ status: 'done', receiver_url: address ? `http://${address}:${port}/gitlab-webhook` : null, secret_file: 'secrets\\webhook-secret.txt', config: await loadWebhookConfig(root), recent_events: recent, recent_events_note: recent ? undefined : 'Monitor not reachable; start it to see recent events.' });

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 // @ts-ignore
-import { callPeerTools } from '../../peer-tools.mjs';
+import { callPeerTools, startAwake } from '../../peer-tools.mjs';
 // @ts-ignore
 import { handleEnvelope, open, relayProof, seal } from '../../relay-client.mjs';
 // @ts-ignore
@@ -91,4 +91,18 @@ test('the receiver marks sealed tools requests and refuses old or repeated ones'
     await handleEnvelope(key, envelope('/peer/message', Date.now()), { port, seen });
     assert.equal(seenHeaders[1]['x-nexus-relay'], undefined);
   } finally { server.close(); }
+});
+
+test('a computer tells the others it is back after a start and after sleep, not in between', async () => {
+  let now = 0;
+  const told: string[] = [], pause = () => new Promise(resolve => setTimeout(resolve, 25));
+  const stop = startAwake('', { lookMs: 5, clock: () => now, peers: async () => [{ name: 'laptop' }, { name: 'home' }] as never,
+    call: (async (_root: string, name: string, request: { action: string }) => { told.push(`${name} ${request.action}`); if (name === 'laptop') throw new Error('offline'); }) as never });
+  await pause();
+  assert.deepEqual(told, ['laptop awake', 'home awake']);
+  now += 20_000; await pause();
+  assert.equal(told.length, 2);
+  now += 180_000; await pause();
+  assert.equal(told.length, 4);
+  stop();
 });

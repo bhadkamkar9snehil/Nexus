@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 
 import { TypeSafeClient } from '@typesafe-ai/sdk';
 
+import { JEV_MODEL } from '../jev-policy.js';
 import { chooseBoundedWithTypeSafe, type ProviderChoice } from './jev_adapter.js';
 import { ROLE_CLASSES, type RoleClass } from './native_roles.js';
 
@@ -354,7 +355,7 @@ export async function chooseRequest(
     };
   } else {
     result = await chooseBoundedWithTypeSafe(
-      options.client ?? new TypeSafeClient(),
+      options.client ?? new TypeSafeClient({ defaultModel: JEV_MODEL }),
       validated.goal,
       providerObservation(validated),
       criteria

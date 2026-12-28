@@ -1,6 +1,7 @@
 import type { Server } from '@modelcontextprotocol/server';
+import { peersFolder } from '../data-folder.mjs';
 import { readEvents } from '../events.mjs';
-import { periodic } from '../coordination-lock.mjs';
+import { whenChanged } from '../coordination-lock.mjs';
 import {consumerIdentity,noticeRows,markNotified} from '../peer-message-store.mjs';
 
 // Claude Code channel (research preview): a server that declares experimental['claude/channel'] can push
@@ -35,7 +36,7 @@ export function attachClaudeChannel(server: Server, root: string) {
   server.oninitialized = () => {
     if (!/claude/i.test(server.getClientVersion()?.name ?? '') || stop) return;
     let position: number | undefined;
-    stop = periodic(async () => {
+    stop = whenChanged(async () => {
       if(process.env.NEXUS_CONSUMER_TOKEN){const consumer=consumerIdentity(root,process.env.NEXUS_CONSUMER_TOKEN);for(const m of noticeRows(root,consumer.agent)){await server.notification({method:'notifications/claude/channel',params:{content:'Pending '+m.kind+' from '+m.peer,meta:{event:'peer.message',message_id:m.messageId}}});markNotified(root,consumer.agent,[m.recordId]);}}
       const {head,rows} = await readEvents(root, {name:'gitlab.event',afterSeq:position ?? Number.MAX_SAFE_INTEGER,match:d=>WATCHED.includes(String(d.kind))});
       for (const row of rows) {
@@ -44,7 +45,7 @@ export function attachClaudeChannel(server: Server, root: string) {
         position=row.seq;
       }
       position=Math.max(position ?? 0,head);
-    }, INTERVAL_MS, () => {}, INTERVAL_MS);
+    }, { folders: [peersFolder(root)], ms: INTERVAL_MS, onError: () => {}, firstMs: INTERVAL_MS });
   };
   server.onclose = () => { stop?.(); stop=undefined; };
 }

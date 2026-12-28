@@ -5,14 +5,15 @@ import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
 import {stat} from 'node:fs/promises';
 import {join} from 'node:path';
+import {accountFolder} from './data-folder.mjs';
 import {toolsPeer,ownRoutes} from './peers.mjs';
 import {ownDevice} from './jev-use/remote-host.mjs';
 import {currentVersion,isNewer} from './version.mjs';
 import {checkForUpdate} from './auto-update.mjs';
 
-const PATH='/peer/installer',NAME=/^Nexus-Harness-Setup-\d+\.\d+\.\d+-windows-x64\.exe$/,SHA=/^[0-9a-f]{64}$/;
+const PATH='/peer/installer',NAME=/^Nexus-Harness-Setup-\d+\.\d+\.\d+-(windows-x64\.exe|macos-arm64\.tar\.gz)$/,SHA=/^[0-9a-f]{64}$/;
 const FIND_MS=3000,NUDGE_GAP_MS=60_000;
-const stagedFolder=()=>join(process.env.LOCALAPPDATA??'','Nexus','staged');
+const stagedFolder=()=>join(accountFolder(),'staged');
 const hashes=new Map();
 async function sha256(path,{size,mtimeMs}){
  const key=[path,size,mtimeMs].join('|');

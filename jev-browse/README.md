@@ -44,7 +44,7 @@ Nothing gets built or `npm install`ed on your machine.
 JEV_PROVIDER=...            # typesafe or openrouter; defaults to openrouter when its key is set
 TYPESAFE_API_KEY=...        # console.typesafe.ai/settings/keys
 OPENROUTER_API_KEY=...      # openrouter.ai/settings/keys
-TYPESAFE_MODEL=jev-latest   # default
+TYPESAFE_MODEL=jev-preview  # the newest Jev; Nexus sets this
 TEXT_MODEL_API_KEY=...      # needed for TYPE_TEXT and written answers
 TEXT_MODEL_BASE_URL=...     # any OpenAI-compatible endpoint
 TEXT_MODEL=...              # e.g. inception/mercury-2.5 on OpenRouter

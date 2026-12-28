@@ -2,7 +2,8 @@
 // computer's agent (Claude Code, else Codex) in the relevant workspace with full live-session visibility, and send its answer back.
 // Safeguards against loops and runaway cost: only paired enabled peers, chat only, a hop counter (default 6), the reply
 // "NO_REPLY" ends a conversation, one agent run per peer at a time, and a timeout.
-import {periodic} from './coordination-lock.mjs';
+import {peersFolder} from './data-folder.mjs';
+import {whenChanged} from './coordination-lock.mjs';
 import { execFile, spawn } from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {claimMessage,advanceClaim,pendingAgents,uncertainHandoffs,resolveConsumption,fleetGranted} from './peer-message-store.mjs';
@@ -13,13 +14,13 @@ import { getPeer, markRead, readMailbox, selfName, sendMessage } from './peers.m
 import { discoverSessions, formatSessionContext, selectWorkspace } from './sessions.mjs';
 import { beginPeerSpan } from './peer-telemetry.mjs';
 import { acquireWorkspace,finishWorkspace,workspaceEvidence } from './fleet-workspaces.mjs';
-import { loadFleet, publicFleet, routeFleet, acquireFleetRun } from './fleet.mjs';
+import { loadFleet, publicFleet, resolveRuntime, routeFleet, acquireFleetRun } from './fleet.mjs';
 import { profileCommand, parseAgentOutput } from './fleet-adapters.mjs';
 import {claimSession,recordSession} from './fleet-sessions.mjs';
 import {batchProfile,enqueueChat,hasChatHandoff} from './fleet-chat.mjs';
 import { claimFleetAssignment, finishFleetAssignment, taskPrompt, acceptFleetResult,completedFleetAssignment } from './fleet-jobs.mjs';
 
-const folder = (root) => process.env.NEXUS_PEERS_DIR || join(root, 'secrets');
+const folder = (root) => peersFolder(root);
 const configFile = (root) => join(folder(root), 'agent-responder.json');
 const NO_REPLY = 'NO_REPLY';
 
@@ -85,7 +86,14 @@ async function thread(root, message) {
     .map(m => `[${new Date(m.at).toISOString()}] ${m.box === 'in' ? message.peer : 'you'}: ${m.body.slice(0, 1000)}`).join('\n');
 }
 
-function findClaude(name) {
+/** The Claude app brings its command line program along without signing it in, so on a Mac an installed Claude may be unable to answer. */
+const signedIn = claude => new Promise(resolve => execFile(claude, ['auth', 'status'], { timeout: 10_000 }, (_, stdout) => { try { resolve(JSON.parse(stdout).loggedIn === true); } catch { resolve(false); } }));
+async function findOnMac(name) {
+  const found = await resolveRuntime(name === 'agy' ? 'antigravity' : name);
+  return found && name === 'claude' && !await signedIn(found) ? null : found;
+}
+async function findClaude(name) {
+  if (process.platform === 'darwin') return findOnMac(name);
   return new Promise((resolve) => execFile('where.exe', [name], { windowsHide: true }, (error, stdout) => resolve(error ? null : stdout.split(/\r?\n/)[0].trim() || null)));
 }
 
@@ -418,6 +426,6 @@ async function reconcileHandoffs(root){
 }
 export function startConsumption(root,{log=()=>{}}={}){
  const active=new Set(),owner=randomUUID();
- return periodic(async()=>{await reconcileHandoffs(root);await tickConsumption(root,{log,active,owner})},2000,e=>log('Consumption: '+(e?.code??e?.name??'error')));
+ return whenChanged(async()=>{await reconcileHandoffs(root);await tickConsumption(root,{log,active,owner})},{folders:[peersFolder(root)],ms:2000,onError:e=>log('Consumption: '+(e?.code??e?.name??'error'))});
 }
 import { richReplyGuidance } from './fleet-wire.mjs';

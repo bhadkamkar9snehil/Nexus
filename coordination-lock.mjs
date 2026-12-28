@@ -1,7 +1,8 @@
 import {randomUUID} from 'node:crypto';
 import {mkdir,open,rename,rm,link} from 'node:fs/promises';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {dirname} from 'node:path';
+import {dirname,join} from 'node:path';
+import {mkdirSync,statSync,watch} from 'node:fs';
 // Serialize operations for one key; unrelated keys and domain queues remain independent.
 // A failed operation must not prevent the next queued operation from running.
 export function serialize(queue, key, operation) {
@@ -19,6 +20,55 @@ export function periodic(run,ms,onError,firstMs=0){
  const timer=setInterval(tick,ms);timer.unref();
  const first=firstMs===0?(void tick(),null):firstMs===ms?null:setTimeout(tick,firstMs);first?.unref();
  return()=>{clearInterval(timer);if(first)clearTimeout(first)};
+}
+
+// One watcher per folder, shared by all services of this process.
+const watched=new Map();
+const DATABASE=/^(.+\.sqlite)(-wal|-shm|-journal)?$/,NOISE=/\.tmp$|\.log$|^coordination-storage\.jsonl$|^runs(\.|$)/;
+// SQLite creates and removes its helper files on every read. Only new content in the database or its write-ahead log is a change.
+function contentOf(path){
+ const one=p=>{try{const s=statSync(p);return s.size?s.mtimeMs+':'+s.size:''}catch{return ''}};
+ return one(path)+'|'+one(path+'-wal');
+}
+/** Calls `changed` after another process or this one wrote something in the folder. Undefined when the folder cannot be watched. */
+export function watchFolder(folder,changed){
+ let entry=watched.get(folder);
+ if(!entry){
+  const seen=new Map(),listeners=new Set();let timer,watcher;
+  const fire=()=>{timer=undefined;for(const listener of listeners)listener()};
+  try{
+   mkdirSync(folder,{recursive:true});
+   watcher=watch(folder,{persistent:false},(_,name)=>{
+    const database=DATABASE.exec(name??'')?.[1];
+    if(name&&NOISE.test(name))return;
+    if(database){const now=contentOf(join(folder,database));if(seen.get(database)===now)return;seen.set(database,now)}
+    timer??=setTimeout(fire,20);
+   });
+  }catch{return undefined}
+  watcher.on('error',()=>{watched.delete(folder);watcher.close();fire()});
+  watched.set(folder,entry={watcher,listeners});
+ }
+ entry.listeners.add(changed);
+ return()=>{entry.listeners.delete(changed);if(!entry.listeners.size&&watched.get(folder)===entry){watched.delete(folder);entry.watcher.close()}};
+}
+const ACTIVE_MS=30_000,IDLE_MS=30_000;
+/** Like periodic, but sleeps while nothing changes. A change in one of the folders runs it at once and then every `ms` until 30
+ * seconds passed without a change, or while `run` returns true because it still has work. Otherwise it runs at each half minute
+ * of the clock, together with the other services, so the computer wakes once for all of them. */
+export function whenChanged(run,{folders,ms,onError,firstMs=0}){
+ let timer,busy=false,again=false,stopped=false,activeUntil=Date.now()+ACTIVE_MS;
+ const next=delay=>{clearTimeout(timer);timer=setTimeout(tick,delay);timer.unref()};
+ async function tick(){
+  if(busy){again=true;return}
+  busy=true;let working=false;
+  try{working=await run()===true}catch(e){onError(e)}finally{busy=false}
+  if(stopped)return;
+  if(again){again=false;return next(0)}
+  next(working||Date.now()<activeUntil||!stops.every(Boolean)?ms:IDLE_MS-Date.now()%IDLE_MS+20);
+ }
+ const stops=folders.map(folder=>watchFolder(folder,()=>{activeUntil=Date.now()+ACTIVE_MS;void (busy?again=true:next(0))}));
+ next(firstMs);
+ return()=>{stopped=true;clearTimeout(timer);for(const stop of stops)stop?.()};
 }
 
 // Publish a complete JSON record without deleting the previous record. Exclusive publication never overwrites.

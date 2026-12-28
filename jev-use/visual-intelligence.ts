@@ -1,9 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import {readBounded} from './file-io.js';
 import { isAbsolute, join } from 'node:path';
 import sharp from 'sharp';
 import { guardPath } from './read-text-file.js';
-import { toolKey } from './key-routing.js';
+import { image as asset, withAssets, type Image as Asset } from '@typesafe-ai/sdk';
+import { jevClient } from './key-routing.js';
+import { IMAGE, LIMITS, THRESHOLDS } from './jev-policy.js';
 import { persistVisual, searchVisual, readVisualAsset, redactVisual, exportVisual, visualProject } from './visual-assets.js';
 import { decide } from './decisions.js';
 import { captureBrowser, captureDesktop } from './visual-capture.js';
@@ -13,7 +15,6 @@ import {localOcr,visualNovelty,visualHandover,visualMemoryRecord} from './visual
 import {visualRetention} from './visual-retention.js';
 import {visualSensitive} from './visual-sensitive.js';
 
-const MODEL = 'jev-1.14.0';
 const MAX = 16 * 1024 * 1024;
 const hash = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
 const text = (v: unknown, max = 2000) => {
@@ -21,11 +22,11 @@ const text = (v: unknown, max = 2000) => {
   return v;
 };
 const probability = (p: unknown): p is number => typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1;
-const threshold = (v: unknown) => { const t = v ?? 0.8; if (!probability(t) || t <= 0.5) throw new Error('Threshold must exceed 0.5'); return t; };
+const threshold = (v: unknown) => { const t = v ?? THRESHOLDS.asked; if (!probability(t) || t <= 0.5) throw new Error('Threshold must exceed 0.5'); return t; };
 type Image = { bytes: Buffer; sha256: string; width: number; height: number };
 export type Question = { type: 'noul' | 'choice' | 'score' | 'box'; instructions: unknown; criteria?: unknown };
 type Reply = { model: string; answers: Record<string, any>; usage: unknown };
-export type Sender = (form: FormData) => Promise<Reply>;
+export type Sender = (request: { state: unknown; questions: Record<string, Question> }, hasImages?: boolean) => Promise<Reply>;
 const cache = new Map<string, Reply>();
 
 
@@ -62,66 +63,44 @@ export async function prepare(image: Image) {
   if (bytes.length > MAX) throw new Error('Prepared image exceeds API limit');
   return { bytes, width, height, left, top, sentWidth: width+left+right, sentHeight: height+top+bottom };
 }
-async function send(form: FormData): Promise<Reply> {
-  const key = toolKey();
-  if (!key) throw new Error('Jev key not configured');
-  const headers:Record<string,string>={Authorization:'Bearer '+key};
-  const hasImages=[...form.keys()].some(k=>k!=='request');
-  if(hasImages)headers['TypeSafe-Danger-Zone-Images']='true';
-  else headers['Content-Type']='application/json';
-  const body=hasImages?form:await (form.get('request') as Blob).text();
-  const res = await fetch('https://api.typesafe.ai/v1/systemone', {
-    method:'POST', headers,
-    body, redirect:'error', signal:AbortSignal.timeout(15000)
-  });
-  if (!res.ok) throw new Error('TypeSafe visual request failed: HTTP '+res.status);
-  return await res.json() as Reply;
-}
+// TypeSafe answers questions about images only when a request opts in with this header.
+const send: Sender = async (request, hasImages) => await jevClient(LIMITS.imageMs).systemOne(request as any, hasImages ? { headers: { 'TypeSafe-Danger-Zone-Images': 'true' } } : {}) as unknown as Reply;
 function rememberReply(key:string,reply:Reply){
   if(cache.size>=128)cache.delete(cache.keys().next().value!);
   cache.set(key,reply);
 }
-function checkExpandedRequest(state:unknown,questions:unknown,refs:Record<string,string>,prepared:Awaited<ReturnType<typeof prepare>>[]){
-  const payload=JSON.stringify([state,questions]);
-  let bytes=Buffer.byteLength(payload);
-  for(const [i,ref] of Object.values(refs).entries()){
-    const count=payload.split(ref).length-1;
-    if(!count)throw new Error('Every supplied image must be referenced');
-    bytes+=count*prepared[i].bytes.length;
+/** Puts each image where the text says [[image:N]]; the SDK sends it once and refers to it there. */
+function placeImages(value: unknown, assets: Asset[], used: Set<number>): unknown {
+  if (typeof value === 'string') {
+    const parts = value.split(/\[\[image:(\d+)\]\]/);
+    if (parts.length === 1) return value;
+    const placed = parts.map((part, i) => {
+      if (i % 2 === 0) return part;
+      const index = Number(part);
+      if (!assets[index]) throw new Error('Unknown inline visual reference');
+      used.add(index);
+      return assets[index];
+    }).filter(part => part !== '');
+    return placed.length === 1 ? placed[0] : withAssets.join(placed, '');
   }
-  if(bytes>20*1024*1024)throw new Error('Expanded visual request exceeds Nexus budget');
+  if (Array.isArray(value)) return value.map(item => placeImages(item, assets, used));
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, placeImages(item, assets, used)])) : value;
 }
 export async function infer(images: Image[], questions: Record<string, Question>, addUsage: (u:unknown)=>void, sender: Sender=send, customState?: Record<string,unknown>) {
-  if ((!customState && images.length < 1) || images.length > 4 || Object.keys(questions).length > 12 || !Object.keys(questions).length) throw new Error('Visual request bounds exceeded');
+  if ((!customState && images.length < 1) || images.length > LIMITS.images || !Object.keys(questions).length) throw new Error('Visual request bounds exceeded');
   const prepared = await Promise.all(images.map(prepare));
   if (prepared.reduce((s,i)=>s+i.bytes.length,0)>20*1024*1024) throw new Error('Visual request too large');
-  const key = hash(JSON.stringify([MODEL,'visual-transform-v3',images.map(i=>i.sha256),questions]));
+  const key = hash(JSON.stringify(['visual-transform-v4',images.map(i=>i.sha256),questions]));
   const previous = customState?undefined:cache.get(key);
   if (previous) return { reply: previous, cache_hit:true, prepared };
-  const state: Record<string,string> = {}, assets: Record<string,object> = {};
-  prepared.forEach((_,i)=>{ const ref='nexus-image-'+randomUUID(); state['image_'+i]=ref; assets[ref]={type:'image',part:'image_'+i}; });
-  // A caller can use [[image:1]] in an instruction or a criterion to place a reference directly there.
-  // Only known, supplied image indexes are accepted; the generated reference never comes from user text.
-  const inline=(value:unknown):unknown=>{
-    if(typeof value==='string')return value.replace(/\[\[image:(\d+)\]\]/g,(_,i)=>{
-      const ref=state['image_'+Number(i)];
-      if(!ref)throw new Error('Unknown inline visual reference');
-      return ref;
-    });
-    if(Array.isArray(value))return value.map(inline);
-    if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,inline(v)]));
-    return value;
-  };
-  const wireQuestions=inline(questions),wireState=customState?inline(customState):state;
-  checkExpandedRequest(wireState,wireQuestions,state,prepared);
-  const form = new FormData();
-  form.append('request',new Blob([JSON.stringify({model:MODEL,state:wireState,...(images.length?{assets}:{}),questions:wireQuestions})],{type:'application/json'}));
-  prepared.forEach((p,i)=>form.append('image_'+i,new Blob([new Uint8Array(p.bytes)],{type:'image/png'}),'image_'+i+'.png'));
-  const reply = await sender(form);
-  if (reply.model !== MODEL || !reply.answers || Object.keys(questions).some(k=>reply.answers[k]?.type!==questions[k].type)) throw new Error('Invalid visual response');
+  const assets = prepared.map(p => asset(p.bytes)), used = new Set<number>();
+  const state = placeImages(customState ?? Object.fromEntries(images.map((_, i) => ['image_' + i, `[[image:${i}]]`])), assets, used);
+  const placed = placeImages(questions, assets, used) as Record<string, Question>;
+  if (used.size !== images.length) throw new Error('Every supplied image must be referenced');
+  const reply = await sender({ state, questions: placed }, images.length > 0);
+  if (typeof reply.model !== 'string' || !reply.answers || Object.keys(questions).some(k=>reply.answers[k]?.type!==questions[k]!.type)) throw new Error('Invalid visual response');
   addUsage(reply.usage);
   if(!customState)rememberReply(key,reply);
-
   return {reply,cache_hit:false,prepared};
 }
 export function boxToPixels(box:any, p:Awaited<ReturnType<typeof prepare>>, image:Image) {
@@ -175,7 +154,7 @@ async function handleContractRegistry({ name, args, root, addUsage, sender, proj
     const result:any=await visualTool('visual_contract',{...args,contract_id:definition.id,checks:definition.checks,threshold:definition.threshold,expected_reference_hashes:definition.reference_hashes},root,addUsage,sender);
     return {...result,definition_hash:record.hash};
   }
-  const result:any=await visualTool('visual_route',{...args,question:'Which registered visual state matches image_0?',criteria:definition.states,threshold:definition.threshold},root,addUsage,sender);
+  const result:any=await visualTool('visual_route',{...args,question:IMAGE.recipeState,criteria:definition.states,threshold:definition.threshold},root,addUsage,sender);
   return {...result,...nextTransition(definition,result.selected),definition_hash:record.hash};
 }
 
@@ -227,15 +206,15 @@ async function handleSearch({ args, root, addUsage, project }: VisualRequest) {
   if(args.mode!=='semantic')return {status:'done',...await searchVisual(root,project,query),decisions:0};
   if(process.env.NEXUS_VISUAL_OUTBOUND!=='1'||args.confirm_upload!==true||!process.env.NEXUS_VISUAL_OUTBOUND_PROJECTS?.split(';').includes(project))throw new Error('Semantic metadata search requires approved outbound project and explicit authorization');
   const found=await searchVisual(root,project,'');
-  const candidates=found.results.slice(0,24).map((r:any)=>({id:r.observation_id,text:r.label})).filter((r:any)=>r.text);
+  const candidates=found.results.slice(0,LIMITS.rankedFiles).map((r:any)=>({id:r.observation_id,text:r.label})).filter((r:any)=>r.text);
   if(!candidates.length)return {status:'done',results:[],decisions:0};
   const ranked=JSON.parse(await decide('jev_rank_results',{query,candidates},addUsage));
-  return {status:'done',...ranked,results:found.results.filter((r:any)=>candidates.some((c:any)=>c.id===r.observation_id)),truncated:found.truncated||found.results.length>24,limitation:'Semantic ranking of authorized labels; raw images remain local.'};
+  return {status:'done',...ranked,results:found.results.filter((r:any)=>candidates.some((c:any)=>c.id===r.observation_id)),truncated:found.truncated||found.results.length>LIMITS.rankedFiles,limitation:'Semantic ranking of authorized labels; raw images remain local.'};
 }
 
 async function handleInference({ name, args, root, addUsage, sender, start, project }: VisualRequest) {
   const paths=[args.path,...(Array.isArray(args.references)?args.references:[])];
-  if(paths.length>4)throw new Error('Maximum four images');
+  if(paths.length>LIMITS.images)throw new Error('Maximum four images');
   const local=['visual_diff','visual_remember'].includes(name);
   if(!local)authorizeVisualUpload(project,args.confirm_upload);
   const images=await Promise.all(paths.map(p=>loadVisual(p,!local)));
@@ -251,7 +230,7 @@ async function handleInference({ name, args, root, addUsage, sender, start, proj
   if(name==='visual_contract'){
     const questions:Record<string,Question>={};
     const contract=text(args.contract_id,128);
-    if(!Array.isArray(args.checks)||args.checks.length<1||args.checks.length>12)throw new Error('Supply 1-12 independent assertions');
+    if(!Array.isArray(args.checks)||args.checks.length<1||args.checks.length>100)throw new Error('Supply 1-100 independent assertions');
     const checks=args.checks.map((v:unknown)=>text(v));
     checks.forEach((check:string,i:number)=>questions['check_'+i]={type:'noul',instructions:check});
     const {reply,cache_hit}=await infer(images,questions,addUsage,sender);
@@ -273,13 +252,13 @@ function buildVisualQuestions(name: string, args: Record<string, any>, images: I
   const questions: Record<string, Question> = {};
   if(name==='visual_find'||name==='visual_extract'){
     if(images.length!==1)throw new Error('Localization requires one image');
-    questions.exists={type:'noul',instructions:'Is this target clearly visible exactly once in image_0? '+question};
-    questions.location={type:'box',instructions:'Locate this target in image_0: '+question};
+    questions.exists={type:'noul',instructions:IMAGE.visibleOnce(question)};
+    questions.location={type:'box',instructions:IMAGE.locate(question)};
   } else if(name==='visual_classify'||name==='visual_route'){
-    if(!args.criteria||typeof args.criteria!=='object'||Array.isArray(args.criteria)||Object.keys(args.criteria).length<2||Object.keys(args.criteria).length>12)throw new Error('Supply 2-12 choice options');
+    if(!args.criteria||typeof args.criteria!=='object'||Array.isArray(args.criteria)||Object.keys(args.criteria).length<2||Object.keys(args.criteria).length>100)throw new Error('Supply 2-100 choice options');
     const entries=Object.entries(args.criteria).map(([k,v])=>{if(!/^[a-zA-Z0-9_-]{1,64}$/.test(k))throw new Error('Invalid option');return [k,text(v)]});
     questions.answer={type:'choice',instructions:question,criteria:Object.fromEntries(entries)};
-    questions.fits={type:'noul',instructions:'Does the visible evidence clearly support one offered option for: '+question+' Options: '+JSON.stringify(entries)};
+    questions.fits={type:'noul',instructions:{question:IMAGE.optionFits(question),options:entries.map(([,v])=>v)}};
   } else if(name==='visual_grade'){
     if(!Array.isArray(args.levels)||args.levels.length<2||args.levels.length>10)throw new Error('Supply 2-10 ordered levels');
     questions.answer={type:'score',instructions:question,criteria:args.levels.map((v:unknown)=>text(v))};

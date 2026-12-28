@@ -1,6 +1,6 @@
 ---
 name: shared-harness
-description: Use the installed Nexus Windows harness to find local files, search file contents, interact with browser tabs or Windows apps, investigate scoped network issues, coordinate authorized Nexus work, or make bounded Jev judgments. Also use for Nexus setup or repair. Prefer a sufficient app API for ordinary tasks unless the project requires the harness.
+description: Use the installed Nexus harness (Windows and Mac) to find local files, pick the right one of several similar files, search file contents, interact with browser tabs or desktop apps, work on another of the owner's computers, investigate scoped network issues, coordinate authorized Nexus work, or make bounded Jev judgments. Also use for Nexus setup or repair. Prefer a sufficient app API for ordinary tasks unless the project requires the harness.
 ---
 
 # Shared harness
@@ -15,13 +15,13 @@ Follow the user’s scope and applicable project rules. Use a sufficient app API
 | Search contents in known folders | `search_local` for exact, sensitive, large-file, or local-only work. Check errors and truncation. Use `jev_search_content` for semantic ranking only when excerpt transmission is authorized. |
 | Read, edit, or transfer a known file | Use the bounded file tools and verify the resulting content or digest. See [Files and transfers](references/tools.md#files-and-transfers). |
 | Read a public URL or an existing tab | Use `web_scrape` for public pages and `browser_read_page` for the current state of an existing named session. |
-| Interact with a website or Windows app | Use `shared_cua` first: `apps` to select, then `browser` for pages or `computer` for native windows, with known actions in one batch. Use `jev_browse` or `jev_desktop` to delegate a bounded goal with an observable end state. See [Browser and desktop](references/tools.md#browser-and-desktop). |
+| Interact with a website or desktop app | Use `shared_cua` first: `apps` to select, then `browser` for pages or `computer` for native windows, with known actions in one batch. Use `jev_browse` or `jev_desktop` to delegate a bounded goal with an observable end state. See [Browser and desktop](references/tools.md#browser-and-desktop). |
 | Inspect connectivity | Use `network_probe` with explicit targets and minimum necessary scope. See [Network and processes](references/tools.md#network-and-processes). |
 | Run a script | `nexus_run_script` with the script text; check `ok`, not only that the call completed. `nexus_runs` shows earlier runs. Do not write a file only to run it. |
 | Improve your own use of Nexus | `nexus_review` lists your failed and avoidable calls with the fix. Call it after long work or repeated failures; follow a `Nexus tip:` in an answer. |
 | Run or inspect a durable command | Use the managed task and process tools. See [Network and processes](references/tools.md#network-and-processes). |
-| Rank candidates, interpret evidence, or inspect images | Prefer local evidence. Use bounded Jev judgment only for the unresolved decision with authorized inputs. See [Jev and visual evidence](references/tools.md#jev-and-visual-evidence). |
-| Run a tool on another of the owner's computers | `nexus-remote` MCP server: `list_devices`, then the same tools with `device`. If refused, the owner turned Remote tools off in Devices there; never repeat a timed-out call without checking whether it ran. |
+| Choose between similar candidates, interpret evidence, or inspect images | Settle it with exact rules or local search first. When several candidates still fit, ask Jev before reasoning over them yourself: `jev_rank_results` for files and search hits, `jev_ask` for typed questions, `jev_classify_failure` for an unclear error. Send only authorized inputs. Decide yourself only when Jev is uncertain. See [Jev and visual evidence](references/tools.md#jev-and-visual-evidence). |
+| Run a tool on another of the owner's computers | `list_devices`, then the same tools with `device`. Paths and scripts are for that computer. If refused, the owner turned Remote tools off in Devices there; never repeat a timed-out call without checking whether it ran. |
 | Send peer mail, handle events, dispatch work, or inspect execution | See [Nexus coordination](references/tools.md#nexus-coordination). |
 | Diagnose a missing tool or install Nexus | See [Setup and recovery](references/tools.md#setup-and-recovery). |
 

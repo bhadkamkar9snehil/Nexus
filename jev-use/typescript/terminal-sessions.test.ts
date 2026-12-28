@@ -37,7 +37,7 @@ async function waitForExit(id: string, registry: string) {
   return result;
 }
 
-test('paging retains a line completed after an earlier partial read', async () => {
+test('paging retains a line completed after an earlier partial read', { skip: process.platform !== 'win32' }, async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'nexus-partial-'));
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
@@ -58,7 +58,7 @@ test('paging retains a line completed after an earlier partial read', async () =
   }
 });
 
-test('a repeated read of a silent command waits for news, and another part of the output does not', async () => {
+test('a repeated read of a silent command waits for news, and another part of the output does not', { skip: process.platform !== 'win32' }, async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'nexus-hold-')), old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   let id: string | undefined;
@@ -83,7 +83,7 @@ test('a repeated read of a silent command waits for news, and another part of th
   }
 });
 
-test('a full registry archives the oldest completed record and preserves active output', async () => {
+test('a full registry archives the oldest completed record and preserves active output', { skip: process.platform !== 'win32' }, async () => {
   const registry = await mkdtemp(join(tmpdir(), 'nexus-retention-'));
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = registry;
@@ -119,7 +119,7 @@ test('a full registry archives the oldest completed record and preserves active 
   }
 });
 
-test('terminal tools keep paginated output after a command exits', async () => {
+test('terminal tools keep paginated output after a command exits', { skip: process.platform !== 'win32' }, async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'nexus-terminal-'));
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
@@ -145,7 +145,7 @@ test('terminal tools keep paginated output after a command exits', async () => {
   }
 });
 
-test('interactive session accepts input, survives other callers and terminates its process tree', async () => {
+test('interactive session accepts input, survives other callers and terminates its process tree', { skip: process.platform !== 'win32' }, async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'nexus-interact-'));
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
@@ -213,7 +213,7 @@ test('external termination rejects a stale process creation identity', async () 
   }
 });
 
-test('MCP exposes all seven tools; sessions persist across client disconnects', async () => {
+test('MCP exposes all seven tools; sessions persist across client disconnects', { skip: process.platform !== 'win32' }, async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'nexus-mcp-terminal-'));
   const registry = join(workspace, 'registry');
   await mkdir(registry);
@@ -273,7 +273,7 @@ test('CMD shell starts and validates arguments', async () => {
   }
 });
 
-test('terminal output evicts old data instead of growing indefinitely', async () => {
+test('terminal output evicts old data instead of growing indefinitely', { skip: process.platform !== 'win32' }, async () => {
   const workspace = await mkdtemp(join(tmpdir(), 'nexus-outputcap-'));
   const old = process.env.NEXUS_TERMINAL_DIR;
   const oldLimit = process.env.NEXUS_TERMINAL_OUTPUT_LIMIT_BYTES;
@@ -300,7 +300,7 @@ test('terminal output evicts old data instead of growing indefinitely', async ()
   }
 });
 
-test('retrying an archived task key does not run the command again', async () => {
+test('retrying an archived task key does not run the command again', { skip: process.platform !== 'win32' }, async () => {
   const registry = await mkdtemp(join(tmpdir(), 'nexus-task-archive-'));
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = registry;

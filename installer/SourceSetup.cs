@@ -74,8 +74,8 @@ internal static partial class Program
             var script = Path.Combine(Path.GetTempPath(), $"nexus-cua-install-{Guid.NewGuid():N}.ps1");
             try
             {
-                using var pin = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "cua-driver.json")));
-                var release = pin.RootElement.GetProperty("version").GetString();
+                using var pin = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(root, "runtimes.json")));
+                var release = pin.RootElement.GetProperty("cua").GetProperty("version").GetString();
                 using var http = new HttpClient();
                 await File.WriteAllBytesAsync(script, await http.GetByteArrayAsync($"https://github.com/trycua/cua/releases/download/cua-driver-rs-v{release}/install.ps1"));
                 await Require(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-Release", release!, "-AutoStart", "-NoConnect"]);

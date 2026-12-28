@@ -1,3 +1,4 @@
+import {secretsFolder} from '../data-folder.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { open, mkdir, readFile, readdir, link, unlink, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
@@ -20,7 +21,7 @@ const bounded = (v:unknown,max:number,required=false) => {
   if(typeof v!=='string'||v.length>max||(required&&!v.trim()))throw new Error('Invalid visual metadata');
   return v;
 };
-const directory=(root:string,project:string)=>join(root,'secrets','visual-assets',visualProject(project));
+const directory=(root:string,project:string)=>join(secretsFolder(root),'visual-assets',visualProject(project));
 
 /** Atomic no-overwrite publication; never exposes a half-written final file. */
 export async function publishFile(path:string, bytes:Buffer|string) {

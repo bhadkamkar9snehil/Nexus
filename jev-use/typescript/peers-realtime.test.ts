@@ -76,3 +76,12 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
     assert.equal(rejected.isError, true);
   } finally { receiverA.close(); }
 });
+
+test('relayed calls get a port of their own, which another program on the peer port cannot take', async () => {
+  let own = 0;
+  const server = await startWebhook(rootB, { host: '127.0.0.1', port: 0, onRelayPort: port => { own = port; } });
+  const peerPort = (server.address() as { port: number }).port;
+  assert.ok(own > 0 && own !== peerPort);
+  assert.equal((await fetch(`http://127.0.0.1:${own}/peer/tools`, { method: 'POST', body: '{"action":"list"}' })).status, 401);
+  server.close();
+});

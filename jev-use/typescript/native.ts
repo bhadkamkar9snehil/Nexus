@@ -223,7 +223,8 @@ export function parseWindowState(
     windowId: expectedWindowId,
     snapshotId: str(payload.snapshot_id),
     captureId: str(payload.capture_id),
-    windowBounds: rect(payload.window_bounds),
+    // On a Mac the driver gives the window itself as an element instead.
+    windowBounds: rect(payload.window_bounds) ?? rect(elements.find((item) => item.role === 'AXWindow')?.frame),
     elements,
     complete: payload.elements_complete === true,
     truncated: payload.truncated === true || Boolean(payload.truncation_reason),
@@ -262,7 +263,12 @@ export function eligibleControls(
   const exclude = (reason: string) => {
     excluded[reason] = (excluded[reason] ?? 0) + 1;
   };
-  const labelOf = (item: WindowElement) => collapse(redact(str(item.label) ?? ''));
+  /** A Mac text area without a name is labelled with its own text; the name its developer gave it is used then. */
+  const nameOf = (item: WindowElement) => {
+    const label = str(item.label), own = str(item.automation_id);
+    return item.role === 'AXTextArea' && label === str(item.value) && own && !own.startsWith('_NS:') ? own : label;
+  };
+  const labelOf = (item: WindowElement) => collapse(redact(nameOf(item) ?? ''));
   const pathOf = (item: WindowElement): [string, string][] => {
     const path: [string, string][] = [];
     const seen = new Set<number>();

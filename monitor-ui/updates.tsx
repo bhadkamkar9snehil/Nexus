@@ -96,7 +96,7 @@ export function UpdatesView(){
     {open===g.tag&&<ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-muted-foreground">{changes(g.notes).map((c,i)=><li key={i}>{c}</li>)}{!changes(g.notes).length&&<li>No release notes.</li>}</ul>}</div>;})}
    {loaded&&!groupedRels.length&&<p className="p-4 text-sm text-muted-foreground">No releases to show.</p>}</div></Panel>
   <Panel icon={Webhook} title="GitLab" meta="Access and push notifications"><div className="max-w-xl space-y-5">
-   <section className="space-y-2"><h3 className="text-sm font-medium">Access token</h3><p className="text-xs text-muted-foreground">{tokenSaved?'A token is saved for this Windows account.':'The release list is private. Save a GitLab access token with read_api scope.'}</p>
+   <section className="space-y-2"><h3 className="text-sm font-medium">Access token</h3><p className="text-xs text-muted-foreground">{tokenSaved?'A token is saved for this account.':'The release list is private. Save a GitLab access token with read_api scope.'}</p>
     <input type="password" aria-label="GitLab access token" autoComplete="off" className={field} value={token} onChange={e=>Token(e.target.value)}/>
     <Button size="sm" variant="outline" disabled={locked||!token.trim()} onClick={saveToken}>Save token</Button></section>
    <section className="space-y-2"><h3 className="text-sm font-medium">Push notifications</h3><p className="text-xs text-muted-foreground">Add this computer as a GitLab webhook (releases and pipeline events) so updates are announced immediately instead of within 30 minutes.</p>
