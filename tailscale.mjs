@@ -1,6 +1,6 @@
 // What Tailscale offers on this computer: its devices, shared apps, folders and files, the route to the internet and its settings.
 // The window (tailscale-api.mjs) and the nexus_tailscale tool both use this; with `device` the tool runs on another computer.
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 
@@ -9,16 +9,29 @@ const places = process.platform === 'win32' ? ['C:\\Program Files\\Tailscale\\ta
   : ['/usr/local/bin/tailscale', '/opt/homebrew/bin/tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale', '/usr/bin/tailscale'];
 export const tailscaleExe = () => process.env.NEXUS_TAILSCALE || (places.find(existsSync) ?? places[0]);
 
+const PAGE = /https:\/\/login\.tailscale\.com\/\S+/;
 /** Runs one command. Never rejects: `ok` is false on an error, on a stop after `timeout`, and when Tailscale is not installed. */
-export function cli(args, { timeout = 15_000 } = {}) {
-  return new Promise(resolve => execFile(tailscaleExe(), args, { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) =>
-    resolve({ ok: !error, missing: error?.code === 'ENOENT', stopped: Boolean(error?.killed), out: String(stdout ?? ''), err: String(stderr ?? '') })));
+export function cli(args, { timeout = 15_000, exe = tailscaleExe() } = {}) {
+  return new Promise(resolve => {
+    const result = { ok: false, missing: false, stopped: false, out: '', err: '' }, group = process.platform !== 'win32';
+    const child = spawn(exe, args, { windowsHide: true, detached: group, stdio: ['ignore', 'pipe', 'pipe'] });
+    // On a Mac the command starts the app's own program, so the whole group ends. A share left waiting would go live later by itself.
+    const end = () => { try { if (group) process.kill(-child.pid, 'SIGKILL'); else child.kill(); } catch { /* already ended */ } };
+    const timer = setTimeout(() => { result.stopped = true; end(); }, timeout);
+    for (const [key, stream] of [['out', child.stdout], ['err', child.stderr]]) stream.setEncoding('utf8').on('data', text => {
+      result[key] += text;
+      // serve and funnel name the page that turns them on, then wait for it.
+      if (['serve', 'funnel'].includes(args[0]) && /\s$/.test(result[key]) && PAGE.test(result[key])) end();
+    });
+    child.once('error', error => { clearTimeout(timer); resolve({ ...result, missing: error.code === 'ENOENT' }); });
+    child.once('close', code => { clearTimeout(timer); resolve({ ...result, ok: code === 0 }); });
+  });
 }
 const json = text => { try { return JSON.parse(text); } catch { return null; } };
 /** The reason Tailscale gave, with the page that turns the feature on when it names one. */
 function why(result) {
   if (result.missing) return 'Tailscale is not installed on this computer.';
-  const text = (result.err + '\n' + result.out).trim(), link = /https:\/\/login\.tailscale\.com\/\S+/.exec(text)?.[0];
+  const text = (result.err + '\n' + result.out).trim(), link = PAGE.exec(text)?.[0];
   if (link) return `Tailscale needs this turned on once. Open ${link}`;
   if (result.stopped) return 'Tailscale did not answer in time.';
   return text.split('\n').map(line => line.trim()).filter(Boolean).slice(0, 3).join(' ').slice(0, 400) || 'Tailscale refused this.';
@@ -51,10 +64,12 @@ const SWITCHES = {
   use_names: ['accept-dns'], use_networks: ['accept-routes'], offer_exit: ['advertise-exit-node'], keep_local_network: ['exit-node-allow-lan-access'],
   block_incoming: ['shields-up'], auto_update: ['auto-update'], web_settings: ['webclient'], ssh: ['ssh'], app_connector: ['advertise-connector'], report_posture: ['report-posture'],
 };
+/** What the Tailscale app on a Mac cannot do: it refuses both. */
+const missing = mac ? ['app_connector', ...(existsSync('/Applications/Tailscale.app') ? ['ssh'] : [])] : [];
 async function settings(run) {
   const found = table(await must(run, ['get']));
   return {
-    ...Object.fromEntries(Object.entries(SWITCHES).map(([key, [flag]]) => [key, found[flag] === 'true'])),
+    ...Object.fromEntries(Object.entries(SWITCHES).filter(([key]) => !missing.includes(key)).map(([key, [flag]]) => [key, found[flag] === 'true'])),
     exit: found['exit-node'] || null, relay_port: found['relay-server-port'] || null, networks: (found['advertise-routes'] || '').split(',').filter(Boolean),
   };
 }
@@ -187,6 +202,7 @@ const ACTIONS = {
   async set(run, args) {
     const flags = [];
     for (const [key, value] of Object.entries(args.settings ?? {})) {
+      if (missing.includes(key)) throw new Error(`The Tailscale app on a Mac cannot do this: ${key}.`);
       if (SWITCHES[key] && typeof value === 'boolean') flags.push(`--${SWITCHES[key][0]}=${value}`);
       else if (key === 'relay' && typeof value === 'boolean') flags.push('--relay-server-port=' + (value ? 40000 : ''));
       else if (key === 'networks' && Array.isArray(value) && value.every(network)) flags.push('--advertise-routes=' + value.join(','));

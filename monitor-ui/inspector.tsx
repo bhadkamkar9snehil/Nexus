@@ -84,7 +84,7 @@ function Command({node}:{node:Node}){
 function Apps({node}:{node:Node}){
  const [shared,Shared]=useState<Share[]|null>(null),[error,Problem]=useState(''),started=useRef(false);
  if(!started.current){started.current=true;queueMicrotask(()=>void onDevice(node.id,'details').then(r=>Shared(r.shared)).catch(e=>Problem((e as Error).message)));}
- return <div><h3>Shared apps</h3>{error?<p className="text-destructive">{error}</p>:!shared?<p className="nw-muted">Reading…</p>:<ul className="dv-rows">{shared.filter(s=>s.url).map(s=><li key={s.url}><button type="button" title={s.url!} onClick={()=>void api('/api/open',{url:s.url})}><span>{s.path==='/'?s.target.replace(/^https?:\/\//,''):s.path}</span><ArrowUpRight/></button></li>)}{!shared.some(s=>s.url)&&<li className="nw-muted">Nothing shared</li>}</ul>}</div>;
+ return <div><h3>Shared apps</h3>{error&&<p role="alert" className="text-destructive">{error}</p>}{!shared?!error&&<p className="nw-muted">Reading…</p>:<ul className="dv-rows">{shared.filter(s=>s.url).map(s=><li key={s.url}><button type="button" title={s.url!} onClick={()=>{Problem('');api('/api/open',{url:s.url}).catch(e=>Problem((e as Error).message));}}><span>{s.path==='/'?s.target.replace(/^https?:\/\//,''):s.path}</span><ArrowUpRight/></button></li>)}{!shared.some(s=>s.url)&&<li className="nw-muted">Nothing shared</li>}</ul>}</div>;
 }
 /** What the other computer may do here. */
 function Allowed({peer,refresh,run,busy}:{peer:NonNullable<Node['peer']>;refresh:()=>void;run:RunWork;busy:boolean}){

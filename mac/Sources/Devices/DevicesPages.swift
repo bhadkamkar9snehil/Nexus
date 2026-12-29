@@ -316,7 +316,7 @@ private struct NetworkView: View {
             if let settings = net.settings, !settings.isNull {
                 let saved = settings["networks"].array.compactMap(\.string).joined(separator: ", ")
                 VStack(alignment: .leading, spacing: 9) {
-                    ForEach(switches, id: \.0) { key, text in SwitchRow(text, settings[key].bool == true) { on in work.change { try await DeviceWork.set([key: .bool(on)]) } } }
+                    ForEach(switches.filter { !settings[$0.0].isNull }, id: \.0) { key, text in SwitchRow(text, settings[key].bool == true) { on in work.change { try await DeviceWork.set([key: .bool(on)]) } } }
                     SwitchRow("Relay for my other devices", settings["relay_port"].string != nil || settings["relay_port"].number != nil) { on in work.change { try await DeviceWork.set(["relay": .bool(on)]) } }
                     Text("Networks this computer offers").padding(.top, 4)
                     HStack {

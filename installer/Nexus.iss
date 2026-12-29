@@ -224,8 +224,9 @@ begin
     else begin
       Provisioned := True;
       if WizardSilent then
-        // Setup is elevated; the app itself must run with the user's normal rights.
-        ExecAsOriginalUser(ExpandConstant('{app}\Nexus.Desktop.exe'), '', ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode);
+        // The updater starts Setup elevated, so ExecAsOriginalUser would give the window administrator rights. The running Explorer
+        // opens it with the user's normal rights; otherwise nothing can be dropped on it.
+        Exec(ExpandConstant('{win}\explorer.exe'), '"' + ExpandConstant('{app}\Nexus.Desktop.exe') + '"', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
     end;
   end;
 end;

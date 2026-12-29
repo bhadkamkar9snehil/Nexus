@@ -154,8 +154,9 @@ export async function mailboxSummary(root) {
   for (const m of await mailbox(root)) {
     if (!summaries.has(m.peer)) summaries.set(m.peer, { peer: m.peer, unread: 0, latest: null });
     const summary = summaries.get(m.peer);
-    if (m.box === 'in' && !m.read) summary.unread++;
-    if (!summary.latest || m.at >= summary.latest.at) {
+    const isNew = m.box === 'in' && !m.read;
+    // Next to "1 new message" stands that message, not a later one the owner wrote.
+    if (isNew ? !summary.unread++ || m.at >= summary.latest.at : !summary.unread && (!summary.latest || m.at >= summary.latest.at)) {
       summary.latest = { at: m.at, box: m.box, preview: m.subject?.trim() || m.body.trim().slice(0, 160) };
     }
   }

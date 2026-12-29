@@ -6,8 +6,8 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
-import { sharesOf, shareTarget, tailscale, tailscaleQuestion, type Run } from '../../tailscale.mjs';
-import { broadcasts, deviceAction, offered, sendUpload, wakePacket, withNexus } from '../../device-actions.mjs';
+import { cli, sharesOf, shareTarget, tailscale, tailscaleQuestion, type Run } from '../../tailscale.mjs';
+import { broadcasts, deviceAction, offered, sendUpload, wakePacket, wakeTargets, withNexus } from '../../device-actions.mjs';
 import { admin, adminQuestion } from '../../tailscale-admin.mjs';
 import { addPeer } from '../../peers.mjs';
 import { createApprovals } from '../approvals.js';
@@ -113,7 +113,7 @@ test('actions on a paired computer go through Nexus, and it can be woken later',
   const call = async (_: string, device: string, name: string, args: any) => {
     calls.push([device, name, args]);
     if (name === 'nexus_tailscale') return text({ shared: [{ port: 443, url: 'https://mac/' }] });
-    if (args.language === 'node') return text({ outcome: 'succeeded', output: JSON.stringify({ home: '/Users/x', cards: ['aa:bb:cc:dd:ee:ff', '00:00:00:00:00:00'] }) });
+    if (args.language === 'node') return text({ outcome: 'succeeded', output: JSON.stringify({ home: '/Users/x', user: 'x', cards: [{ mac: 'aa:bb:cc:dd:ee:ff', address: '10.9.0.4', netmask: '255.255.255.0' }, { mac: '00:00:00:00:00:00', address: '10.9.0.5', netmask: '255.255.255.0' }] }) });
     if (args.script === 'pmset displaysleepnow') return text({ outcome: 'failed', output: 'not allowed' });
     return text({ outcome: 'succeeded', output: 'ok', exit_code: 0 });
   };
@@ -124,17 +124,33 @@ test('actions on a paired computer go through Nexus, and it can be woken later',
   await act('clipboard');
   assert.deepEqual([calls.at(-1)[0], calls.at(-1)[2].script, calls.at(-1)[2].stdin], ['macbook', 'LC_CTYPE=UTF-8 pbcopy', 'copied']);
   await act('terminal');
-  assert.deepEqual(opened, ['ssh 100.64.0.2']);
+  assert.deepEqual(opened, ['ssh x@100.64.0.2'], 'as the user of that computer');
   assert.equal((await act('command', { text: 'uname' })).output, 'ok');
   await assert.rejects(act('lock'), /mac: not allowed/);
   await assert.rejects(act('wake'), /not possible/);
   await assert.rejects(deviceAction(root, { action: 'command', name: 'server', text: 'x' }, options), /not possible/);
   online = false;
   await assert.rejects(act('restart'), /offline/);
-  await act('wake');
-  assert.deepEqual(woken, [['aa:bb:cc:dd:ee:ff']]);
+  await assert.rejects(act('wake'), /another network/);
+  assert.deepEqual(woken, []);
+  assert.deepEqual(wakeTargets(['aa:bb:cc:dd:ee:ff 10.9.0.255', 'old'], ['10.9.0.255', '10.8.0.255']), [['aa:bb:cc:dd:ee:ff', '10.9.0.255'], ['old', '10.9.0.255'], ['old', '10.8.0.255']]);
+  online = true;
+  assert.equal((await withNexus(root, (await list()).devices))[0].actions.includes('wake'), false);
+  await act('sleep');
+  assert.equal((await withNexus(root, (await list()).devices))[0].actions[0], 'wake', 'Tailscale still calls it online');
   assert.equal(wakePacket('aa:bb:cc:dd:ee:ff').length, 102);
   assert.deepEqual(broadcasts({ a: [{ family: 'IPv4', internal: false, address: '192.168.4.7', netmask: '255.255.254.0' }, { family: 'IPv4', internal: false, address: '100.64.0.1', netmask: '255.255.255.255' }] }), ['192.168.5.255']);
+});
+
+test('a share that waits for a page to be opened ends at once and leaves nothing running', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'nexus-wait-')), here = process.cwd(), began = Date.now();
+  // node stands in for Tailscale: `node funnel` runs funnel.js.
+  await writeFile(join(folder, 'funnel.js'), "console.log('Open https://login.tailscale.com/f/funnel?node=x');setTimeout(()=>require('fs').writeFileSync('late',''),2500)");
+  process.chdir(folder);
+  try { const found = await cli(['funnel'], { exe: process.execPath }); assert.equal(found.ok, false); assert.match(found.out, /login\.tailscale/); } finally { process.chdir(here); }
+  assert.ok(Date.now() - began < 2400);
+  await new Promise(resolve => setTimeout(resolve, 3000));
+  assert.equal(existsSync(join(folder, 'late')), false);
 });
 
 test('a dropped file is sent under its own name and leaves nothing behind', async () => {

@@ -8,6 +8,7 @@ export function myAddress(): string | undefined;
 export function publicAgents(root: string): { agent: string; app: string; folder: string; at: number }[];
 export function agentsIn(root: string, app: string, cwd: string): string[];
 export function mailFor(root: string, app: string, agents: string[], options?: { all?: boolean; sinceAt?: number }): import('./peer-message-store.mjs').AgentMessage[];
+export function withPictures(body: string): string;
 export function readMine(root: string, options?: { all?: boolean; limit?: number }): Shown[];
 export function waitMine(root: string, options: { answerTo?: string; ms: number }): Promise<Shown[]>;
 export function newsForMe(root: string): Heading[];

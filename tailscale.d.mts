@@ -1,5 +1,5 @@
 type Result = { ok: boolean; missing: boolean; stopped: boolean; out: string; err: string };
-export type Run = (args: string[], options?: { timeout?: number }) => Promise<Result>;
+export type Run = (args: string[], options?: { timeout?: number; exe?: string }) => Promise<Result>;
 export type Share = { port: number; path: string | null; target: string; reach: 'devices' | 'internet'; url: string | null };
 export const TAILSCALE_ACTIONS: string[];
 export function tailscaleExe(): string;

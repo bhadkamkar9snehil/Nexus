@@ -2,14 +2,14 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
-import { appName, appOf, mailFor, publicAgents } from '../../agents.mjs';
+import { appName, appOf, mailFor, publicAgents, withPictures } from '../../agents.mjs';
 import { deliverHere, getAgentSession, putAgentSession } from '../../peer-message-store.mjs';
-import { addPeer, agentsForPeer, allAgents, readMailbox, receive, selfName, sendMessage } from '../../peers.mjs';
+import { addPeer, agentsForPeer, allAgents, mailboxSummary, readMailbox, receive, selfName, sendMessage } from '../../peers.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
 
 const root = await mkdtemp(join(tmpdir(), 'nexus-agents-')), folder = await mkdtemp(join(tmpdir(), 'nexus-work-'));
@@ -35,6 +35,12 @@ test('the app name is recognised, and Nexus itself is no agent', () => {
     ['claude-code', 'codex', 'hermes', 't3-code', 'my-tool', undefined, undefined, undefined, undefined]);
   assert.equal(appOf('claude-code-3fa2c1'), 'claude-code');
   assert.equal(appOf('t3-code'), 't3-code');
+});
+
+test('an agent gets a picture as a file', async () => {
+  const text = withPictures('See ![a.png](data:image/png;base64,' + Buffer.from('picture').toString('base64') + ') here'), path = /\((.*)\)/.exec(text)![1];
+  assert.match(text, /^See !\[a\.png\]\(.+\.png\) here$/);
+  assert.equal(await readFile(path, 'utf8'), 'picture');
 });
 
 test('one agent writes to another here, is answered, and each message is announced and read once', async () => {
@@ -129,6 +135,10 @@ test('messages travel to an agent on another computer and keep working with Nexu
   assert.equal(await receive(b, bearer, { kind: 'chat', body: 'from 1.48', hop: 2 }), 200);
   assert.deepEqual(mailFor(b, 'claude-code', ['claude-code-cccccc']).map(m => [m.body, m.toAgent]), [['from 1.48', null]]);
   assert.equal((await readMailbox(b, { unread: true })).length, 2, 'the owner has read neither');
+  const { peer } = (await mailboxSummary(b))[0];
+  await sendMessage(b, { to: peer, kind: 'conversation', body: 'my own later words' }, network).catch(() => {});
+  assert.equal((await readMailbox(b, { box: 'out' })).length, 1);
+  assert.deepEqual((await mailboxSummary(b)).map(s => [s.unread, s.latest.preview]), [[2, 'from 1.48']], 'a new message is described by itself, not by what the owner wrote after it');
   await assert.rejects(sendMessage(a, { to: 'nowhere/codex', body: 'x' }), /Unknown computer/);
   await assert.rejects(sendMessage(a, { to: 'beta/a/b', body: 'x' }), /Invalid address/);
 });

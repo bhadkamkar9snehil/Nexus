@@ -1,7 +1,8 @@
 // The agents connected to this Nexus. Every MCP connection is one agent, named after its app with a short id: "claude-code-3fa2c1".
 // Nexus never starts an agent. A message to one that is not running waits in the mailbox until it, or another agent of the same app, connects.
-import { randomBytes } from 'node:crypto';
-import { statSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { peersFolder } from './data-folder.mjs';
 import { signalOf } from './database.mjs';
@@ -59,7 +60,13 @@ export function mailFor(root, app, agents, { all = false, sinceAt = Date.now() -
 }
 const sender = m => m.peer + (m.fromAgent ? '/' + m.fromAgent : '');
 export const heading = m => ({ message_id: m.messageId, from: sender(m), to: m.toAgent, subject: m.subject ?? '' });
-const shown = m => ({ ...heading(m), at: new Date(m.at).toISOString(), body: m.body, ...(m.inReplyTo ? { in_reply_to: m.inReplyTo } : {}), ...(m.readBy ? { read_by: m.readBy } : {}) });
+/** A picture in a message is a long text no agent can read. It becomes a file, and the message names it. */
+export const withPictures = body => body.replace(/data:image\/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)/g, (_, kind, data) => {
+  const bytes = Buffer.from(data, 'base64'), folder = join(tmpdir(), 'nexus-pictures'), path = join(folder, createHash('sha256').update(bytes).digest('hex').slice(0, 24) + '.' + kind);
+  mkdirSync(folder, { recursive: true, mode: 0o700 }); writeFileSync(path, bytes, { mode: 0o600 });
+  return path;
+});
+const shown = m => ({ ...heading(m), at: new Date(m.at).toISOString(), body: withPictures(m.body), ...(m.inReplyTo ? { in_reply_to: m.inReplyTo } : {}), ...(m.readBy ? { read_by: m.readBy } : {}) });
 const mine = (root, options) => me ? mailFor(root, me.app, [me.agent], options) : [];
 
 /** The messages for this agent. Those it returns are read: no other agent gets them as new. */

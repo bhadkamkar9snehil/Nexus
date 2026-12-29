@@ -1,6 +1,7 @@
 type Device = Record<string, any>;
 export const deviceQuestion: (args: { action?: string; name?: string }) => string | undefined;
-export function offered(device: Device, nexus?: string | null, card?: string[]): string[];
+export function offered(device: Device, nexus?: string | null, card?: string[], asleep?: boolean): string[];
+export function wakeTargets(cards: string[], here?: string[]): [string, string][];
 export function wakePacket(card: string): Buffer;
 export function broadcasts(interfaces?: object): string[];
 export function withNexus(root: string, devices: Device[]): Promise<Device[]>;

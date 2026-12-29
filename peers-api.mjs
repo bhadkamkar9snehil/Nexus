@@ -1,4 +1,5 @@
 // JSON API behind the Peers page of the monitor UI (loopback only, same-origin requests with an X-Nexus header).
+import { lookup } from 'node:dns/promises';
 import { announceChange } from './changes.mjs';
 import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, recentTailscale, runTailscale, tailnet } from './peers-auto.mjs';
 import {outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from './peer-message-store.mjs';
@@ -52,6 +53,9 @@ const routes = new Map([
   ['POST /api/open', async ({ body }) => {
     const url = URL.parse(String(body.url ?? ''));
     if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password) return fail(400, 'Only web links can be opened');
+    // Without Tailscale's names a shared address leads nowhere, and the browser does not say why.
+    if (url.hostname.endsWith('.ts.net') && !await Promise.race([lookup(url.hostname).then(() => true, () => false), new Promise(resolve => setTimeout(resolve, 5000, false))]))
+      return fail(409, 'This computer cannot find ' + url.hostname + '. Turn on "Use computer names" in Devices, Network.');
     await openers.link(url.href);
     return { status: 200, json: { ok: true } };
   }],

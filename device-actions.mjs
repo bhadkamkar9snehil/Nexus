@@ -12,16 +12,16 @@ import { toolPeers } from './peers.mjs';
 import { tailscale } from './tailscale.mjs';
 
 const mac = process.platform === 'darwin', MAX_FILE = 4 * 1024 ** 3;
-const start = (file, args) => new Promise((resolve, reject) => {
-  const child = spawn(file, args, { detached: true, stdio: 'ignore' });
+const start = (file, args, options) => new Promise((resolve, reject) => {
+  const child = spawn(file, args, { detached: true, stdio: 'ignore', ...options });
   child.once('error', reject).once('spawn', () => { child.unref(); resolve(); });
 });
 /** Opens an address or program for the person at this computer. */
 export const openers = {
   link: url => mac ? start('/usr/bin/open', [url]) : start('rundll32.exe', ['url.dll,FileProtocolHandler', url]),
   remoteDesktop: address => start('mstsc.exe', ['/v:' + address]),
-  // conhost opens a window of its own even though Nexus runs without one.
-  ssh: address => mac ? start('/usr/bin/open', ['ssh://' + address]) : start('conhost.exe', ['ssh.exe', address]),
+  // Nexus runs without a window, so `start` opens one, and /k keeps it when ssh ends with an error.
+  ssh: to => mac ? start('/usr/bin/open', ['ssh://' + to]) : start('cmd.exe', ['/d', '/c', 'start', 'cmd.exe', '/d', '/k', 'ssh.exe', to], { detached: false, windowsHide: true }),
 };
 // Without LC_CTYPE a Mac reads and writes accents and other scripts wrongly.
 const clipboard = () => new Promise((resolve, reject) => {
@@ -48,7 +48,8 @@ export const deviceQuestion = ({ action, name }) => ASK[action] && `${ASK[action
 const cardsFile = root => join(peersFolder(root), 'device-cards.json');
 const cards = root => readFile(cardsFile(root), 'utf8').then(JSON.parse).catch(() => ({}));
 async function keepCards(root, name, found) {
-  const valid = found.filter(card => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(card) && !/^(00:){5}00$/.test(card)).slice(0, 8), known = await cards(root);
+  // Each card is kept with the broadcast address of its network: "aa:bb:cc:dd:ee:ff 192.168.1.255".
+  const valid = found.filter(i => /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(i?.mac) && !/^(00:){5}00$/.test(i.mac)).flatMap(i => broadcasts({ i: [{ ...i, family: 'IPv4' }] }).map(to => i.mac + ' ' + to)).slice(0, 8), known = await cards(root);
   if (!valid.length || JSON.stringify(known[name]) === JSON.stringify(valid)) return;
   await mkdir(peersFolder(root), { recursive: true });
   const temporary = `${cardsFile(root)}.${process.pid}.tmp`;
@@ -59,34 +60,48 @@ export const wakePacket = card => Buffer.concat([Buffer.alloc(6, 0xff), ...Array
 /** The broadcast address of every network this computer is on. */
 export const broadcasts = (interfaces = networkInterfaces()) => [...new Set(Object.values(interfaces).flat().filter(i => i?.family === 'IPv4' && !i.internal && !i.address.startsWith('100.'))
   .map(i => { const mask = i.netmask.split('.').map(Number); return i.address.split('.').map((part, n) => Number(part) | (255 ^ mask[n])).join('.'); }))];
-async function wake(list) {
+/** Sends the signal to the networks a card was last on. A signal stays inside its network, so another one cannot be woken from here. */
+export function wakeTargets(list, here = broadcasts()) {
+  return list.flatMap(entry => { const [card, network] = entry.split(' '); return (network ? here.filter(to => to === network) : here).map(to => [card, to]); });
+}
+async function wake(targets) {
   const socket = createSocket('udp4');
   try {
     await new Promise((resolve, reject) => socket.once('error', reject).bind(0, resolve));
     socket.setBroadcast(true);
-    for (const card of list) for (const address of broadcasts()) await new Promise((resolve, reject) => socket.send(wakePacket(card), 9, address, error => error ? reject(error) : resolve()));
+    for (const [card, address] of targets) await new Promise((resolve, reject) => socket.send(wakePacket(card), 9, address, error => error ? reject(error) : resolve()));
   } finally { socket.close(); }
 }
 
+/** Computers that were just put to sleep or shut down from here. Tailscale calls them online for some minutes more. */
+const resting = new Map(), REST = 15 * 60_000;
 /** What the Devices page offers for a device. `nexus` is its name in Nexus when it is the owner's own, paired computer. */
-export function offered({ os, online, takes_files }, nexus, card) {
+export function offered({ os, online, takes_files }, nexus, card, asleep = false) {
   if (!online) return card ? ['wake'] : [];
   const own = nexus && SCRIPTS[os] ? ['details', 'files', 'command', 'clipboard', 'settings', 'lock', 'sleep', 'restart', 'shutdown'] : [];
   // Remote Desktop comes with Windows and Screen Sharing with a Mac. From the other system neither opens without an extra app.
   const screen = os === 'windows' ? !mac : os === 'macOS' && mac;
-  return [...(screen ? ['screen'] : []), ...(os === 'linux' || os === 'macOS' ? ['terminal'] : []), ...(takes_files ? ['file'] : []), 'test', ...own];
+  return [...(asleep && card ? ['wake'] : []), ...(screen ? ['screen'] : []), ...(os === 'linux' || os === 'macOS' ? ['terminal'] : []), ...(takes_files ? ['file'] : []), 'test', ...own];
 }
 export async function withNexus(root, devices) {
   const [peers, known] = await Promise.all([toolPeers(root), cards(root)]), hosts = peer => [peer.url, ...(peer.urls ?? [])].map(url => { try { return new URL(url).hostname; } catch { return ''; } });
-  return devices.map(device => { const nexus = peers.find(p => hosts(p).includes(device.address))?.name ?? null; return { ...device, nexus, actions: offered(device, nexus, known[device.name]) }; });
+  return devices.map(device => { const nexus = peers.find(p => hosts(p).includes(device.address))?.name ?? null; return { ...device, nexus, actions: offered(device, nexus, known[device.name], Date.now() - (resting.get(device.name) ?? 0) < REST) }; });
 }
 
 async function there(root, device, name, args, call = callDevice) {
   const answer = await call(root, device.nexus, name, args), text = answer?.content?.[0]?.text ?? '';
   if (!answer || answer.isError) throw new Error(text.slice(0, 300) || `${device.name}: it did not work`);
+  resting.delete(device.name);
   try { return JSON.parse(text); } catch { return { text }; }
 }
-const ABOUT = "import{homedir,networkInterfaces}from'node:os';console.log(JSON.stringify({home:homedir(),cards:[...new Set(Object.values(networkInterfaces()).flat().filter(i=>!i.internal&&i.family==='IPv4'&&!i.address.startsWith('100.')).map(i=>i.mac))]}))";
+const ABOUT = "import{homedir,networkInterfaces,userInfo}from'node:os';console.log(JSON.stringify({home:homedir(),user:userInfo().username,cards:Object.values(networkInterfaces()).flat().filter(i=>!i.internal&&i.family==='IPv4'&&!i.address.startsWith('100.')).map(({mac,address,netmask})=>({mac,address,netmask}))}))";
+/** The home folder, the user and the network cards of a computer. The cards are kept for waking it. */
+async function about(root, device, call) {
+  const { output } = await there(root, device, 'nexus_run_script', { language: 'node', script: ABOUT, label: 'Devices page' }, call);
+  const { home = null, user = '', cards: found = [] } = (() => { try { return JSON.parse(output); } catch { return {}; } })();
+  await keepCards(root, device.name, found);
+  return { home, user };
+}
 /** A name in Downloads that is not taken yet. */
 function inDownloads(name) {
   const folder = join(homedir(), 'Downloads'), end = extname(name), stem = basename(name, end);
@@ -94,9 +109,7 @@ function inDownloads(name) {
 }
 const REMOTE = {
   async details(root, device, _, call) {
-    const [apps, about] = await Promise.all([there(root, device, 'nexus_tailscale', { action: 'status' }, call).catch(() => null), there(root, device, 'nexus_run_script', { language: 'node', script: ABOUT, label: 'Devices page' }, call)]);
-    const { home = null, cards: found = [] } = (() => { try { return JSON.parse(about.output); } catch { return {}; } })();
-    await keepCards(root, device.name, found);
+    const [apps, { home }] = await Promise.all([there(root, device, 'nexus_tailscale', { action: 'status' }, call).catch(() => null), about(root, device, call)]);
     return { home, shared: apps?.shared ?? [] };
   },
   async files(root, device, { path, offset }, call) {
@@ -114,25 +127,42 @@ const REMOTE = {
     return { output: result.output ?? '', outcome: result.outcome, exit_code: result.exit_code ?? null };
   },
 };
+/** What starts here: a program for the person at this computer, or the wake signal. */
+const HERE = {
+  async wake(root, { name }, { signal }) {
+    const targets = wakeTargets((await cards(root))[name]);
+    if (!targets.length) throw new Error(`${name} was last on another network, and a wake signal from this computer does not reach it.`);
+    await signal(targets);
+  },
+  screen: (_, { os, address }, { open }) => os === 'macOS' ? open.link('vnc://' + address) : open.remoteDesktop(address),
+  async terminal(root, device, { open, call }) {
+    // Without a name ssh tries the user name of this computer.
+    const { user } = device.nexus ? await about(root, device, call).catch(() => ({})) : {};
+    await open.ssh((/^\w[\w.-]*$/.test(user ?? '') ? user + '@' : '') + device.address);
+  },
+  async settings(root, device, { open, call }) {
+    await there(root, device, 'nexus_tailscale', { action: 'set', settings: { web_settings: true }, confirm: true }, call);
+    await open.link(`http://${device.address}:5252`);
+  },
+};
+/** Runs the script of an action on the other computer. */
+async function runThere(root, device, action, { call, read }) {
+  const [language, script] = SCRIPTS[device.os][action] ?? [], stdin = action === 'clipboard' ? await read() : undefined, rests = ['sleep', 'shutdown'].includes(action);
+  if (!script) throw new Error('This is not possible with this device.');
+  if (action === 'clipboard' && !stdin) throw new Error('The clipboard holds no text.');
+  // The card is needed to wake it later, and can only be asked for now.
+  if (rests) await about(root, device, call).catch(() => {});
+  const result = await there(root, device, 'nexus_run_script', { language, script, ...(stdin && { stdin }), label: 'Devices page' }, call);
+  if (result.outcome !== 'succeeded') throw new Error(`${device.name}: ${String(result.output ?? result.outcome).trim().slice(0, 300)}`);
+  if (rests) resting.set(device.name, Date.now());
+}
 /** Runs one action on the device called `name`. */
 export async function deviceAction(root, args, { list = () => tailscale({ action: 'status' }), open = openers, call, read = clipboard, signal = wake } = {}) {
-  const { action, name } = args, [device] = await withNexus(root, (await list()).devices.filter(d => d.name === name));
+  const { action, name } = args, [device] = await withNexus(root, (await list()).devices.filter(d => d.name === name)), use = { open, call, read, signal };
   if (!device) throw new Error('Unknown device.');
   if (!device.actions.includes(action === 'get_file' ? 'files' : action)) throw new Error(device.online ? 'This is not possible with this device.' : `${name} is offline.`);
   if (REMOTE[action]) return REMOTE[action](root, device, args, call);
-  if (action === 'wake') await signal((await cards(root))[name]);
-  else if (action === 'screen') await (device.os === 'macOS' ? open.link('vnc://' + device.address) : open.remoteDesktop(device.address));
-  else if (action === 'terminal') await open.ssh(device.address);
-  else if (action === 'settings') {
-    await there(root, device, 'nexus_tailscale', { action: 'set', settings: { web_settings: true }, confirm: true }, call);
-    await open.link(`http://${device.address}:5252`);
-  } else {
-    const [language, script] = SCRIPTS[device.os][action] ?? [], stdin = action === 'clipboard' ? await read() : undefined;
-    if (!script) throw new Error('This is not possible with this device.');
-    if (action === 'clipboard' && !stdin) throw new Error('The clipboard holds no text.');
-    const result = await there(root, device, 'nexus_run_script', { language, script, ...(stdin && { stdin }), label: 'Devices page' }, call);
-    if (result.outcome !== 'succeeded') throw new Error(`${name}: ${String(result.output ?? result.outcome).trim().slice(0, 300)}`);
-  }
+  await (HERE[action] ? HERE[action](root, device, use) : runThere(root, device, action, use));
   return { done: true };
 }
 
