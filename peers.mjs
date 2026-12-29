@@ -192,12 +192,12 @@ async function resolveSendTarget(root, to, kind) {
   return { name, self, toAgent, peer, kind: kind === 'conversation' ? (!peer || peer.allow?.chat ? 'chat' : 'mail') : kind };
 }
 
-export async function sendMessage(root,{to,kind='mail',subject,body,thread,project,trace,parentSpanId,fromAgent,inReplyTo,requestKey,queueOnly=false},fetcher=fetch){
+export async function sendMessage(root,{to,kind='mail',subject,body,thread,project,trace,parentSpanId,fromAgent,inReplyTo,by,requestKey,queueOnly=false},fetcher=fetch){
  const target=await resolveSendTarget(root,to,kind),{name,self,peer}=target;
  kind=target.kind;thread=cleanTag(thread);project=cleanTag(project);
  validate({kind,subject,body,thread,project});
  if(inReplyTo!==undefined&&!validMessageId(inReplyTo))throw Error('Invalid message id');
- const payload=envelope({kind,subject,body,thread,project,toAgent:target.toAgent,fromAgent:agentName(fromAgent),inReplyTo});
+ const payload=envelope({kind,subject,body,thread,project,toAgent:target.toAgent,fromAgent:agentName(fromAgent),inReplyTo,by});
  trace=validTrace(trace)?trace:traceId();
  if(!peer){const sent=deliverHere(root,{self,payload,requestKey,trace,parentSpanId});return {...outboundStatus(root,sent.messageId),from:self};}
  checkGrant(peer,kind);
@@ -343,6 +343,9 @@ const tailscaleRoute=peer=>peer?.own&&peer.enabled&&peer.outbound?candidates(pee
 export async function ownRoutes(root){return (await load(root)).peers.map(p=>({name:p.name,token:p.outbound,url:tailscaleRoute(p)})).filter(p=>p.url);}
 const threadFields = (payload) => { const thread = cleanTag(payload.thread), project = cleanTag(payload.project); return { ...(thread ? { thread } : {}), ...(project ? { project } : {}) }; };
 
+/** What the sender says about itself and the message, without anything invalid. */
+const senderFields = payload => ({toAgent:agentName(payload.toAgent)??null,...(agentName(payload.fromAgent)?{fromAgent:payload.fromAgent}:{}),...(validMessageId(payload.inReplyTo)?{inReplyTo:payload.inReplyTo}:{}),...(['user','nexus'].includes(payload.by)?{by:payload.by}:{})});
+
 /** Handles legacy and versioned peer delivery. */
 export async function receive(root, authorization, payload, onMessage, {onReceipt,recordEvent=false}={}) {
   const peer=await authenticatedPeer(root,authorization);
@@ -350,10 +353,10 @@ export async function receive(root, authorization, payload, onMessage, {onReceip
   if (!peer.enabled) {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:403});return 403;}
   try { validate(payload); } catch {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:400});return 400;}
   if (!peer.allow[payload.kind]) {beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind}).finish('blocked','refused',{httpStatus:403});return 403;}
-  const meta={toAgent:agentName(payload.toAgent)??null,...(agentName(payload.fromAgent)?{fromAgent:payload.fromAgent}:{}),...(validMessageId(payload.inReplyTo)?{inReplyTo:payload.inReplyTo}:{})};
+  const meta=senderFields(payload);
   if(payload.messageId!==undefined&&!validMessage(payload.messageId)||payload.requestKey!==undefined&&!validRequestKey(payload.requestKey)||payload.messageVersion!==undefined&&payload.messageVersion!==1||payload.messageVersion===1&&(!payload.senderDeviceId||!payload.messageId||!payload.requestKey))return 400;
   const messageId=payload.messageId??randomBytes(16).toString('hex'),requestKey=payload.requestKey??messageId;
-  const identity={peerKey:pairingKey(peer),messageId,requestKey,remoteId:payload.senderDeviceId,payload:envelope({...payload,fromAgent:undefined,inReplyTo:undefined,...meta})};
+  const identity={peerKey:pairingKey(peer),messageId,requestKey,remoteId:payload.senderDeviceId,payload:envelope({...payload,fromAgent:undefined,inReplyTo:undefined,by:undefined,...meta})};
   try{const prior=lookupInbound(root,identity);if(prior){wakeOutbound(root,peer.name);onReceipt?.(prior);return 200;}}catch(e){if(e.code==='MESSAGE_CONFLICT')return 409;throw e;}
   const advertised = cleanAddresses(payload.addresses);
   await updateRoutes(root, peer.name, { addresses: advertised });
@@ -361,7 +364,7 @@ export async function receive(root, authorization, payload, onMessage, {onReceip
   const offered = advertised.find(u => isRelayAddress(u) && u.startsWith('https://'));
   if (offered && !await relayAddress(root)) { await setupRelay(root, new URL(offered).origin); addressCache.at = 0; }
   const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,agentId:meta.fromAgent,bytes:Buffer.byteLength(payload.body)});
-  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...threadFields(payload),...meta};
+  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,own:peer.own===true,...threadFields(payload),...meta};
   let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});
   onReceipt?.(accepted.receipt);

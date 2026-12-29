@@ -158,7 +158,7 @@ export async function startWebhook(root, options = {}) {
         if (config.notify.includes(kind)) notify(event.project || 'GitLab', event.title);
         // Forward a copy to the chosen peers; a peer that is off or offline must not fail GitLab's delivery.
         if (config.forwardEvents.includes(kind)) {
-          for (const to of config.forward) sendMessage(root, { to, kind: 'mail', subject: `GitLab: ${event.title}`.slice(0, 200), body: JSON.stringify(event) }).catch(() => {});
+          for (const to of config.forward) sendMessage(root, { to, kind: 'mail', subject: `GitLab: ${event.title}`.slice(0, 200), body: JSON.stringify(event), by: 'nexus' }).catch(() => {});
         }
         events.length = Math.min(events.length, 50);
         done(200);

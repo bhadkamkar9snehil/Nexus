@@ -63,6 +63,7 @@ struct MessageRow: View {
                 }
                 let badge = [message.project, message.thread].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !badge.isEmpty && !inThread { Text(badge).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200).fixedSize(horizontal: false, vertical: true).help(badge) }
+                if message.by == "user" && !(message.fromAgent ?? "").isEmpty { Text("You asked").lineLimit(1) }
                 if let target = message.toAgent, !target.isEmpty { Text("To \(target)").lineLimit(1).frame(maxWidth: 200, alignment: .leading) }
                 if message.outgoing && !presented.deliveryIssue && message.deliveryState != nil && message.deliveryState != "delivered" { Text(MailWords.delivery(message)) }
                 if let reader = message.readBy, !reader.isEmpty { Text("Read by \(reader)").lineLimit(1) }

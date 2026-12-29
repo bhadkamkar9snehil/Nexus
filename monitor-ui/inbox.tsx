@@ -153,12 +153,13 @@ function MessageContent({m,d}:{m:Msg;d:Presented}){
  return d.event?<GitEventBody event={d.event} title={d.title??'GitLab event'} tone={d.tone}/>:<RichMessage text={m.body}/>;
 }
 function sameAuthor(a:Msg,b:Msg,da:Presented,db:Presented){
- return !da.important&&!db.important&&!da.event&&!db.event&&!a.subject&&!b.subject&&a.box===b.box&&a.fromAgent===b.fromAgent&&a.toAgent===b.toAgent&&a.kind===b.kind&&b.at-a.at<120000&&new Date(a.at).toDateString()===new Date(b.at).toDateString();
+ return !da.important&&!db.important&&!da.event&&!db.event&&!a.subject&&!b.subject&&a.box===b.box&&a.fromAgent===b.fromAgent&&a.by===b.by&&a.toAgent===b.toAgent&&a.kind===b.kind&&b.at-a.at<120000&&new Date(a.at).toDateString()===new Date(b.at).toDateString();
 }
 /** Who, to whom and when. How a message was delivered is said only while something is unfinished. */
 function MessageMeta({m,d,name,children}:{m:Msg;d:Presented;name:string;children:ReactNode}){
  const outgoing=m.box==='out',sending=outgoing&&!d.deliveryIssue&&m.deliveryState!=='delivered'&&!!m.deliveryState,Icon=outgoing?UserRound:Bot;
  return <header className="nw-message-meta"><span className="nw-author">{m.fromAgent?<AgentIdentity profile={m.fromAgent}/>:<><Icon size={14} aria-hidden="true"/>{outgoing?'You':name}</>}</span><MessageThreadBadge m={m}/>
+  {m.fromAgent&&m.by==='user'&&<span>You asked</span>}
   {m.toAgent&&<span>To {m.toAgent}</span>}
   {sending&&<span>{deliveryLabel(m)}</span>}
   {m.readBy&&<span>Read by {m.readBy}</span>}

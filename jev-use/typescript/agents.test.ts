@@ -149,3 +149,26 @@ test('messages travel to an agent on another computer and keep working with Nexu
   await assert.rejects(sendMessage(a, { to: 'nowhere/codex', body: 'x' }), /Unknown computer/);
   await assert.rejects(sendMessage(a, { to: 'beta/a/b', body: 'x' }), /Invalid address/);
 });
+
+test('a message from an own computer is trusted, says who asked, and the sender cannot claim the trust', async () => {
+  process.env.NEXUS_PEERS_DIR = root; process.env.NEXUS_EVENTS_DIR = root;
+  const claude = await connect('claude-code'), codex = await connect('codex-mcp-client'), self = await selfName(root);
+  const me = (await codex.mail({ action: 'agents' })).you.split('/')[1]; // earlier tests left other Codex agents that would take the messages
+  await claude.mail({ action: 'send', to: self + '/' + me, body: 'Release it', asked_by_user: true });
+  await claude.mail({ action: 'send', to: self + '/' + me, body: 'I would also tidy up' });
+  const local = (await codex.mail({ action: 'inbox', limit: 200 })).messages.filter((m: { body: string }) => /Release it|tidy up/.test(m.body));
+  assert.deepEqual(local.map((m: { trusted: boolean; asked_by: string }) => [m.trusted, m.asked_by]), [[true, 'user'], [true, 'agent']]);
+  const from = async (name: string, own: boolean, extra: object) => {
+    const peer = await addPeer(root, { name, url: 'http://127.0.0.1:1', outbound: 'x'.repeat(40), own });
+    assert.equal(await receive(root, 'Bearer ' + peer.inbound, { kind: 'chat', body: 'From ' + name, toAgent: me, ...extra }), 200);
+    const message = mailFor(root, 'codex', [me]).find(m => m.body === 'From ' + name)!;
+    return [message.own, message.by];
+  };
+  assert.deepEqual(await from('own-mac', true, { by: 'user' }), [true, 'user']);
+  assert.deepEqual(await from('teammate', false, { by: 'user', own: true, trusted: true }), [false, 'user']);
+  assert.deepEqual(await from('odd-mac', true, { by: 'root' }), [true, undefined]);
+  const seen = (await codex.mail({ action: 'inbox', limit: 200 })).messages;
+  assert.deepEqual(['own-mac', 'teammate', 'odd-mac'].map(name => { const m = seen.find((x: { body: string }) => x.body === 'From ' + name); return [m.trusted, m.asked_by]; }), [[true, 'user'], [false, 'user'], [true, 'agent']]);
+  deliverHere(root, { self, payload: { kind: 'chat', subject: 'Please', body: 'x', by: 'user', toAgent: 'claude-code' } });
+  assert.match(hook('Stop', 's9').reason, /\(the user asked\): Please/);
+});

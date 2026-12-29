@@ -1,4 +1,4 @@
-export type Heading = { message_id: string; from: string; to: string | null; subject: string };
+export type Heading = { message_id: string; from: string; to: string | null; subject: string; trusted: boolean; asked_by: 'user' | 'agent' | 'nexus' };
 export type Shown = Heading & { at: string; body?: string; body_preview?: string; body_bytes?: number; truncated?: boolean; in_reply_to?: string; read_by?: string };
 export function agentName(value: unknown): string | undefined;
 export function appOf(agent: string): string;

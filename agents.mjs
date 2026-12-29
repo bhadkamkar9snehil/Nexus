@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { peersFolder } from './data-folder.mjs';
 import { signalOf } from './database.mjs';
-import { agentMail, listAgentSessions, putAgentSession, removeAgentSession, takeMail } from './peer-message-store.mjs';
+import { agentMail, askedBy, trusted, listAgentSessions, putAgentSession, removeAgentSession, takeMail } from './peer-message-store.mjs';
 
 const KEEP_MS = 30 * 86_400_000, TOUCH_MS = 5 * 60_000;
 export const agentName = value => typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value) ? value : undefined;
@@ -60,7 +60,7 @@ export function mailFor(root, app, agents, { all = false, sinceAt = Date.now() -
 }
 const SUMMARY_PREVIEW = 240;
 const sender = m => m.peer + (m.fromAgent ? '/' + m.fromAgent : '');
-export const heading = m => ({ message_id: m.messageId, from: sender(m), to: m.toAgent, subject: m.subject ?? '' });
+export const heading = m => ({ message_id: m.messageId, from: sender(m), to: m.toAgent, subject: m.subject ?? '', trusted: trusted(m), asked_by: askedBy(m) });
 /** A picture in a message is a long text no agent can read. It becomes a file, and the message names it. */
 export const withPictures = body => body.replace(/data:image\/(png|jpe?g|gif|webp);base64,([A-Za-z0-9+/=]+)/g, (_, kind, data) => {
   const bytes = Buffer.from(data, 'base64'), folder = join(tmpdir(), 'nexus-pictures'), path = join(folder, createHash('sha256').update(bytes).digest('hex').slice(0, 24) + '.' + kind);

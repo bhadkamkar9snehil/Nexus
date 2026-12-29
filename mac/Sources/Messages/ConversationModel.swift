@@ -77,7 +77,7 @@ struct ConversationRow: Identifiable {
             let newDay = previous.map { !calendar.isDate(Words.date($0.0.at), inSameDayAs: Words.date(message.at)) } ?? true
             let grouped = previous.map { before, was in
                 !newDay && !was.important && !own.important && was.event == nil && own.event == nil && (before.subject ?? "").isEmpty && (message.subject ?? "").isEmpty
-                    && before.box == message.box && before.fromAgent == message.fromAgent && before.toAgent == message.toAgent && before.kind == message.kind && message.at - before.at < 120_000
+                    && before.box == message.box && before.fromAgent == message.fromAgent && before.by == message.by && before.toAgent == message.toAgent && before.kind == message.kind && message.at - before.at < 120_000
             } ?? false
             previous = (message, own)
             return ConversationRow(message: message, presented: own, day: newDay ? Words.date(message.at).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()) : nil, grouped: grouped)

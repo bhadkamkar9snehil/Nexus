@@ -29,10 +29,10 @@ const eventTypes = {
     match: (a: { kind?: string; project?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.project || d.project === a.project),
   },
   'peer.message': {
-    description: 'A message for an agent on this computer arrived. The payload names the sender, the agent it is for (null: any agent here) and the subject; read it with message_agents.',
+    description: 'A message for an agent on this computer arrived. The payload names the sender, the agent it is for (null: any agent here) and the subject, and says whether it comes from the user\'s own computers (trusted) and who asked for it (askedBy); read it with message_agents.',
     input: z.object({ kind: z.enum(['mail', 'chat']).optional(), from: z.string().max(40).optional(), to: z.string().max(64).optional() }).strict(),
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['mail', 'chat'] }, from: { type: 'string', description: 'Only this computer' }, to: { type: 'string', description: 'Only messages for this agent (app or app-id, as in message_agents agents), its app, or any agent' } }, additionalProperties: false },
-    payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, recordId:{type:'string'}, requestKey:{type:'string'}, from: { type: 'string' }, fromAgent: { type: ['string', 'null'] }, to: { type: ['string', 'null'] }, inReplyTo: { type: ['string', 'null'] }, kind: { type: 'string' }, subject: { type: 'string' } }, required: ['messageId', 'from', 'kind'] },
+    payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, recordId:{type:'string'}, requestKey:{type:'string'}, from: { type: 'string' }, fromAgent: { type: ['string', 'null'] }, to: { type: ['string', 'null'] }, inReplyTo: { type: ['string', 'null'] }, kind: { type: 'string' }, subject: { type: 'string' }, trusted: { type: 'boolean' }, askedBy: { type: 'string', enum: ['user', 'agent', 'nexus'] } }, required: ['messageId', 'from', 'kind'] },
     match: (a: { kind?: string; from?: string; to?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.from || d.from === a.from) && (!a.to || !d.to || d.to === a.to || d.to === appOf(a.to)),
   },
   'peer.delivery': {

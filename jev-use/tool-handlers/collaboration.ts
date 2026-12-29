@@ -51,7 +51,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
   registry.bind('message_agents', async ({ args, required, root, traceId, spanId }) => {
     const action = (args.action as string | undefined) ?? 'inbox', done = (answer: object) => JSON.stringify({ status: 'done', ...answer });
     const write = async (to: string, more: object = {}) => done(await sendMessage(root, { to, kind: 'conversation', subject: args.subject as string | undefined, body: required('body', 64 * 1024),
-      requestKey: args.request_key as string | undefined, queueOnly: true, trace: traceId, parentSpanId: spanId, fromAgent: myAddress(), ...more }));
+      requestKey: args.request_key as string | undefined, queueOnly: true, trace: traceId, parentSpanId: spanId, fromAgent: myAddress(), by: args.asked_by_user === true ? 'user' : undefined, ...more }));
     const delivery = () => outboundStatus(root, required('message_id'));
     switch (action) {
       case 'agents': { const me = myAddress(); return done({ you: me ? await selfName(root) + '/' + me : null, computers: await allAgents(root) }); }

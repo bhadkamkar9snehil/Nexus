@@ -6,13 +6,13 @@ struct MailMessage: Decodable, Identifiable, Hashable, Sendable {
     var trace: String?, thread: String?, project: String?, subject: String?
     var messageId: String?, deliveryState: String?, confirmation: String?
     var attempts: Int?, nextAttemptAt: Milliseconds?, lastError: String?
-    var fromAgent: String?, toAgent: String?, readBy: String?
+    var fromAgent: String?, toAgent: String?, readBy: String?, by: String?
 
     var outgoing: Bool { box == "out" }
     var unread: Bool { box == "in" && !read }
 
     private enum Keys: String, CodingKey {
-        case id, box, at, kind, body, read, trace, thread, project, subject, messageId, deliveryState, confirmation, attempts, nextAttemptAt, lastError, fromAgent, toAgent, readBy
+        case id, box, at, kind, body, read, trace, thread, project, subject, messageId, deliveryState, confirmation, attempts, nextAttemptAt, lastError, fromAgent, toAgent, readBy, by
     }
     /// One odd field in one record must never blank a whole conversation.
     init(from decoder: Decoder) throws {
@@ -23,7 +23,7 @@ struct MailMessage: Decodable, Identifiable, Hashable, Sendable {
         trace = read(.trace); thread = read(.thread); project = read(.project); subject = read(.subject)
         messageId = read(.messageId); deliveryState = read(.deliveryState); confirmation = read(.confirmation)
         attempts = read(.attempts); nextAttemptAt = read(.nextAttemptAt); lastError = read(.lastError)
-        fromAgent = read(.fromAgent); toAgent = read(.toAgent); readBy = read(.readBy)
+        fromAgent = read(.fromAgent); toAgent = read(.toAgent); readBy = read(.readBy); by = read(.by)
     }
 }
 struct MailThread: Decodable, Sendable { var messages: [MailMessage]? }

@@ -52,5 +52,5 @@ test('Claude Code is told of a message for it, without the body', async () => {
   await client.listTools(); // the agent is on the list from its first request
   const { messageId } = deliverHere('', { self: 'pc', payload: { kind: 'chat', subject: 'fixture', body: 'private', toAgent: 'claude-code', fromAgent: 'codex-aaaaaa' } });
   await until(() => seen.length >= 1);
-  assert.deepEqual(seen, [{ content: 'Message from pc/codex-aaaaaa: fixture', meta: { event: 'peer.message', message_id: messageId } }]);
+  assert.deepEqual(seen, [{ content: 'Message from pc/codex-aaaaaa: fixture', meta: { event: 'peer.message', message_id: messageId, trusted: 'true', asked_by: 'agent' } }]);
 });

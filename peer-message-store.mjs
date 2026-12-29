@@ -15,7 +15,7 @@ export const validRequestKey=v=>typeof v==='string'&&/^[A-Za-z0-9_.:-]{16,128}$/
 const uuid=v=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v);
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().filter(k=>v[k]!==undefined).map(k=>[k,canonical(v[k])])):v;
 const hash=v=>createHash('sha256').update(JSON.stringify(canonical(v))).digest('hex');
-export const envelope=m=>({kind:m.kind,subject:m.subject,body:m.body,...(m.thread?{thread:m.thread}:{}),...(m.project?{project:m.project}:{}),...(m.toAgent?{toAgent:m.toAgent}:{}),...(m.fromAgent?{fromAgent:m.fromAgent}:{}),...(m.inReplyTo?{inReplyTo:m.inReplyTo}:{})});
+export const envelope=m=>({kind:m.kind,subject:m.subject,body:m.body,...(m.thread?{thread:m.thread}:{}),...(m.project?{project:m.project}:{}),...(m.toAgent?{toAgent:m.toAgent}:{}),...(m.fromAgent?{fromAgent:m.fromAgent}:{}),...(m.inReplyTo?{inReplyTo:m.inReplyTo}:{}),...(m.by?{by:m.by}:{})});
 export class MessageConflict extends Error{constructor(){super('Message identity or request key conflicts with the stored envelope');this.code='MESSAGE_CONFLICT';}}
 function transaction(db,fn){db.exec('BEGIN IMMEDIATE');try{const result=fn();db.exec('COMMIT');return result}catch(e){db.exec('ROLLBACK');throw e}}
 // The stable principal is bound to the authenticated pairing, not a display name or a claimed UUID.
@@ -157,7 +157,11 @@ export function lookupInbound(root,{peerKey,messageId,requestKey,remoteId,payloa
  }));
 }
 /** The event for an arrived message. The body stays in the mailbox. */
-export const arrival=m=>({name:'peer.message',eventId:m.id,deduplicate:true,data:{messageId:m.messageId,recordId:m.id,requestKey:m.requestKey,from:m.peer,fromAgent:m.fromAgent??null,to:m.toAgent??null,inReplyTo:m.inReplyTo??null,kind:m.kind,subject:m.subject??''}});
+export const arrival=m=>({name:'peer.message',eventId:m.id,deduplicate:true,data:{messageId:m.messageId,recordId:m.id,requestKey:m.requestKey,from:m.peer,fromAgent:m.fromAgent??null,to:m.toAgent??null,inReplyTo:m.inReplyTo??null,kind:m.kind,subject:m.subject??'',trusted:trusted(m),askedBy:askedBy(m)}});
+/** Who a message is from: 'user' when the owner wrote it or told an agent to send it, 'nexus' for a forwarded GitLab event, otherwise 'agent'. */
+export const askedBy=m=>m.by==='user'||m.by==='nexus'?m.by:'agent';
+/** Written on one of the owner's own computers. Set by this Nexus from the pairing (`own`), never taken from the message. Forwarded events hold text of others. */
+export const trusted=m=>m.own===true&&m.by!=='nexus';
 export function acceptInbound(root,{peerKey,messageId,requestKey,remoteId,payload,message,recordEvent=false}){
  return use(root,db=>transaction(db,()=>{
   const p=principal(db,peerKey,remoteId,configuredPairs(root).filter(p=>p.inbound).map(pairingKey)),h=hash(payload),prior=findIdentity(db,'in',p.principal,messageId,requestKey,h);
@@ -445,7 +449,7 @@ export function deliverHere(root,{self,payload,requestKey,trace,parentSpanId,now
   if(prior)return {messageId:prior.message_id,requestKey:key,created:false};
   const messageId=randomBytes(16).toString('hex'),receipt={confirmation:'stored',remoteRecordId:randomBytes(16).toString('hex'),from:self};
   const common={...payload,peer:self,at:now,messageId,requestKey:key,trace,parentSpanId};
-  const message={...common,toAgent:payload.toAgent??null,id:receipt.remoteRecordId,box:'in'};
+  const message={...common,own:true,toAgent:payload.toAgent??null,id:receipt.remoteRecordId,box:'in'};
   insertMessage(db,{...common,id:messageId,box:'out'});insertMessage(db,message,1);
   db.prepare('INSERT INTO message_identities(box,owner,message_id,request_key,payload_hash,record_id,state,receipt) VALUES(?,?,?,?,?,?,?,?)').run('out','self',messageId,key,contentHash,messageId,'stored',JSON.stringify(receipt));
   if(sharedEventStore(root))appendEvent(db,arrival(message));
