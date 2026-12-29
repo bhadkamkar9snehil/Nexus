@@ -58,9 +58,15 @@ export async function closeRemoteSessions() { await Promise.all([...sessions.val
 const calls = new Map();
 const LOST = { status: 410, json: { error: 'Nexus restarted there during this call. Check whether it ran before repeating it.' } };
 
-async function run(peerName, { action, name, arguments: args = {} }) {
+const SKILL_METHODS = ['skills/list', 'resources/read'];
+async function skills(client, method, params) {
+  const { z } = await import('zod');
+  return client.request({ method, params }, z.looseObject({}), { timeout: CALL_MS });
+}
+async function run(peerName, { action, name, arguments: args = {}, method, params = {} }) {
+  const act = client => action === 'list' ? client.listTools() : action === 'skills' ? skills(client, method, params) : client.callTool({ name, arguments: args }, { timeout: CALL_MS });
   try {
-    return { status: 200, json: await withSession(peerName, client => action === 'list' ? client.listTools() : client.callTool({ name, arguments: args }, { timeout: CALL_MS })) };
+    return { status: 200, json: await withSession(peerName, act) };
   } catch (error) {
     return { status: 502, json: { error: String(error?.message ?? error).slice(0, 500) } };
   }
@@ -81,9 +87,11 @@ async function once(peerName, body) {
   const waiting = new Promise(resolve => { timer = setTimeout(resolve, hold, { status: 202, json: { pending: true } }); });
   try { return await Promise.race([calls.get(key), waiting]); } finally { clearTimeout(timer); }
 }
-const validRequest = ({ action, name, arguments: args = {} } = {}) => action === 'list' || action === 'awake' || (action === 'call' && typeof name === 'string' && typeof args === 'object' && Boolean(args));
+const isObject = value => typeof value === 'object' && Boolean(value);
+const validSkills = ({ method, params = {} }) => SKILL_METHODS.includes(method) && isObject(params) && (method === 'skills/list' || String(params.uri).startsWith('skill://'));
+const validRequest = ({ action, name, arguments: args = {}, ...rest } = {}) => action === 'list' || action === 'awake' || (action === 'call' && typeof name === 'string' && isObject(args)) || (action === 'skills' && validSkills(rest));
 
-/** Handles POST /peer/tools: {action:'awake'}, {action:'list'} or {action:'call', name, arguments}, with id, hold_ms and started from newer senders. */
+/** Handles POST /peer/tools: {action:'awake'}, {action:'list'}, {action:'skills', method, params} or {action:'call', name, arguments}, with id, hold_ms and started from newer senders. */
 export async function handleRemoteTools(root, remoteIp, authorization, body, tailscale) {
   const { status, peer } = await toolsPeer(root, authorization);
   if (status === 401) return { status, json: { error: 'Not paired with this computer' } };

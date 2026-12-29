@@ -131,6 +131,13 @@ async function receive(ask, local) {
   }
 }
 
+/** Asks another computer for its skills (skills/list, resources/read). A Nexus there that does not know this yet has none to offer. */
+export async function deviceSkills(root, device, method, params) {
+  const { status, json } = await request(root, device, { action: 'skills', method, params });
+  if (status !== 200) throw new Error(`${device}: ${status === 400 ? 'update Nexus there to use its skills' : json?.error ?? 'HTTP ' + status}`);
+  return json;
+}
+
 /** Runs a tool on another computer. Undefined when `device` names this one. */
 export async function callDevice(root, requested, name, args) {
   const device = String(requested).toLowerCase(), { selfName, listPeers } = await network();

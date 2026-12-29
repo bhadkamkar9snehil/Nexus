@@ -10,8 +10,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { McpServer, ProtocolError } from '@modelcontextprotocol/server';
 import {createFiles,FILES,filesCapability} from './files-extension.js';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
-import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
-import { skillFiles } from './skill-files.js';
+import { nexusSkills } from './skill-source.js';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
 import { attachClaudeChannel, eventInstructions } from './channel.js';
@@ -201,12 +200,11 @@ async function desktopTask(goal: string, app: string, expect: string, text: stri
   return result('step limit');
 }
 
-// Skills over MCP (io.modelcontextprotocol/skills, SEP-2640): every folder under skills/ is served as an Agent Skill —
-// skills/list, skills/get, resources/read of skill:// files with per-file SHA-256 digests, and resources/directory/read.
-// One catalog serves every connection. A missing or invalid skills folder is reported and the tools still serve.
-const skills = await SkillsExtension.load(skillFiles(join(root, 'skills')), { cacheHint: { ttlMs: 300_000, cacheScope: 'public' } })
-  .catch((error: unknown) => { console.error('WARNING: Skills over MCP is unavailable: ' + String(error)); return undefined; });
-const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://use-computer/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool.';
+// Skills over MCP (io.modelcontextprotocol/skills, SEP-2640): the packaged guide and the skills of the owner's other computers, as
+// skills/list, skills/get, resources/read of skill:// files with SHA-256 digests, and resources/directory/read. One catalog serves every connection.
+const connected = new Set<McpServer>();
+const skills = nexusSkills(root, () => { for (const one of connected) try { one.sendResourceListChanged(); } catch { /* that client has gone */ } });
+const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://use-computer/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool. Skills under skill://<computer>/ are installed on that other computer of the owner: use them like any skill, and run their scripts and paths there by passing that name as device.';
 
 /** Adds tips to an ordinary answer; a task handle or another protocol result stays as it is. */
 const withTips = <T extends { content?: unknown[] }>(result: T, tips: unknown[]): T => tips.length && Array.isArray(result.content) ? { ...result, content: [...result.content, ...tips] } : result;
@@ -277,8 +275,10 @@ const mailTip=(tool:string)=>{
 function createServer(era: 'legacy' | 'modern') {
 const calls = callWatch();
 const registry = createCoreRegistry();
-const mcp = new McpServer({ name: 'computer', title: 'Nexus', version }, { capabilities: { tools: {} }, extensions: skills ? [skills] : [], instructions: NEXUS_INSTRUCTIONS + (skills ? SKILL_INSTRUCTIONS + ' ' : '') + eventInstructions(era) });
+const mcp = new McpServer({ name: 'computer', title: 'Nexus', version }, { capabilities: { tools: {} }, extensions: [skills], instructions: NEXUS_INSTRUCTIONS + SKILL_INSTRUCTIONS + ' ' + eventInstructions(era) });
 const server = mcp.server;
+connected.add(mcp);
+server.onclose = () => { connected.delete(mcp); };
 const files=createFiles();
 server.registerCapabilities({extensions:{[FILES]:files.capabilities}});
 const fields=(obj:unknown,allowed:readonly string[])=>{if(!obj||typeof obj!=='object')return [];return allowed.filter(k=>Object.hasOwn(obj,k)).slice(0,24).map(k=>{const v=(obj as Record<string,unknown>)[k];return {name:k,type:v===null?'null':Array.isArray(v)?'array':typeof v,...(typeof v==='string'?{bytes:Buffer.byteLength(v)}:Array.isArray(v)?{count:v.length}:{})};});};

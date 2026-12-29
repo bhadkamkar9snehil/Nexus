@@ -84,7 +84,7 @@ export async function callPeerTools(root, name, request, fetcher = fetch, probe 
   const peer = (await toolPeers(root)).find(p => p.name === name), routes = peer ? toolRoutes(peer) : [];
   if (!routes.length) throw Error('Unknown device ' + name + '. Call list_devices.');
   const deadline = options.signal;
-  const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (request.action !== 'call' ? LIST_MS : TOTAL_MS);
+  const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (['call', 'skills'].includes(request.action) ? TOTAL_MS : LIST_MS);
   const checkRoute = url => probe(url, deadline);
   let url = await firstRoute(routes, checkRoute), started = false, failures = 0, failure, silent;
   while (url && Date.now() < end) {

@@ -79,10 +79,15 @@ No arguments, response contents, commands, raw session names, file contents, cre
 
 ## Skills over MCP
 
-Nexus implements the MCP **Skills** extension (`io.modelcontextprotocol/skills`, SEP-2640, beta) in full, using the SDK's `@modelcontextprotocol/server/ext/skills`. Every folder under `skills\` that holds a `SKILL.md` is served as an [Agent Skill](https://agentskills.io/specification); today that is `use-computer`. Add a folder and restart the server to publish another skill.
+Nexus implements the MCP **Skills** extension (`io.modelcontextprotocol/skills`, SEP-2640, beta) in full, using the SDK's `@modelcontextprotocol/server/ext/skills`. It serves two kinds of skill:
+
+- `skill://use-computer/...`: the guide packaged in `skills\`. Add a folder there and restart the server to publish another one.
+- `skill://<computer>/<skill>/...`: the skills installed on the owner's other computers, from `.agents\skills`, `.claude\skills` and `.codex\skills` there, linked skill folders included. They are read live and never copied. A skill whose name is already installed on this computer is not listed again, but its address still opens. Hidden files, `node_modules` and `__pycache__` are never served. Run a skill's scripts on its own computer by passing `device`.
+
+Both computers need this Nexus version and "Remote tools" switched on. The last known list is kept with the pairing data, so a computer that is asleep does not hold up a start; when its skills change, clients get `resources/list_changed`.
 
 - **Capability:** `resources` plus `extensions["io.modelcontextprotocol/skills"] = { directoryRead: true }`. The server `instructions` point to `skill://use-computer/SKILL.md`.
-- **`skills/list`** (paginated) and **`skills/get`** (by `SKILL.md` URI, listed or not) return the entry: the verbatim frontmatter and a complete manifest of every file with its URI, `sha256:` digest and byte size, plus `resultType: "complete"`, `ttlMs` (300000) and `cacheScope` (`public`). An unknown skill is `-32602`.
+- **`skills/list`** (paginated) and **`skills/get`** (by `SKILL.md` URI, listed or not) return the entry: the verbatim frontmatter and a complete manifest of every file with its URI, `sha256:` digest and byte size, plus `resultType: "complete"`, `ttlMs` (30000) and `cacheScope` (`private`). An unknown skill is `-32602`.
 - **`resources/read`** serves each file under `skill://<skill>/<path>` (`text/markdown` for markdown), matching the published size and digest. Relative links in a skill resolve against its folder.
 - **`resources/directory/read`** lists the direct children of a skill folder or subfolder (`inode/directory` for subfolders); a file or unknown URI is `-32602`.
 - **Limits and rules:** at most 512 files and 16 MiB per skill; the folder name must equal the frontmatter `name`; symlinks and special files are skipped. An invalid skill is dropped with a warning on stderr and the other skills and all tools still serve. If `skills\` is missing, Nexus starts without the extension.
