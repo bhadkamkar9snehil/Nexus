@@ -43,20 +43,36 @@ import SwiftUI
     func open(_ route: String = "") {
         if window == nil { create() }
         if !route.isEmpty { router.open(address: route) }
-        // Over another app's full screen macOS shows only an auxiliary window, and only while the app is not in the Dock yet.
-        if window?.isVisible != true || window?.isOnActiveSpace != true {
-            window?.orderOut(nil) // a window that stays on its desktop would pull the screen there
-            NSApp.setActivationPolicy(.accessory)
-            window?.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+        guard let window else { return }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        if !window.styleMask.contains(.fullScreen), !window.isVisible || !window.isOnActiveSpace {
+            window.orderOut(nil) // a window that stays on its desktop would pull the screen there
+            // Over another app's full screen macOS shows only an auxiliary window, and only while the app is not in the Dock yet.
+            // Leaving the Dock costs the focus, so only then. An auxiliary window has no full screen of its own: `takeFocus` ends that.
+            if Self.fullScreenInFront() {
+                NSApp.setActivationPolicy(.accessory)
+                window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            } else { window.collectionBehavior = Self.normal }
         }
-        if window?.isMiniaturized == true { window?.deminiaturize(nil) }
-        window?.makeKeyAndOrderFront(nil)
+        window.makeKeyAndOrderFront(nil)
         NSApp.setActivationPolicy(.regular)
         showDockIcon()
-        NSApp.activate()
+        takeFocus()
         // Opened from the Dock, macOS can move to another desktop just after this; the window goes along.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { [weak self] in
-            if let window = self?.window, window.isVisible, !window.isMiniaturized, !window.isOnActiveSpace { window.orderOut(nil); window.makeKeyAndOrderFront(nil) }
+            guard let self, let window = self.window, window.isVisible, !window.isMiniaturized, !window.styleMask.contains(.fullScreen), !window.isOnActiveSpace else { return }
+            window.orderOut(nil); window.makeKeyAndOrderFront(nil)
+        } }
+    }
+    private static let normal: NSWindow.CollectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
+    /// Somebody asked for this window. `activate()` alone only requests the focus, and macOS refuses that to an app that just joined the Dock;
+    /// the window would then be in front but ignore clicks.
+    private func takeFocus() {
+        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in
+            if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
+            self?.window?.makeKey()
+            self?.window?.collectionBehavior = Self.normal // it is on the screen now and stays there
         } }
     }
 
@@ -94,7 +110,7 @@ import SwiftUI
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Nexus"
         window.isReleasedWhenClosed = false
-        window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
+        window.collectionBehavior = Self.normal
         window.toolbarStyle = .unified
         let content = NSHostingController(rootView: MainView(router: router, status: status))
         content.sizingOptions = [.minSize]
