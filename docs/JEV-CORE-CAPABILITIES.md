@@ -20,8 +20,6 @@ Reviewed https://docs.typesafe.ai/introduction, https://docs.typesafe.ai/images,
 | Capture and preparation | visual_capture, visual_asset, visual_redact, visual_sensitive, visual_ocr, nexus_read_image | Capture exact existing session/window; prepare local evidence; review redaction before an authorized upload. OCR is local text extraction, not Jev generation. |
 | Evidence and change | visual_diff, visual_novelty, visual_remember, visual_search, visual_wait, visual_watch, visual_watch_manage, visual_handover, visual_memory_record, visual_retention | Local hashes/diff first for exact facts and duplicate detection; use semantic interpretation of authorized changed evidence and label ranking. Preserve existing implementations; no new watch or memory framework. |
 | Reference-based checks | visual_contract_registry, visual_recipe, jev_ask | Existing contracts/recipes remain available; use direct mixed typed questions for one-off judgments without creating a workflow. |
-| Tool recommendation | nexus_fleet action tool_recommend; tool-recommendation.ts | Existing catalog selection can use Jev on an authorized public hint. No new orchestration. |
-| Existing fleet routing | fleet-jev-worker.mjs, semantic-intelligence.ts | Existing authorized optional semantic candidate routing remains. Do not expand deferred routing/coordination. |
 | File grouping | map_files | Existing Jev classification is useful for explicitly requested file grouping. Do not expand its separate UI or automatically send private folders. |
 
 ## Implemented additions in the atomic package

@@ -2,7 +2,8 @@
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {peersFolder} from './data-folder.mjs';
 import {whenChanged} from './coordination-lock.mjs';
-import {dueReceipts,receiptForPeer,importPeerReceipt,startReports,pendingReports,reportsTold,resting,nextOutbound,stopAsking,reportedMessage,envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
+import {nextOutbound,envelope,validRequestKey,validMessageId,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,deliverHere} from './peer-message-store.mjs';
+import { agentName, publicAgents } from './agents.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -10,9 +11,6 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import { isRelayAddress, maskAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 import { candidates, cleanAddresses, routeOf, timeoutFor } from './peer-routes.mjs';
-import { loadFleet, publicFleet, validAgentId } from './fleet.mjs';
-import { validateFleetMeta, cleanRemoteProfiles } from './fleet-wire.mjs';
-import {resolveMention} from './fleet-mentions.mjs';
 
 const kinds = ['mail', 'chat'];
 const maxBody = 128 * 1024;
@@ -27,7 +25,7 @@ async function save(root, config) {
   await mkdir(folder(root), { recursive: true });
   await writeFile(file(root, 'peers.json'), JSON.stringify(config, null, 2));
 }
-const clean = ({ name, url, enabled, allow, outbound, own, responder }) => ({ name, url: maskAddress(url), route: routeOf(url), enabled, allow, paired: Boolean(outbound), own: Boolean(own), responder });
+const clean = ({ name, url, enabled, allow, outbound, own }) => ({ name, url: maskAddress(url), route: routeOf(url), enabled, allow: { mail: allow?.mail !== false, chat: allow?.chat !== false, ...(allow?.tools === false ? { tools: false } : {}) }, paired: Boolean(outbound), own: Boolean(own) });
 
 /** The name this installation introduces itself with: the computer name unless `self` is set in peers.json. */
 export async function selfName(root) {
@@ -38,7 +36,7 @@ export async function listPeers(root) { return (await load(root)).peers.map(clea
 export async function getPeer(root, name) { const p = (await load(root)).peers.find(x => x.name === name); return p ? clean(p) : null; }
 
 /** Adds or updates a peer. `outbound` is the token the peer gave us; the returned `inbound` is what to give the peer. */
-export async function addPeer(root, { name, url, outbound, allow, own, autoReply }) {
+export async function addPeer(root, { name, url, outbound, allow, own }) {
   if (!/^[\w.-]{1,40}$/.test(name ?? '')) throw new Error('Peer name must be 1-40 letters, digits, dot, dash or underscore');
   if (!/^https?:\/\/[^\s/]+/.test(url ?? '')) throw new Error('Peer url must be http(s)://host:port');
   // Pairing takes two steps: each side adds the other (getting the token to hand over), then each sets the token it received.
@@ -48,9 +46,8 @@ export async function addPeer(root, { name, url, outbound, allow, own, autoReply
   if (!peer) config.peers.push(peer = { name, enabled: true, allow: { mail: true, chat: true }, inbound: randomBytes(24).toString('hex') });
   Object.assign(peer, { url: url.replace(/\/+$/, ''), ...(outbound === undefined ? {} : { outbound }) });
   peer.urls = [...new Set([...(peer.urls ?? []), peer.url])];
-  if (allow) peer.allow = { mail: allow.mail !== false, chat: allow.chat !== false, ...(allow.fleet === true || peer.allow?.fleet === true && allow.fleet !== false ? { fleet: true } : {}) };
+  if (allow) peer.allow = { mail: allow.mail !== false, chat: allow.chat !== false };
   if (own !== undefined) peer.own = own; // a device of the same Tailscale account (the owner's own computer)
-  if (typeof autoReply === 'boolean') peer.responder = { ...peer.responder, enabled: autoReply };
   await save(root, config);
   return { ...clean(peer), inbound: peer.inbound };
 }
@@ -61,7 +58,7 @@ function setToolsGrant(peer, allow) {
   if (allow.tools) delete peer.allow.tools; else peer.allow.tools = false;
 }
 
-export async function setPeer(root, name, { enabled, allow, outbound, responder }) {
+export async function setPeer(root, name, { enabled, allow, outbound }) {
   const config = await load(root);
   const peer = config.peers.find(p => p.name === name);
   if (!peer) throw new Error('Unknown peer');
@@ -71,22 +68,8 @@ export async function setPeer(root, name, { enabled, allow, outbound, responder 
   }
   if (typeof enabled === 'boolean') peer.enabled = enabled;
   if (allow) for (const kind of kinds) if (typeof allow[kind] === 'boolean') peer.allow[kind] = allow[kind];
-  // allow.fleet: owner grant letting this teammate see our fleet inventory and dispatch jobs; our autonomy policy still applies.
-  if (typeof allow?.fleet === 'boolean') { if (allow.fleet) peer.allow.fleet = true; else delete peer.allow.fleet; }
   // allow.tools: the owner's own computers may run our tools remotely unless switched off (jev-use/remote-host.mjs).
   setToolsGrant(peer, allow);
-  if (responder) {
-    peer.responder ??= {};
-    if (typeof responder.enabled === 'boolean') peer.responder.enabled = responder.enabled;
-    if (responder.agentId === null) delete peer.responder.agentId;
-    else if (responder.agentId !== undefined) {
-      if (!validAgentId(responder.agentId)) throw new Error('Invalid agent ID');
-      if (!(await loadFleet(root)).profiles.some(p=>p.id===responder.agentId&&p.enabled)) throw new Error('Unknown or disabled agent');
-      peer.responder.agentId=responder.agentId;
-    }
-    if (responder.autonomy === null) delete peer.responder.autonomy;
-    if (['safe', 'full'].includes(responder.autonomy)) peer.responder.autonomy = responder.autonomy;
-  }
   await save(root, config);
   if(peer.enabled)wakeOutbound(root,name);
   return clean(peer);
@@ -188,8 +171,7 @@ async function maybeCompact(root){const key=folder(root);if(Date.now()-(lastComp
 
 const cleanTag = (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 120) : undefined);
 
-function validate({ kind, subject, body, hop, thread, project }) {
-  if (hop !== undefined && (!Number.isSafeInteger(hop) || hop < 0)) throw new Error('hop must be a non-negative safe integer');
+function validate({ kind, subject, body, thread, project }) {
   if (!kinds.includes(kind)) throw new Error('kind must be mail or chat');
   if (typeof body !== 'string' || !body || body.length > maxBody) throw new Error('body required, at most 128 KB');
   if (subject !== undefined && (typeof subject !== 'string' || subject.length > 200)) throw new Error('subject at most 200 characters');
@@ -197,78 +179,39 @@ function validate({ kind, subject, body, hop, thread, project }) {
   if (project !== undefined && (typeof project !== 'string' || project.length > 120)) throw new Error('project at most 120 characters');
 }
 
+/** `computer`, `computer/app` or `computer/app-id`; `app` or `app-id` alone is an agent on this computer. */
 async function resolveSendTarget(root, to, kind) {
-  const address = String(to).split('/');
-  if (address.length > 2 || !address[0] || (address.length === 2 && !validAgentId(address[1]))) throw Error('Invalid agent address');
-  const peerName = address[0];
-  const peer = (await load(root)).peers.find(p => p.name === peerName);
-  const resolvedKind = kind === 'conversation' ? (address.length === 2 || peer?.allow?.chat ? 'chat' : 'mail') : kind;
-  return { to: peerName, targetAgent: address[1], hasTarget: address.length === 2, peer, kind: resolvedKind };
+  const parts = String(to ?? '').split('/'), self = await selfName(root), { peers } = await load(root);
+  if (parts.length > 2 || !parts[0]) throw Error('Invalid address');
+  if (parts.length === 1 && parts[0] !== self && !peers.some(p => p.name === parts[0]) && agentName(parts[0]) && publicAgents(root).some(a => [a.agent, a.app].includes(parts[0]))) parts.unshift(self);
+  const [name, toAgent] = parts;
+  if (toAgent !== undefined && !agentName(toAgent)) throw Error('Invalid agent address');
+  const peer = peers.find(p => p.name === name);
+  if (!peer && name !== self) throw Error('Unknown computer: ' + name);
+  return { name, self, toAgent, peer, kind: kind === 'conversation' ? (!peer || peer.allow?.chat ? 'chat' : 'mail') : kind };
 }
 
-export async function sendMessage(root,{to,kind='mail',subject,body,thread,project,hop,trace,parentSpanId,fromAgent,senderProfile,task,result,requestKey,queueOnly=false},fetcher=fetch){
- const target=await resolveSendTarget(root,to,kind);
- to=target.to; kind=target.kind;
- thread=cleanTag(thread); project=cleanTag(project)??cleanTag(task?.project);
- validate({kind,subject,body,hop,thread,project});
- if(senderProfile!==undefined&&!validAgentId(senderProfile))throw Error('Invalid sender profile');
- const fleet=target.hasTarget||fromAgent!==undefined||task!==undefined||result!==undefined;
- const meta=fleet?validateFleetMeta({kind,targetAgent:target.targetAgent,fromAgent,task,result}):{};
- checkGrant(target.peer,kind,fleet);
- const logicalKey=task?'task-'+task.id:result?'result-'+result.id:null;
- const stableKey=logicalKey?'fleet-'+createHash('sha256').update(JSON.stringify([to,logicalKey])).digest('hex'):undefined;
- const reserved=reserveOutbound(root,{to,recipientKey:pairingKey(target.peer),deliveryKey:deliveryKey(target.peer),fleet,payload:envelope({kind,subject,body,thread,project,hop,senderProfile,...meta},fleet),requestKey:requestKey??stableKey,trace:validTrace(trace)?trace:traceId(),parentSpanId});
- if(reserved.receipt)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
- if(queueOnly)return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
- const claim=claimOutbound(root,{id:reserved.message_id})[0];
- if(claim)return deliverClaim(root,claim,{fetcher});
- return {...outboundStatus(root,reserved.message_id),from:await selfName(root)};
+export async function sendMessage(root,{to,kind='mail',subject,body,thread,project,trace,parentSpanId,fromAgent,inReplyTo,requestKey,queueOnly=false},fetcher=fetch){
+ const target=await resolveSendTarget(root,to,kind),{name,self,peer}=target;
+ kind=target.kind;thread=cleanTag(thread);project=cleanTag(project);
+ validate({kind,subject,body,thread,project});
+ if(inReplyTo!==undefined&&!validMessageId(inReplyTo))throw Error('Invalid message id');
+ const payload=envelope({kind,subject,body,thread,project,toAgent:target.toAgent,fromAgent:agentName(fromAgent),inReplyTo});
+ trace=validTrace(trace)?trace:traceId();
+ if(!peer){const sent=deliverHere(root,{self,payload,requestKey,trace,parentSpanId});return {...outboundStatus(root,sent.messageId),from:self};}
+ checkGrant(peer,kind);
+ const reserved=reserveOutbound(root,{to:name,recipientKey:pairingKey(peer),deliveryKey:deliveryKey(peer),payload,requestKey,trace,parentSpanId});
+ if(!reserved.receipt&&!queueOnly){const claim=claimOutbound(root,{id:reserved.message_id})[0];if(claim)return deliverClaim(root,claim,{fetcher});}
+ return {...outboundStatus(root,reserved.message_id),from:self};
 }
 const deliveryKey=peer=>createHash('sha256').update(JSON.stringify([pairingKey(peer),peer.outbound])).digest('hex');
-function checkGrant(peer,kind,fleet){
- if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind]||fleet&&!fleetGranted(peer))throw Error('Peer missing, disabled, unpaired or not permitted');
+function checkGrant(peer,kind){
+ if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind])throw Error('Peer missing, disabled, unpaired or not permitted');
 }
-let reporting=false; // whether this process also sends reports, so it can promise them
-export async function peerProcessingReceipt(root,authorization,payload,{reports=reporting}={}){
- const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
- const result=receiptForPeer(root,{peerKey:pairingKey(p),recordId:payload.recordId,messageId:payload.messageId});
- if(!result)return {status:404};if(!p.allow?.[result.kind])return {status:403};
- if(payload.reports!==1||!reports||!p.outbound)return {status:200,json:result};
- startReports(root,pairingKey(p));
- // Read again: what changed before the mark was set is in this answer, everything later comes as a report.
- return {status:200,json:{...receiptForPeer(root,{peerKey:pairingKey(p),recordId:payload.recordId,messageId:payload.messageId}),reports:true}};
-}
-/** Another computer tells what became of messages from here. Reports about messages it never got are ignored. */
-export async function takeReports(root,authorization,payload,log=()=>{}){
- const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
- if(!Array.isArray(payload.reports)||payload.reports.length>20)return {status:400};
- for(const report of payload.reports){
-  const message=reportedMessage(root,{recipientKey:deliveryKey(p),recordId:report?.recordId,messageId:report?.messageId});
-  if(message)try{importPeerReceipt(root,message,report)}catch(e){log('Processing report '+message.messageId+': '+e.message)} // for example older than what is known
- }
- return {status:200,json:{taken:true}};
-}
-/** Sends each change once. A computer that is away is tried after 30 seconds, then ever more rarely, at least every 15 minutes, and at once when it is back. */
-export async function tickReports(root,{fetcher=fetch,clock=Date.now}={}){
- const peers=new Map((await load(root)).peers.filter(p=>p.enabled&&p.outbound).map(p=>[pairingKey(p),p]));
- const ready=[...peers].filter(([,p])=>!(resting.get(p.name)?.until>clock())).map(([key])=>key);
- if(!ready.length)return;
- await Promise.all(pendingReports(root,ready).map(async({peerKey,upTo,reports})=>{
-  const p=peers.get(peerKey),allowed=reports.filter(r=>p.allow?.[r.kind]);
-  if(!allowed.length)return reportsTold(root,peerKey,upTo);
-  let old=false;
-  for(const url of candidates(p)){
-   let status;try{status=(await peerFetch(url+'/peer/message',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.outbound},body:JSON.stringify({processingReports:1,reports:allowed}),signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher)).status}catch{continue}
-   if(status===200){resting.delete(p.name);return reportsTold(root,peerKey,upTo)}
-   old||=status===400; // it runs an older Nexus again; the reports wait until it is updated
-  }
-  const tries=(resting.get(p.name)?.tries??0)+1;resting.set(p.name,{tries,until:clock()+(old?6*3600_000:Math.min(15*60_000,30_000*2**(tries-1)))});
- }));
-}
-export async function deliveryCapability(root,authorization,payload,fleet){
+export async function deliveryCapability(root,authorization,payload){
  const peer=await authenticatedPeer(root,authorization);
  if(!peer)return {status:401};
- if(!peer.enabled||!peer.allow?.[payload.kind]||fleet&&!fleetGranted(peer))return {status:403};
+ if(!peer.enabled||!peer.allow?.[payload.kind])return {status:403};
  return {status:200,json:{protocol:1,durableMessages:true}};
 }
 function retryDelay(response,now){
@@ -277,8 +220,8 @@ function retryDelay(response,now){
 }
 const transientStatus=s=>s===408||s===429||s>=500;
 export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,random=Math.random}={}){
- const {wire,peer:to,message_id:messageId}=claim,kind=wire.kind,fleet=Boolean(claim.fleet);
- const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace:wire.trace,parent:wire.parentSpanId,messageId,taskId:wire.task?.id??wire.result?.id,agentId:wire.fromAgent,hop:wire.hop,bytes:Buffer.byteLength(wire.body)});
+ const {wire,peer:to,message_id:messageId}=claim,kind=wire.kind;
+ const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace:wire.trace,parent:wire.parentSpanId,messageId,agentId:wire.fromAgent,bytes:Buffer.byteLength(wire.body)});
  let httpStatus;
  const priorAmbiguous=claim.mode==='modern';
  const settle=(state,error,extra={})=>{
@@ -287,12 +230,13 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
   span.finish(state==='delivered'?'passed':state==='failed'?'blocked':'error',state==='delivered'?'delivered':state==='failed'?'refused':'transport_error',{httpStatus});
   return receipt;
  };
+ if(claim.fleet)return settle('failed','Written by an older Nexus for its agent jobs');
  let peer;
- try{peer=(await load(root)).peers.find(p=>p.name===to);checkGrant(peer,kind,fleet);if(deliveryKey(peer)!==claim.recipient_key)throw Error('Pairing changed');}
+ try{peer=(await load(root)).peers.find(p=>p.name===to);checkGrant(peer,kind);if(deliveryKey(peer)!==claim.recipient_key)throw Error('Pairing changed');}
  catch{return settle('failed','Peer grant or pairing changed');}
  const deadline=AbortSignal.timeout(45000),routeList=candidates(peer);
  const base={method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound}};
- const path=fleet?'/peer/agent-message':'/peer/message';
+ const path='/peer/message';
  const signal=url=>AbortSignal.any([deadline,AbortSignal.timeout(timeoutFor(url,routeList.length>1))]);
  const addresses=await ownAddresses(root).catch(()=>[]);
  let lastError='Peer unreachable',retryAfter=0;
@@ -310,7 +254,7 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
   if(!setDeliveryMode(root,claim,modern?'modern':'legacy',{now:clock()}))return settle('uncertain','Delivery claim expired or protocol changed');
   claim.mode=modern?'modern':'legacy';
   // Revalidate the exact grant immediately before transmission.
-  try{const latest=(await load(root)).peers.find(p=>p.name===to);checkGrant(latest,kind,fleet);if(deliveryKey(latest)!==claim.recipient_key)throw Error('Pairing changed');}
+  try{const latest=(await load(root)).peers.find(p=>p.name===to);checkGrant(latest,kind);if(deliveryKey(latest)!==claim.recipient_key)throw Error('Pairing changed');}
   catch{return settle('failed','Peer grant or pairing changed');}
   let response;
   try{response=await peerFetch(url+path,{...base,body:JSON.stringify({...wire,parentSpanId:span.spanId,addresses}),signal:signal(url)},fetcher);}
@@ -339,58 +283,38 @@ export async function tickOutbox(root,{fetcher=fetch,clock=Date.now,random=Math.
  return Promise.all(claims.map(c=>deliverClaim(root,c,{fetcher,clock,random})));
 }
 export async function wakePairedOutbox(root){for(const p of (await load(root)).peers.filter(p=>p.enabled&&p.outbound))wakeOutbound(root,p.name);}
-export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={}){
- const peers=(await load(root)).peers;
- await Promise.all(dueReceipts(root).map(async r=>{
-  const p=peers.find(p=>p.name===r.peer);if(!p?.enabled||!p.outbound||deliveryKey(p)!==r.recipientKey)return;
-  for(const url of candidates(p)){
-   try{const res=await peerFetch(url+(r.fleet?'/peer/agent-message':'/peer/message'),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.outbound},body:JSON.stringify({processingReceipt:1,reports:1,recordId:r.recordId,messageId:r.messageId}),signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher);if(!res.ok)continue;const report=await res.json();if(report.reports===true)stopAsking(root,r.messageId);importPeerReceipt(root,r,report);break;}
-   catch(e){log('Processing receipt '+r.messageId+': '+(e?.code??e?.name??'error'));}
-  }
- }));
-}
 export function startOutbox(root,{log=()=>{}}={}){
- const folders=[peersFolder(root)];
- const stop=whenChanged(async()=>{await tickOutbox(root);return nextOutbound(root)},{folders,ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
- reporting=true;
- const receipts=whenChanged(()=>Promise.all([tickProcessingReceipts(root,{log}),tickReports(root)]),{folders,ms:10000,onError:e=>log('Receipt poll: '+(e?.code??e?.name??'error'))});
- return()=>{stop();receipts()};
+ return whenChanged(async()=>{await tickOutbox(root);return nextOutbound(root)},{folders:[peersFolder(root)],ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
 }
 
 async function authenticatedPeer(root,authorization){
   const token=Buffer.from(String(authorization??'').replace(/^Bearer /,''));
   return (await load(root)).peers.find(p=>{const a=Buffer.from(p.inbound);return a.length===token.length&&timingSafeEqual(a,token);});
 }
-export async function peerFleetInventory(root,authorization){
-  const peer=await authenticatedPeer(root,authorization);
-  if(!peer)return {status:401,json:{error:'Unauthorized'}};
-  if(!peer.enabled||!fleetGranted(peer)||!peer.allow.chat)return {status:403,json:{error:'Fleet access denied'}};
-  const profiles=await publicFleet(root);
-  let responder={};
-  try{responder=JSON.parse(await readFile(file(root,'agent-responder.json'),'utf8'));}catch{}
-  const enabled=responder.enabled!==false&&peer.responder?.enabled!==false&&peer.allow.mail===true;
-  const full=(peer.responder?.autonomy??responder.autonomy)==='full';
-  return {status:200,json:{schema:1,profiles:profiles.map(p=>({...p,enabled:enabled&&p.enabled,allowFull:full&&p.allowFull}))}};
+/** Which agents a paired computer can write to here. Folder names are for the owner's own computers only. */
+export async function agentsForPeer(root,authorization){
+ const peer=await authenticatedPeer(root,authorization);
+ if(!peer)return {status:401,json:{error:'Unauthorized'}};
+ if(!peer.enabled||!peer.allow.mail&&!peer.allow.chat)return {status:403,json:{error:'Messages are switched off'}};
+ return {status:200,json:{agents:publicAgents(root).map(({agent,app,folder,at})=>({agent,app,at,...(peer.own?{folder}:{})}))}};
 }
-const fleetPeers=async root=>(await load(root)).peers.filter(p=>p.enabled&&fleetGranted(p)&&p.outbound&&p.allow.chat);
-export async function fleetPeerNames(root){return (await fleetPeers(root)).map(p=>p.name);}
-/** Asks every fleet computer for its agents. onAnswer gets each one as soon as it is known. */
-export async function fetchPeerFleet(root,fetcher=fetch,onAnswer=()=>{}){
-  const ask=async peer=>{
-    let unsupported=false;
-    for(const url of candidates(peer)){
-      try{
-        const response=await peerFetch(url+'/peer/fleet',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound},body:'{}',signal:AbortSignal.timeout(timeoutFor(url,true)),redirect:'error'},fetcher);
-        if(response.status===404)unsupported=true;
-        if(!response.ok)continue;
-        const data=await response.json();
-        if(data.schema!==1)continue;
-        return {peer:peer.name,status:'online',profiles:cleanRemoteProfiles(data.profiles,peer.name)};
-      }catch{}
-    }
-    return {peer:peer.name,status:unsupported?'unsupported':'unreachable',profiles:[]};
-  };
-  return Promise.all((await fleetPeers(root)).map(async peer=>{const answer=await ask(peer);onAnswer(answer);return answer;}));
+/** The connected agents of this computer and of every paired one. An older Nexus cannot tell. */
+export async function allAgents(root,fetcher=fetch){
+ const self=await selfName(root),address=computer=>a=>({address:computer+'/'+a.agent,app:a.app,...(a.folder?{folder:a.folder}:{}),last_active:new Date(a.at).toISOString()});
+ const ask=async peer=>{
+  for(const url of candidates(peer)){
+   try{
+    const response=await peerFetch(url+'/peer/agents',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+peer.outbound},body:'{}',signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher);
+    if(response.status===404)return {computer:peer.name,online:true,agents:[],note:'Its Nexus is older than 3.0; write to '+peer.name};
+    if(!response.ok)continue;
+    const {agents}=await response.json();
+    return {computer:peer.name,online:true,agents:agents.slice(0,100).filter(a=>agentName(a?.agent)&&agentName(a.app)&&Number.isFinite(a.at)).map(a=>address(peer.name)({agent:a.agent,app:a.app,at:a.at,folder:typeof a.folder==='string'?a.folder.slice(0,80):''}))};
+   }catch{}
+  }
+  return {computer:peer.name,online:false,agents:[]};
+ };
+ const peers=(await load(root)).peers.filter(p=>p.enabled&&p.outbound&&(p.allow.mail||p.allow.chat));
+ return [{computer:self,this_computer:true,online:true,agents:publicAgents(root).map(address(self))},...await Promise.all(peers.map(ask))];
 }
 
 /** Who is asking to run our tools: 401 unknown, 403 not the owner's own computer, or switched off. */
@@ -404,35 +328,27 @@ export async function toolPeers(root){return (await load(root)).peers.filter(p=>
 const tailscaleRoute=peer=>peer?.own&&peer.enabled&&peer.outbound?candidates(peer).find(u=>routeOf(u)==='tailscale'):undefined;
 /** The owner's other computers that can be reached over Tailscale, with the token each expects. */
 export async function ownRoutes(root){return (await load(root)).peers.map(p=>({name:p.name,token:p.outbound,url:tailscaleRoute(p)})).filter(p=>p.url);}
-const senderProfileField = (payload) => (validAgentId(payload.senderProfile) ? { senderProfile: payload.senderProfile } : {});
 const threadFields = (payload) => { const thread = cleanTag(payload.thread), project = cleanTag(payload.project); return { ...(thread ? { thread } : {}), ...(project ? { project } : {}) }; };
 
-/** Handles legacy and versioned peer delivery; never interpret fleet metadata on the legacy endpoint. */
-export async function receive(root, authorization, payload, onMessage, {fleet=false,onReceipt,recordEvent=false}={}) {
+/** Handles legacy and versioned peer delivery. */
+export async function receive(root, authorization, payload, onMessage, {onReceipt,recordEvent=false}={}) {
   const peer=await authenticatedPeer(root,authorization);
   if (!peer) return 401; // not logged: anyone who can reach the port could push real entries out of the run history
   if (!peer.enabled) {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:403});return 403;}
   try { validate(payload); } catch {beginPeerSpan(root,'peer_receive',{peer:peer.name}).finish('blocked','refused',{httpStatus:400});return 400;}
   if (!peer.allow[payload.kind]) {beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind}).finish('blocked','refused',{httpStatus:403});return 403;}
-  let meta={};
-  if(fleet){
-    if(!fleetGranted(peer))return 403;
-    try{meta=validateFleetMeta(payload);}catch{return 400;}
-  }
+  const meta={toAgent:agentName(payload.toAgent)??null,...(agentName(payload.fromAgent)?{fromAgent:payload.fromAgent}:{}),...(validMessageId(payload.inReplyTo)?{inReplyTo:payload.inReplyTo}:{})};
   if(payload.messageId!==undefined&&!validMessage(payload.messageId)||payload.requestKey!==undefined&&!validRequestKey(payload.requestKey)||payload.messageVersion!==undefined&&payload.messageVersion!==1||payload.messageVersion===1&&(!payload.senderDeviceId||!payload.messageId||!payload.requestKey))return 400;
   const messageId=payload.messageId??randomBytes(16).toString('hex'),requestKey=payload.requestKey??messageId;
-  const identity={peerKey:pairingKey(peer),messageId,requestKey,remoteId:payload.senderDeviceId,payload:envelope({...payload,...meta},fleet)};
+  const identity={peerKey:pairingKey(peer),messageId,requestKey,remoteId:payload.senderDeviceId,payload:envelope({...payload,fromAgent:undefined,inReplyTo:undefined,...meta})};
   try{const prior=lookupInbound(root,identity);if(prior){wakeOutbound(root,peer.name);onReceipt?.(prior);return 200;}}catch(e){if(e.code==='MESSAGE_CONFLICT')return 409;throw e;}
-  if(meta.task?.deadline&&Date.parse(meta.task.deadline)<=Date.now())return 400;
-  if(meta.targetAgent){const config=await loadFleet(root);const profile=config.profiles.find(p=>p.enabled&&p.id===meta.targetAgent);if(!profile)return 404;if(meta.task?.context&&!profile.projects.includes(meta.task.project))return 403;}
-  if(peer.own&&payload.kind==='chat'&&!meta.targetAgent&&!meta.task){const config=await loadFleet(root);const mention=resolveMention(payload.body,config.profiles);if(mention.status!=='none'){meta.mentionStatus=mention.status;if(mention.agent){meta.targetAgent=mention.agent;meta.mentionedAgent=mention.agent;}}}
   const advertised = cleanAddresses(payload.addresses);
   await updateRoutes(root, peer.name, { addresses: advertised });
   // Only a paired, token-checked peer gets here. Without a mailbox of our own it could not reach us over the internet.
   const offered = advertised.find(u => isRelayAddress(u) && u.startsWith('https://'));
   if (offered && !await relayAddress(root)) { await setupRelay(root, new URL(offered).origin); addressCache.at = 0; }
-  const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,taskId:payload.task?.id??payload.result?.id,agentId:payload.targetAgent,hop:payload.hop,bytes:Buffer.byteLength(payload.body)});
-  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...threadFields(payload),...meta,...senderProfileField(payload),...(payload.hop===undefined?{}:{hop:payload.hop})};
+  const span=beginPeerSpan(root,'peer_receive',{peer:peer.name,kind:payload.kind,trace:validTrace(payload.trace)?payload.trace:undefined,parent:validSpan(payload.parentSpanId)?payload.parentSpanId:undefined,messageId,agentId:meta.fromAgent,bytes:Buffer.byteLength(payload.body)});
+  const message = {trace:span.traceId,parentSpanId:span.spanId,box:'in',at:Date.now(),peer:peer.name,kind:payload.kind,subject:payload.subject,body:payload.body,...threadFields(payload),...meta};
   let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});
   onReceipt?.(accepted.receipt);

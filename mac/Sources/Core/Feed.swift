@@ -37,8 +37,8 @@ import SwiftUI
     private(set) var updated: Date?
     @ObservationIgnored let path: String
     @ObservationIgnored private let every: Duration
-    /// The service tells of a change, so other pages only look now and then. No change in the data folder announces these four.
-    private var pause: Duration { ["/tasks", "/sessions", "/webhook-events", "/api/fleet/capacity"].contains(path) ? every : max(every, .seconds(30)) }
+    /// The service tells of a change, so other pages only look now and then. No change in the data folder announces these three.
+    private var pause: Duration { ["/tasks", "/sessions", "/webhook-events"].contains(path) ? every : max(every, .seconds(30)) }
     @ObservationIgnored private var followers = 0
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var reading = false

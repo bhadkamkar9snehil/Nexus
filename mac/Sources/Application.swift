@@ -156,7 +156,7 @@ import AppKit
         buildCalls()
         if online { buildComputers() }
         menu.addItem(.separator())
-        buildConfiguration(online)
+        buildConfiguration()
         menu.addItem(.separator())
         add(to: menu, "Quit Nexus", tile("power", .systemGray)) { $0.quit() }.keyEquivalent = "q"
     }
@@ -171,13 +171,13 @@ import AppKit
         explain(header, [state, own, facts.version.map { "v" + $0 }].compactMap { $0 }.joined(separator: " · "))
     }
     private func buildInbox() {
-        let chats = submenu("Agent Chats & Inbox", tile("bubble.left.and.bubble.right.fill", .systemIndigo), count: service.unread)
-        add(to: chats, "Open Inbox", tile("tray.full.fill", .systemIndigo)) { $0.screens.open("inbox") }
-        add(to: chats, "Open Mail", tile("envelope.fill", .systemBlue)) { $0.screens.open("mail") }
+        let chats = submenu("Messages", tile("bubble.left.and.bubble.right.fill", .systemIndigo), count: service.unread)
+        add(to: chats, "Open Messages", tile("tray.full.fill", .systemIndigo)) { $0.screens.open("messages") }
         if !facts.threads.isEmpty { chats.addItem(.sectionHeader(title: "Latest messages")) }
         for thread in facts.threads.prefix(6) {
             let latest = thread["latest"] as? [String: Any], unread = thread["unread"] as? Int ?? 0
-            let entry = add(to: chats, thread["peer"] as? String ?? "peer", tile("desktopcomputer", unread > 0 ? .systemIndigo : .systemGray)) { $0.screens.open("inbox") }
+            let peer = thread["peer"] as? String ?? ""
+            let entry = add(to: chats, peer, tile("desktopcomputer", unread > 0 ? .systemIndigo : .systemGray)) { $0.screens.open("messages/" + API.part(peer)) }
             explain(entry, [ago(latest?["at"]), short(latest?["preview"] as? String ?? thread["preview"] as? String ?? "", 36)].compactMap { $0 }.joined(separator: " · "))
             if unread > 0 { entry.badge = NSMenuItemBadge(count: unread) }
         }
@@ -193,7 +193,7 @@ import AppKit
         }
         if facts.sessions.isEmpty { add(to: sessions, "No active sessions") }
     }
-    private static let agents: [String: NSColor] = ["claude": .systemOrange, "codex": .systemTeal, "chatgpt": .systemTeal, "antigravity": .systemBlue]
+    private static let agents: [String: NSColor] = ["claude": .systemOrange, "codex": .systemTeal, "chatgpt": .systemTeal]
     private func buildCalls() {
         let calls = submenu("Latest Tool Calls", tile("bolt.fill", .systemYellow))
         for call in facts.calls {
@@ -205,7 +205,7 @@ import AppKit
             case "failed", "error": ("xmark", .systemRed)
             default: ("minus", .systemGray)
             }
-            let entry = add(to: calls, call["tool"] as? String ?? "Tool", tile(symbol, color)) { $0.screens.open("activity/calls") }
+            let entry = add(to: calls, call["tool"] as? String ?? "Tool", tile(symbol, color)) { $0.screens.open("calls") }
             explain(entry, [status.capitalized, (call["ms"] as? NSNumber).map { "\($0.intValue) ms" }, call["peer"] as? String, ago(call["started"])].compactMap { $0 }.joined(separator: " · "))
         }
         if facts.calls.isEmpty { add(to: calls, "No calls yet") }
@@ -214,21 +214,16 @@ import AppKit
         let peers = facts.peers?["peers"] as? [[String: Any]] ?? []
         menu.addItem(.sectionHeader(title: "Computers"))
         for peer in peers.prefix(6) {
-            let online = peer["online"] as? Bool ?? false, route = peer["route"] as? String
-            let entry = add(to: menu, peer["name"] as? String ?? "Computer", tile("desktopcomputer", online ? .systemGreen : .systemGray)) { $0.screens.open("peers") }
+            let name = peer["name"] as? String ?? "", online = peer["online"] as? Bool ?? false, route = peer["route"] as? String
+            let entry = add(to: menu, name.isEmpty ? "Computer" : name, tile("desktopcomputer", online ? .systemGreen : .systemGray)) { $0.screens.open("home/" + API.part(name)) }
             explain(entry, [online ? "Online" : "Offline", online ? route?.capitalized : nil].compactMap { $0 }.joined(separator: " · "))
         }
-        if peers.isEmpty { add(to: menu, "Pair a Computer…", tile("plus", .systemGreen)) { $0.screens.open("peers") } }
+        if peers.isEmpty { add(to: menu, "Pair a Computer…", tile("plus", .systemGreen)) { $0.screens.open("devices") } }
     }
-    private func buildConfiguration(_ online: Bool) {
+    private func buildConfiguration() {
         let configuration = submenu("Configuration", tile("gearshape.fill", .systemGray))
-        if online, let responder = facts.peers?["responder"] as? [String: Any] {
-            let enabled = responder["enabled"] as? Bool ?? false, full = responder["autonomy"] as? String == "full"
-            add(to: configuration, "Auto-reply", tile("arrowshape.turn.up.left.fill", .systemGreen)) { $0.change(["enabled": !enabled]) }.state = enabled ? .on : .off
-            add(to: configuration, "Full Autonomy", tile("wand.and.stars", .systemPurple)) { $0.change(["autonomy": full ? "safe" : "full"]) }.state = full ? .on : .off
-            configuration.addItem(.separator())
-        }
-        add(to: configuration, "Devices & Peers", tile("laptopcomputer.and.iphone", .systemTeal)) { $0.screens.open("peers") }
+        add(to: configuration, "Devices", tile("laptopcomputer.and.iphone", .systemTeal)) { $0.screens.open("devices") }
+        add(to: configuration, "Connect an App", tile("app.connected.to.app.below.fill", .systemPurple)) { $0.screens.open("settings/apps") }
         add(to: configuration, "Settings", tile("gearshape.fill", .systemGray)) { $0.screens.open("settings") }.keyEquivalent = ","
         add(to: configuration, "Check for Updates", tile("arrow.down", .systemBlue)) { $0.screens.open("updates") }
         if screens.silenced { add(to: configuration, "Turn On Notifications…", tile("bell.slash.fill", .systemOrange)) { _ in Permissions.allowNotifications() } }
@@ -314,17 +309,6 @@ import AppKit
         let calls = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
         return Array((calls ?? []).filter { $0["backend"] as? String != "peer" }.prefix(8)) // messages have their own entry
     }
-    private func change(_ body: [String: Any]) {
-        var request = URLRequest(url: URL(string: Installation.address + "/api/responder")!)
-        request.httpMethod = "POST"
-        request.setValue("1", forHTTPHeaderField: "X-Nexus")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: body)
-        URLSession.shared.dataTask(with: request) { [weak self] _, reply, _ in
-            guard (reply as? HTTPURLResponse)?.statusCode != 200 else { return }
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.notify("Setting not changed", "The Nexus service did not accept it. Open Settings and try again.", "settings") } }
-        }.resume()
-    }
 
     // MARK: Notifications
 
@@ -374,14 +358,14 @@ import AppKit
         _ = section("Nexus", [own("About Nexus") { _ in NSApp.orderFrontStandardAboutPanel(nil) }, .separator(), open("Settings…", "settings", ","), open("Check for Updates…", "updates"), .separator(),
                               system("Hide Nexus", #selector(NSApplication.hide(_:)), "h"), system("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), system("Show All", #selector(NSApplication.unhideAllApplications(_:))), .separator(),
                               system("Quit Nexus", #selector(NSApplication.terminate(_:)), "q")])
-        _ = section("File", [open("New Task", "work/tasks/new", "n"), .separator(), system("Close", #selector(NSWindow.performClose(_:)), "w")])
+        _ = section("File", [system("Close", #selector(NSWindow.performClose(_:)), "w")])
         _ = section("Edit", [system("Undo", Selector(("undo:")), "z"), system("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(), system("Cut", #selector(NSText.cut(_:)), "x"), system("Copy", #selector(NSText.copy(_:)), "c"),
                              system("Paste", #selector(NSText.paste(_:)), "v"), system("Select All", #selector(NSText.selectAll(_:)), "a"), .separator(), own("Find", "f") { $0.screens.find() }])
         _ = section("View", Place.allCases.enumerated().map { index, place in open(place.label, place.rawValue, String(index + 1)) }
-            + [.separator(), own("Refresh", "r") { _ in Changes.shared.announce() }, system("Show or Hide Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]), system("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+            + [.separator(), own("Refresh", "r") { _ in Changes.shared.announce() }, system("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
         _ = section("Go", [own("Back", "[") { $0.screens.router.back() }, own("Forward", "]") { $0.screens.router.forward() }])
         NSApp.windowsMenu = section("Window", [system("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), system("Zoom", #selector(NSWindow.performZoom(_:)))])
-        NSApp.helpMenu = section("Help", [open("Nexus Guide", "settings/guide", "?")])
+        NSApp.helpMenu = section("Help", [own("Nexus Guide", "?") { _ in if let guide = URL(string: "http://10.2.6.112:8080/ssm/shared-computer-use") { NSWorkspace.shared.open(guide) } }])
         return bar
     }
 }

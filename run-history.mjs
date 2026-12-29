@@ -102,7 +102,7 @@ export async function recentRuns(root,since,maxWindows=WINDOWS_PER_QUERY){
  }
  return {rows:rows.filter(row=>row.started>=since).sort((a,b)=>a.started-b.started),complete};
 }
-const peerTools=new Set(['peer_send','peer_receive','peer_responder']);
+const peerTools=new Set(['peer_send','peer_receive']);
 const statuses=new Set(['running','passed','blocked','error','unconfirmed']);
 const clientNames=new Set(['claude','claude-code','claude-desktop','codex','codex-cli','codex desktop','chatgpt','nexus-cli','nexus-chatgpt-local','shared-jev-cli','nexus-desktop','hermes','unknown']);
 const clientKey=v=>typeof v==='string'?hash(v):null;
@@ -117,7 +117,7 @@ function safeRun(row,toolNames){
  for(const key of ['ms','queueMs','executionMs','preparationMs','requestBytes','responseBytes','inputTokens','outputTokens','estimatedJevUsd','usageResponses','httpStatus']){
   out[key]=finite(row[key])?row[key]:null;
  }
- for(const key of ['taskId','fleetJobId','workflowId'])out[key]=uuid(row[key])?row[key]:null;
+ out.taskId=uuid(row.taskId)?row.taskId:null;
  for(const [key,n] of [['traceId',32],['spanId',16],['parentSpanId',16]])out[key]=hex(row[key],n)?row[key]:null;
  out.toolCallId=typeof row.toolCallId==='string'?row.toolCallId:null;
  out.usagePartial=typeof row.usagePartial==='boolean'?row.usagePartial:null;
@@ -135,7 +135,7 @@ function queryFilters(args){
 function matches(row,q){
  return (q.since===undefined||row.started>=q.since)&&(q.until===undefined||row.started<=q.until)
   &&(!q.tool||row.tool===q.tool)&&(!q.status||row.status===q.status)&&(!q.client||row.client===q.client||row.clientId===q.client||row.clientId===clientKey(q.client))
-  &&(!q.task_id||row.taskId===q.task_id||row.fleetJobId===q.task_id)&&(!q.trace_id||row.traceId===q.trace_id)&&(q.source==='all'||row.source===q.source);
+  &&(!q.task_id||row.taskId===q.task_id)&&(!q.trace_id||row.traceId===q.trace_id)&&(q.source==='all'||row.source===q.source);
 }
 // `top` marks a cursor into an older window: the end of the newer window that follows it.
 const validTop=c=>c.top===null||c.top===undefined||Number.isSafeInteger(c.top)&&c.top>=c.end&&c.top-c.end<=WINDOW+1;
@@ -166,16 +166,15 @@ async function collectRows(path,first,index,q,select){
   index=0;
  }
 }
-export async function queryRunHistory(root,args,{tools,scope=null}){
- const q=queryFilters(args),filter=hash(JSON.stringify([q,scope])),cursor=decodeCursor(args.cursor,filter);
+export async function queryRunHistory(root,args,{tools}){
+ const q=queryFilters(args),filter=hash(JSON.stringify([q,null])),cursor=decodeCursor(args.cursor,filter);
  const first=await readRunSnapshot(root,cursor),known=new Set(tools);
- const authorized=row=>!scope||Boolean(scope.jobId&&row.fleetJobId===scope.jobId&&row.agentId===scope.agentId);
  const select=snapshot=>{
-  const permitted=snapshot.rows.filter(authorized),safe=permitted.map(row=>safeRun(row,known)).filter(Boolean);
-  return {all:safe.filter(row=>matches(row,q)),unrecognized:permitted.length-safe.length};
+  const safe=snapshot.rows.map(row=>safeRun(row,known)).filter(Boolean);
+  return {all:safe.filter(row=>matches(row,q)),unrecognized:snapshot.rows.length-safe.length};
  };
  const {rows,scan,next,older}=await collectRows(runsFile(root),first,cursor?.index??0,q,select);
  const coverage={missing:first.missing===true,cursorGap:scan.gap===true,olderHistoryOmitted:older===true,partialLastLine:scan.partial,invalidLines:scan.invalid,unrecognizedRecords:scan.unrecognized,windowBytes:WINDOW,windowsRead:scan.windows};
  const nextCursor=next?encodeCursor(filter,next):null;
- return {status:'done',scope:scope?'managed assignment':'local installation',rows,nextCursor,hasMore:nextCursor!==null,truncated:Boolean(nextCursor||coverage.partialLastLine||coverage.invalidLines||coverage.unrecognizedRecords||coverage.cursorGap),coverage,inspector:{view:'observability',route:'#/observability/'+(q.trace_id??q.task_id??''),note:'Open the native Desktop Observability view; its latest-500 window may not contain every result. Trace parents outside local retained evidence are unknown.'}};
+ return {status:'done',scope:'local installation',rows,nextCursor,hasMore:nextCursor!==null,truncated:Boolean(nextCursor||coverage.partialLastLine||coverage.invalidLines||coverage.unrecognizedRecords||coverage.cursorGap),coverage,inspector:{view:'observability',route:'#/observability/'+(q.trace_id??q.task_id??''),note:'Open the native Desktop Observability view; its latest-500 window may not contain every result. Trace parents outside local retained evidence are unknown.'}};
 }

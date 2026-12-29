@@ -9,12 +9,10 @@ struct Composer: View {
     @Local private var formatting = false
     @Local private var choosing = false
     @Local private var dropping = false
-    private static let multiple = "\u{1}several"
 
     var body: some View {
         @Bindable var draft = ComposerDraft.of(peer.name)
         let locked = !peer.reachable || draft.sending
-        let needsTarget = peer.mayTarget && draft.several && draft.targets.isEmpty
         VStack(alignment: .leading, spacing: 6) {
             if !peer.reachable {
                 Text(peer.enabled ? "Messaging is turned off for this computer in Devices." : "This computer is turned off in Devices.").font(.callout).foregroundStyle(.secondary)
@@ -24,7 +22,6 @@ struct Composer: View {
                 TextField("Subject", text: $draft.subject).textFieldStyle(.roundedBorder).disabled(locked).accessibilityLabel("Subject")
                     .onChange(of: draft.subject) { draft.subject = draft.subject.limited(to: 200) }
             }
-            if peer.mayTarget && draft.several { recipients(draft) }
             VStack(alignment: .leading, spacing: 4) {
                 if !draft.attachments.isEmpty { tray(draft) }
                 if draft.preview {
@@ -36,7 +33,7 @@ struct Composer: View {
                         if draft.body.isEmpty { Text("Write a message, paste an image, or drop media…").foregroundStyle(.tertiary).padding(.leading, 8).padding(.top, 6).allowsHitTesting(false).lineLimit(1) }
                     }
                 }
-                row(draft, locked: locked, needsTarget: needsTarget)
+                row(draft, locked: locked)
             }
             .padding(6)
             .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 10))
@@ -54,24 +51,11 @@ struct Composer: View {
             if case .failure(let error) = result { draft.error = error.localizedDescription }
         }
         // The agent filter of the conversation also picks who the next message goes to.
-        .onChange(of: model.filter.agent) { draft.targets = model.filter.agent.isEmpty ? [] : [model.filter.agent]; draft.several = false }
+        .onChange(of: model.filter.agent) { draft.target = model.filter.agent }
     }
 
     private func send(_ draft: ComposerDraft) {
         draft.send(to: peer, thread: model.selectedThread, done: sent)
-    }
-
-    private var agents: [String] { (Feeds.fleet.value?.agents ?? []).filter { $0.peer == peer.name && $0.enabled }.map(\.id) }
-
-    private func recipients(_ draft: ComposerDraft) -> some View {
-        MessageFlow(spacing: 12) {
-            ForEach(Array(Set(agents + draft.targets)).sorted(), id: \.self) { agent in
-                Toggle(agent, isOn: Binding(get: { draft.targets.contains(agent) }, set: { on in
-                    draft.targets = on ? (draft.targets + [agent]).sorted() : draft.targets.filter { $0 != agent }
-                })).toggleStyle(.checkbox).lineLimit(1)
-            }
-        }
-        .disabled(draft.sending)
     }
 
     private func tray(_ draft: ComposerDraft) -> some View {
@@ -92,12 +76,12 @@ struct Composer: View {
         .accessibilityElement(children: .contain).accessibilityLabel("Attached media")
     }
 
-    private func row(_ draft: ComposerDraft, locked: Bool, needsTarget: Bool) -> some View {
+    private func row(_ draft: ComposerDraft, locked: Bool) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { tools(draft, locked); Spacer(minLength: 4); address(draft, locked, needsTarget) }
+            HStack(spacing: 8) { tools(draft, locked); Spacer(minLength: 4); address(draft, locked) }
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) { tools(draft, locked); Spacer(minLength: 0) }
-                HStack(spacing: 8) { Spacer(minLength: 0); address(draft, locked, needsTarget) }
+                HStack(spacing: 8) { Spacer(minLength: 0); address(draft, locked) }
             }
         }
     }
@@ -127,22 +111,27 @@ struct Composer: View {
         Button(title, systemImage: symbol) { commands.format(before, after, placeholder) }.labelStyle(.iconOnly).help(title)
     }
 
-    private func address(_ draft: ComposerDraft, _ locked: Bool, _ needsTarget: Bool) -> some View {
+    private func address(_ draft: ComposerDraft, _ locked: Bool) -> some View {
         HStack(spacing: 8) {
-            if peer.mayTarget {
-                let choices = Array(Set(agents + draft.targets)).sorted()
-                Picker("Send to agent", selection: Binding(get: { draft.several ? Self.multiple : draft.targets.first ?? "" }, set: { choice in
-                    draft.several = choice == Self.multiple
-                    draft.targets = choice.isEmpty || choice == Self.multiple ? [] : [choice]
-                })) {
-                    Text("Any agent").tag("")
-                    ForEach(choices, id: \.self) { Text($0).tag($0) }
-                    if choices.count > 1 || draft.several { Text("Several agents").tag(Self.multiple) }
+            // An app reaches whichever of its agents looks first; an address is one running agent.
+            let running = Feeds.running.value?.on(peer.name) ?? [], target = draft.target
+            let apps = Set(running.map(\.app) + (target.isEmpty ? [] : [AgentIdentity.app(target)])).sorted()
+            let ids = Set(running.map { String($0.address.dropFirst(peer.name.count + 1)) } + (target.isEmpty || AgentIdentity.app(target) == target ? [] : [target])).sorted()
+            Picker("Send to agent", selection: Binding(get: { draft.target }, set: { draft.target = $0 })) {
+                Text("Any agent").tag("")
+                ForEach(apps, id: \.self) { Text($0).tag($0) }
+                if !ids.isEmpty {
+                    Section("Running now") {
+                        ForEach(ids, id: \.self) { id in
+                            let folder = running.first { $0.address == peer.name + "/" + id }?.folder
+                            Text(id + (folder.map { " in " + $0 } ?? "")).tag(id)
+                        }
+                    }
                 }
-                .labelsHidden().frame(maxWidth: 170).disabled(locked)
             }
+            .labelsHidden().frame(maxWidth: 190).disabled(locked)
             Button(draft.sending ? "Sending…" : "Send") { send(draft) }
-                .buttonStyle(.borderedProminent).disabled(locked || !draft.hasContent || needsTarget).help("Send (⌘Return)")
+                .buttonStyle(.borderedProminent).disabled(locked || !draft.hasContent).help("Send (⌘Return)")
         }
     }
 }

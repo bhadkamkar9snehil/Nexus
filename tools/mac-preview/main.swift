@@ -27,6 +27,7 @@ content.sceneBridgingOptions = [.all]
 let window = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
 window.contentViewController = content
 window.toolbarStyle = .unified
+window.titleVisibility = .hidden
 window.setContentSize(NSSize(width: Double(argument(3, "1240"))!, height: Double(argument(4, "820"))!))
 if given.count < 2 { window.center(); window.makeKeyAndOrderFront(nil); app.setActivationPolicy(.regular); app.activate() }
 else {

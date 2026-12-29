@@ -14,6 +14,7 @@ Assert (@(Get-ReleaseSubjects @('feat: waiting') $none $true).Count -eq 0) 'No u
 Assert (@(Get-HeldLines $none).Count -eq 0) 'Nothing held must give no lines'
 Assert ((Get-HeldLines $report) -eq '- sharp stays on 1.0.0, because 9.0.0 fails the checks: Error: image check failed') 'Held package not explained'
 Assert ((Get-NextVersion 'v1.44.2' @('feat(mac): app')) -eq '1.45.0' -and (Get-NextVersion 'v1.44.2' @('Updated zod to 1.1.0')) -eq '1.44.3') 'Wrong next version'
+Assert ((Get-NextVersion 'v1.48.7' @('release 3.0.0: tools only', 'feat: x')) -eq '3.0.0' -and (Get-NextVersion 'v3.0.0' @('release 3.0.0: tools only', 'fix: x')) -eq '3.0.1') 'A named version was not used once'
 # Newer files become a commit that leaves the checkout alone; the same files give the original commit.
 $folder = Join-Path $env:TEMP ('nexus-dependency-test-' + [guid]::NewGuid())
 Push-Location $root

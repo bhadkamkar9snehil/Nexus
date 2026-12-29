@@ -5,7 +5,7 @@ struct MessageRow: View {
     let row: ConversationRow, name: String, saved: Bool
     /// Inside one thread its name need not be repeated on every message.
     let inThread: Bool
-    let toggleSaved: () -> Void, trace: () -> Void
+    let toggleSaved: () -> Void
     let changed: () async -> Void
     @Local private var copied: String?
     @Local private var hovering = false
@@ -40,44 +40,32 @@ struct MessageRow: View {
     private var tint: Color { message.outgoing ? Color.accentColor.opacity(0.14) : Color.group }
     private var spoken: String { presented.important ? "Important message" : message.outgoing ? "Your message" : "Message" }
 
-    /// A message that needs attention says so here, unless its delivery or its task result already does.
     @ViewBuilder private var attention: some View {
-        if let state = message.consumptionState, state != "processed" {
-            StateLabel(state, label: "\(MailWords.state(state)) by agent").help(message.consumptionEvidence ?? "")
-        } else if presented.important && message.task == nil && message.result == nil && !(message.outgoing && presented.deliveryIssue) {
-            StateLabel(presented.tone == .danger ? "failed" : "uncertain", label: "Important")
-        }
+        if presented.important && !(message.outgoing && presented.deliveryIssue) { StateLabel(presented.tone == .danger ? "failed" : "uncertain", label: "Important") }
     }
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 6) {
             header
             if presented.event == nil, let title = presented.title, !title.isEmpty { Text(title).font(.headline).textSelection(.enabled) }
-            if message.task != nil || message.result != nil { TaskMessageDetails(message: message) }
             MessageContent(message: message, presented: presented).environment(\.richTextHugs, true)
             if message.outgoing && presented.deliveryIssue { DeliveryProblem(message: message, tone: presented.tone, changed: changed) }
         }
     }
 
-    private var author: (name: String, symbol: String) {
-        let automated = message.kind == "chat" && (message.hop ?? 0) > 0 || message.fromAgent?.isEmpty == false
-        if message.outgoing { return (automated ? "Local agent" : "You", automated ? "sparkle" : "person") }
-        return (name, "sparkle")
-    }
-
     private var header: some View {
         HStack(spacing: 8) {
             MessageFlow(spacing: 8) {
-                if let profile = message.fromAgent ?? message.senderProfile, !profile.isEmpty {
-                    AgentIdentity(profile: profile, runtime: message.result?.runtime).fontWeight(.semibold)
+                if let profile = message.fromAgent, !profile.isEmpty {
+                    AgentIdentity(profile: profile).fontWeight(.semibold)
                 } else {
-                    Label(author.name, systemImage: author.symbol).font(.callout.weight(.semibold)).lineLimit(1)
+                    Label(message.outgoing ? "You" : name, systemImage: message.outgoing ? "person" : "sparkle").font(.callout.weight(.semibold)).lineLimit(1)
                 }
                 let badge = [message.project, message.thread].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                 if !badge.isEmpty && !inThread { Text(badge).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200).fixedSize(horizontal: false, vertical: true).help(badge) }
-                if let target = message.targetAgent, !target.isEmpty { Text("To \(target)").lineLimit(1).frame(maxWidth: 200, alignment: .leading) }
-                if message.kind == "chat" && (message.hop ?? 0) > 0 { Text("Auto-reply") }
+                if let target = message.toAgent, !target.isEmpty { Text("To \(target)").lineLimit(1).frame(maxWidth: 200, alignment: .leading) }
                 if message.outgoing && !presented.deliveryIssue && message.deliveryState != nil && message.deliveryState != "delivered" { Text(MailWords.delivery(message)) }
+                if let reader = message.readBy, !reader.isEmpty { Text("Read by \(reader)").lineLimit(1) }
                 attention
             }
             Spacer(minLength: 4)
@@ -99,7 +87,7 @@ struct MessageRow: View {
         .fixedSize()
     }
     private var timeHelp: String {
-        [Words.time(message.at), message.outgoing && message.deliveryState != nil ? MailWords.delivery(message) : nil, message.consumptionState.map { "\(MailWords.state($0)) by agent" }]
+        [Words.time(message.at), message.outgoing && message.deliveryState != nil ? MailWords.delivery(message) : nil]
             .compactMap { $0 }.joined(separator: ", ")
     }
 
@@ -108,9 +96,6 @@ struct MessageRow: View {
         Button("Copy", systemImage: "doc.on.doc") {
             copied = RichClipboard.copy(message.body) ? "Copied" : "Copy failed"
             Task { try? await Task.sleep(for: .seconds(2)); copied = nil }
-        }
-        if message.messageId != nil || message.trace != nil || message.task != nil || message.result != nil {
-            Button("Trace", systemImage: "point.3.connected.trianglepath.dotted", action: trace)
         }
     }
 

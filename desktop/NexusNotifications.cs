@@ -74,7 +74,7 @@ internal static partial class NexusNotifications
         var clean = NormalizeRoute(route);
         if (string.IsNullOrEmpty(clean)) clean = "updates";
         var address = $"{Scheme}:{clean}";
-        var action = clean.StartsWith("inbox", StringComparison.OrdinalIgnoreCase) ? "Open Inbox" : "Open Nexus";
+        var action = clean.StartsWith("inbox", StringComparison.OrdinalIgnoreCase) ? "Open Messages" : "Open Nexus";
         var markup = new XElement("toast",
             new XAttribute("activationType", "protocol"), new XAttribute("launch", address),
             new XElement("visual", new XElement("binding", new XAttribute("template", "ToastGeneric"),

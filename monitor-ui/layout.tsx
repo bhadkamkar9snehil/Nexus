@@ -16,14 +16,14 @@ export function PageActions({children}:{children:ReactNode}){
  const slot=useContext(Slot);
  return slot&&createPortal(children,slot);
 }
-type FrameProps={title:string;tabs:[string,string][];tab:string;href:(tab:string)=>string;marks?:Record<string,ReactNode>;fill:boolean;children:ReactNode};
-/** Every page: one top bar with the title, the tabs and the page's controls, then the content. */
-export function PageFrame({title,tabs,tab,href,marks,fill,children}:FrameProps){
+type Tab={id:string;label:string;badge?:{text:string;label:string};hint:string;warm:()=>void};
+type FrameProps={tabs:Tab[];tab:string;views:ReactNode;fill:boolean;children:ReactNode};
+/** The window: one bar with the tabs, the views of the open tab and its controls, then the content. */
+export function PageFrame({tabs,tab,views,fill,children}:FrameProps){
  const [slot,SetSlot]=useState<HTMLElement|null>(null);
  return <Slot.Provider value={slot}><div className={cn('nexus-page',fill&&'nexus-page-fill')}>
-  <header className="nexus-page-head"><h1>{title}</h1>
-   {tabs.length>0&&<nav aria-label={title+' sections'} className="nx-tabs">{tabs.map(([id,label])=><a key={id} href={href(id)} aria-current={tab===id?'page':undefined}>{label}{marks?.[id]}</a>)}</nav>}
-   <div ref={SetSlot} className="nx-page-actions"/>
+  <header className="nexus-page-head"><nav aria-label="Nexus" className="nx-tabs">{tabs.map(t=><a key={t.id} href={'#/'+t.id} onPointerEnter={t.warm} onFocus={t.warm} aria-current={tab===t.id?'page':undefined} aria-label={t.badge?t.label+', '+t.badge.label:undefined} title={(t.badge?t.badge.label+' ':'')+t.hint}>{t.label}{t.badge&&<b aria-hidden>{t.badge.text}</b>}</a>)}</nav>
+   <div className="nx-page-actions"><div ref={SetSlot} className="contents"/>{views}</div>
   </header>
   <div className="nexus-page-body">{children}</div>
  </div></Slot.Provider>;

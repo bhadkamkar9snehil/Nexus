@@ -22,7 +22,6 @@ export function Toggle({checked,onChange,label,hint,disabled}:{checked:boolean;o
  return <button type="button" role="switch" aria-checked={checked} disabled={disabled} className="nx-toggle" onClick={()=>onChange(!checked)}><span className="nx-toggle-track" aria-hidden><span/></span><span><strong>{label}</strong>{hint&&<small>{hint}</small>}</span></button>;
 }
 
-/** Label above a control; shared by Fleet and Automation forms. */
 /** A label over one text box, select or date. Labeled is the same for a group of buttons. */
 export const Field=({label,children}:{label:string;children:React.ReactNode})=><label className="nx-field"><span className="nx-label">{label}</span>{children}</label>;
 export const Labeled=({label,children,className}:{label:string;children:React.ReactNode;className?:string})=><div className={cn('nx-field',className)}><span className="nx-label">{label}</span>{children}</div>;

@@ -1,14 +1,14 @@
 import SwiftUI
 
-/// Settings: how Nexus looks and keeps messages, the other computers, updates, keys and first steps.
+/// Settings: how Nexus looks and keeps messages, the apps that use it, keys, updates and whether everything works.
 struct SettingsPages: View {
-    let tab: String, arg: String
+    let tab: String
     var body: some View {
         switch tab {
-        case "devices": DevicesSettings()
-        case "updates": UpdatesSettings()
+        case "apps": AppsSettings()
         case "keys": KeysSettings()
-        case "guide": GuideSettings()
+        case "updates": UpdatesSettings()
+        case "health": HealthPage()
         default: GeneralSettings()
         }
     }
@@ -89,28 +89,3 @@ private struct GeneralSettings: View {
     }
 }
 
-private let guideSteps = [("Save your key", "Open Keys and save your TypeSafe key. Nexus connects Codex and Claude by itself."),
-                          ("Reconnect your agents", "Start a new Codex or Claude session. Both then find the Nexus tools."),
-                          ("Ask in plain words", "Agents pick the right tool: finding files, reading pages, using apps, or asking Jev when a choice is unclear."),
-                          ("Check the result", "Say how to know the work is done. A finished call is not proof that the result is right.")]
-
-private struct GuideSettings: View {
-    var body: some View {
-        SettingsForm {
-            Section("Getting started") {
-                ForEach(guideSteps.indices, id: \.self) { index in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text("\(index + 1)").font(.headline).foregroundStyle(.secondary).monospacedDigit()
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(guideSteps[index].0).font(.headline)
-                            SettingsNote(guideSteps[index].1)
-                        }
-                    }.accessibilityElement(children: .combine)
-                }
-                if let guide = URL(string: "http://10.2.6.112:8080/ssm/shared-computer-use") {
-                    Link(destination: guide) { Label("Read the full guide", systemImage: "arrow.up.forward.square") }
-                }
-            }
-        }
-    }
-}

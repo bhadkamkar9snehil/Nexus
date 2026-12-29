@@ -46,7 +46,7 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
   const got = await waiting;
   assert.equal(got.result, 'message');
   assert.equal(got.messages[0].body, 'ping from laptop A');
-  assert.equal(got.messages[0].peer, 'laptop-a');
+  assert.equal(got.messages[0].from, 'laptop-a');
   assert.ok(Date.now() - started < 5000, 'delivered within seconds, not on a poll interval');
 
   // The same arrival is an event: agents on laptop B can also follow it through nexus_events / MCP events.
@@ -55,7 +55,6 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
   assert.equal(events.events.at(-1).data.kind, 'chat');
 
   // A reply travels the other way once B knows A's token and url.
-  await tool('nexus_mail', { action: 'mark_read', ids: [got.messages[0].id] });
   assert.equal((await tool('nexus_mail', { action: 'wait', timeout_ms: 1000 })).result, 'timeout');
 
   const receiverA = await startWebhook(rootA, { host: '127.0.0.1', port: 0 });

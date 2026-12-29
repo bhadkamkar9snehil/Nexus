@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { describe, field, type Msg } from './mail';
 import { Button } from './upstream/button';
 import { ChipSet } from './pickers';
@@ -19,11 +19,11 @@ export type ThreadSummary = {
  * 1. `thread` (the topic) plus the project it belongs to.
  * 2. No topic: the project's General thread.
  * 3. No project either: the global General thread.
- * The subject never creates a thread. Task and GitLab messages take their project from the task or event.
+ * The subject never creates a thread. GitLab messages take their project from the event.
  */
 export function threadOf(m: Msg): { key: string; label: string; project?: string } {
   const git = describe(m).event;
-  const project = m.project?.trim() || m.task?.project?.trim() || git?.project?.trim() || undefined;
+  const project = m.project?.trim() || git?.project?.trim() || undefined;
   const p = project?.toLowerCase() ?? '';
   const topic = m.thread?.trim();
   if (topic) return { key: `t:${p}/${topic.toLowerCase()}`, label: topic, project };
@@ -33,8 +33,7 @@ export function threadOf(m: Msg): { key: string; label: string; project?: string
 
 function collectAgents(m: Msg, set: Set<string>) {
   if (m.fromAgent) set.add(m.fromAgent);
-  if (m.senderProfile) set.add(m.senderProfile);
-  if (m.targetAgent) set.add(m.targetAgent);
+  if (m.toAgent) set.add(m.toAgent);
 }
 
 export function buildThreads(messages: Msg[] | undefined, drafts: ThreadSummary[]): ThreadSummary[] {
@@ -103,16 +102,13 @@ function NewThreadForm({ projects, onCreate, onCancel }: { projects: string[]; o
 }
 const projectsOf = (threads: ThreadSummary[]) => [...new Set(threads.flatMap(t => (t.project ? [t.project] : [])))].sort();
 
-/** The open conversation's threads, listed under it and grouped by project. */
-export function ThreadList({threads,activeKey,onSelect,onCreate}:{threads:ThreadSummary[];activeKey:string;onSelect:(key:string)=>void;onCreate:(label:string,project?:string)=>void}){
-  const [creating,setCreating]=useState(false);
-  return <div role="group" aria-label="Threads" className="nw-thread-list">
-    {threads.length>1&&threads.map((t,i)=><Fragment key={t.key}>
-      {(t.project??'')!==(threads[i-1]?.project??'')&&<p>{t.project??'No project'}</p>}
-      <button type="button" aria-current={activeKey===t.key||undefined} title={[t.preview,t.agents.join(', ')].filter(Boolean).join(' | ')} onClick={()=>onSelect(activeKey===t.key?'':t.key)}><span>{t.label}</span>{t.unread>0&&<b aria-label={t.unread+' unread'}>{t.unread}</b>}</button>
-    </Fragment>)}
-    {creating?<NewThreadForm projects={projectsOf(threads)} onCreate={(l,p)=>{onCreate(l,p);setCreating(false);}} onCancel={()=>setCreating(false)}/>:<button type="button" className="nw-thread-add" onClick={()=>setCreating(true)}>New thread</button>}
-  </div>;
+/** The topics of the open conversation, by project, and a way to start one. */
+export function TopicPicker({threads,activeKey,onSelect,onCreate}:{threads:ThreadSummary[];activeKey:string;onSelect:(key:string)=>void;onCreate:(label:string,project?:string)=>void}){
+  const [creating,setCreating]=useState(false),projects=[...new Set(threads.map(t=>t.project??''))];
+  const option=(t:ThreadSummary)=><option key={t.key} value={t.key}>{t.label+(t.unread?' ('+t.unread+')':'')}</option>;
+  return <><select className="nx-input" aria-label="Topic" value={activeKey} onChange={e=>e.target.value==='+'?setCreating(true):onSelect(e.target.value)}>
+      <option value="">All topics</option>{projects.map(p=>p?<optgroup key={p} label={p}>{threads.filter(t=>t.project===p).map(option)}</optgroup>:threads.filter(t=>!t.project).map(option))}<option value="+">New topic…</option></select>
+    {creating&&<div className="nw-topic-form"><NewThreadForm projects={projectsOf(threads)} onCreate={(l,p)=>{onCreate(l,p);setCreating(false);}} onCancel={()=>setCreating(false)}/></div>}</>;
 }
 
 export function MessageThreadBadge({ m }: { m: Msg }) {
@@ -123,10 +119,6 @@ export function MessageThreadBadge({ m }: { m: Msg }) {
 export const filterThreadMessages = (messages: Msg[], activeThread: string) =>
   activeThread ? messages.filter(m => threadOf(m).key === activeThread) : messages;
 
-/** What the Work context panel describes: the open thread, or every thread when none is open. */
-export const scopeOf = (selected: ThreadSummary | undefined, threads: ThreadSummary[], count: number) =>
-  selected ?? { label: 'All threads', agents: [...new Set(threads.flatMap(t => t.agents))], count };
-
 export function useConversationThreads(messages: Msg[] | undefined, activeName: string) {
   const [activeThread, setActiveThread] = useState('');
   const [draftThreads, setDraftThreads] = useState<ThreadSummary[]>([]);
@@ -134,7 +126,6 @@ export function useConversationThreads(messages: Msg[] | undefined, activeName: 
   const threads = useMemo(() => buildThreads(messages, draftThreads), [messages, draftThreads]);
   const selectedThread = useMemo(() => threads.find(t => t.key === activeThread), [threads, activeThread]);
   const threadMessages = useMemo(() => activeThread ? messages?.filter(m => threadOf(m).key === activeThread) : messages, [messages, activeThread]);
-  const totalCount = messages?.length ?? 0;
   const createThread = (label: string, project?: string) => {
     const key = `t:${(project ?? '').toLowerCase()}/${label.toLowerCase()}`;
     if (!threads.some(t => t.key === key)) {
@@ -142,5 +133,5 @@ export function useConversationThreads(messages: Msg[] | undefined, activeName: 
     }
     setActiveThread(key);
   };
-  return { activeThread, setActiveThread, threads, selectedThread, threadMessages, totalCount, createThread };
+  return { activeThread, setActiveThread, threads, selectedThread, threadMessages, createThread };
 }

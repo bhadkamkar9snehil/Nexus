@@ -12,7 +12,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 const folder = (root) => peersFolder(root);
 const ADDRESS = /^(https?:\/\/[^\s#]+?\/box\/[0-9a-f]{64})\/k\/([\w-]{43})$/;
 const TOOLS = '/peer/tools';
-const PATHS = new Set(['/peer/message', '/peer/pair','/peer/fleet','/peer/agent-message', TOOLS]);
+const PATHS = new Set(['/peer/message', '/peer/pair','/peer/agents', TOOLS]);
 const FRESH_MS = 5 * 60_000;
 const STARTED = Date.now();
 /** Tells this process's own receiver that a tools request came sealed through the relay. New in every process, never sent out. */

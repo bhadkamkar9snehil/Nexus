@@ -1,13 +1,19 @@
-// Conversations with other computers and their agents. The list and the thread fill the window.
+// Conversations with other computers and their agents: the computers in a row, below them the open conversation.
 import SwiftUI
 
 extension Peer {
-    var mayChat: Bool { allow?.chat == true }
-    var mayTarget: Bool { mayChat && (own == true || allow?.fleet == true) }
     var reachable: Bool { enabled && (allow?.chat == true || allow?.mail == true) }
+}
+/// The agents that run now, on this Mac and on the paired computers.
+struct RunningAgents: Decodable, Sendable {
+    struct Agent: Decodable, Hashable, Sendable { var address: String, app: String, folder: String? }
+    struct Computer: Decodable, Sendable { var computer: String, agents: [Agent]? }
+    var computers: [Computer]?
+    func on(_ name: String) -> [Agent] { computers?.first { $0.computer == name }?.agents ?? [] }
 }
 extension Feeds {
     @MainActor static func conversation(_ peer: String) -> Feed<MailThread> { .at("/api/mail?peer=" + API.part(peer), every: .seconds(2)) }
+    @MainActor static var running: Feed<RunningAgents> { .at("/api/agents", every: .seconds(30)) }
 }
 
 struct MessagesPage: View {
@@ -16,28 +22,19 @@ struct MessagesPage: View {
     @Environment(ServiceStatus.self) private var status
     @AppStorage("nexus.quiet") private var quiet = false
     @Local private var model = ConversationModel()
-    @Local private var delivery = false
-    @Local private var inspect = false
     /// The conversation shown when the address names none. It stays, so that new mail never switches it under a draft.
     @Local private var pinned = ""
     @AppStorage("nexus.saved-messages") private var savedText = "[]"
-    private let peers = Feeds.peers, mail = Feeds.mail, fleet = Feeds.fleet
+    private let peers = Feeds.peers, mail = Feeds.mail, running = Feeds.running
 
     var body: some View {
         Group {
-            if delivery { DeliveryView() }
-            else if let info = peers.value {
+            if let info = peers.value {
                 if info.peers.isEmpty { nobody } else { chat(info.peers) }
             } else { Empty(peers.error ?? "Loading…") }
         }
         .safeAreaInset(edge: .top, spacing: 0) { if status.silenced, !quiet { silenced } }
-        .following(peers).following(mail).following(fleet)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if delivery { Button("Back to messages", systemImage: "bubble.left.and.bubble.right") { delivery = false }.labelStyle(.titleAndIcon) }
-                else { Button("Delivery", systemImage: "paperplane") { delivery = true }.labelStyle(.titleAndIcon).help("What happened to messages after Send") }
-            }
-        }
+        .following(peers).following(mail).following(running)
         .onChange(of: savedText, initial: true) { model.saved = Set((try? JSON(parsing: savedText))?.array.compactMap(\.string) ?? []) }
     }
 
@@ -55,7 +52,7 @@ struct MessagesPage: View {
         } description: {
             Text("Messages from your other computers and their agents appear here.")
         } actions: {
-            Button("Pair a computer") { router.open(.settings, "devices") }
+            Button("Pair a computer") { router.open(.devices) }
         }
     }
 
@@ -79,26 +76,11 @@ struct MessagesPage: View {
         let active = all.first { $0.name == peer } ?? all.first { $0.name == pinned }
         let fallback = mail.value != nil || mail.error != nil ? ordered.first?.name ?? "" : ""
         let name = active?.paired == true ? active!.name : ""
-        return GeometryReader { area in
-            // On a narrow window the inspector takes the place of the list.
-            let listed = !(inspect && area.size.width < 760)
-            HStack(spacing: 0) {
-                if listed {
-                    ConversationList(peers: ordered, summaries: latest, active: active?.name ?? "", model: model) { next in
-                        router.open(Route(.messages, "", next))
-                    }.frame(width: min(250, max(190, area.size.width * 0.26)))
-                    Divider()
-                }
-                Group {
-                    if let active { ConversationPane(peer: active, activeName: name, model: model, inspect: $inspect, toggleSaved: toggleSaved).id(active.name) }
-                    else { Empty(fallback.isEmpty ? "Loading messages." : "Choose a conversation.") }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if inspect {
-                    Divider()
-                    ConversationInspector(peer: active?.name ?? "", model: model) { inspect = false }.frame(width: 260)
-                }
-            }
-            .frame(width: area.size.width, height: area.size.height)
+        return VStack(spacing: 0) {
+            ConversationBar(peers: ordered, summaries: latest, active: active?.name ?? "", model: model) { router.open(Route(.messages, "", $0)) }
+            Divider()
+            if let active { ConversationPane(peer: active, activeName: name, model: model, toggleSaved: toggleSaved).id(active.name) }
+            else { Empty(fallback.isEmpty ? "Loading messages." : "Choose a conversation.").frame(maxHeight: .infinity) }
         }
         .onChange(of: fallback, initial: true) { if pinned.isEmpty || !all.contains(where: { $0.name == pinned }) { pinned = fallback } }
         .background { if !name.isEmpty { ConversationReader(name: name, model: model).id(name) } }
@@ -122,7 +104,7 @@ private struct ConversationReader: View {
             .accessibilityHidden(true)
     }
     private func markRead(_ feed: Feed<MailThread>) {
-        guard !marking, Changes.shared.visible, model.peer == name, model.view == .chat else { return }
+        guard !marking, Changes.shared.visible, model.peer == name else { return }
         let ids = model.unreadShown
         guard !ids.isEmpty else { return }
         marking = true

@@ -10,7 +10,7 @@ import { emit } from '../../events.mjs';
 
 const start = join(import.meta.dirname, '..', 'start.mjs');
 const Any = z.object({}).passthrough();
-const eventNames = ['gitlab.event', 'peer.delivery', 'peer.message', 'schedule.fired', 'visual.watch'];
+const eventNames = ['gitlab.event', 'peer.delivery', 'peer.message', 'visual.watch'];
 process.env.NEXUS_EVENTS_DIR = await mkdtemp(join(tmpdir(), 'nexus-events-'));
 
 const connect = async (options?: ConstructorParameters<typeof Client>[1]) => {

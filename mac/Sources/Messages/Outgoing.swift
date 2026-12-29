@@ -75,8 +75,8 @@ enum Outgoing {
     var body = ""
     var titled = false
     var preview = false
-    var targets: [String] = []
-    var several = false
+    /// An app such as `codex`, or one running agent of it; empty for any agent.
+    var target = ""
     private(set) var attachments: [MediaAttachment] = []
     private(set) var sending = false
     var error = ""
@@ -122,10 +122,9 @@ enum Outgoing {
     }
 
     func send(to peer: Peer, thread: ConversationThread?, done: @escaping @MainActor () async -> Void) {
-        let needsTarget = peer.mayTarget && several && targets.isEmpty
-        guard peer.reachable, !sending, hasContent, !needsTarget else { return }
+        guard peer.reachable, !sending, hasContent else { return }
         // Everything is taken now, so that nothing that changes on screen can change where this goes.
-        let recipients = peer.mayTarget && !targets.isEmpty ? targets.map { peer.name + "/" + $0 } : [peer.name]
+        let recipients = [target.isEmpty ? peer.name : peer.name + "/" + target]
         let written = body, title = subject, files = attachments
         sending = true; error = ""
         Task {

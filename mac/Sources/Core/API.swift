@@ -16,18 +16,35 @@ enum API {
 
     /// One request. The service accepts approvals only from the Nexus app, which it knows by its name.
     static func send(_ path: String, body: JSON? = nil, tag: String? = nil) async throws -> Answer {
-        guard let url = URL(string: Installation.address + path) else { throw NexusError("This address is not valid.") }
-        var request = URLRequest(url: url)
-        request.setValue("Nexus NexusDesktop/1.0", forHTTPHeaderField: "User-Agent")
+        var request = try request(path)
         if let tag { request.setValue(tag, forHTTPHeaderField: "If-None-Match") }
         if let body {
             request.httpMethod = "POST"
-            request.setValue("1", forHTTPHeaderField: "X-Nexus")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         }
+        let ready = request
+        return try await answer(tag) { try await session.data(for: ready) }
+    }
+    /// Sends a whole file, which can take long.
+    static func upload(_ path: String, file: URL) async throws -> JSON {
+        var request = try request(path)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 3600
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let ready = request
+        return try decode(await answer(nil) { try await session.upload(for: ready, fromFile: file) }.data ?? Data())
+    }
+    private static func request(_ path: String) throws -> URLRequest {
+        guard let url = URL(string: Installation.address + path) else { throw NexusError("This address is not valid.") }
+        var request = URLRequest(url: url)
+        request.setValue("Nexus NexusDesktop/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("1", forHTTPHeaderField: "X-Nexus")
+        return request
+    }
+    private static func answer(_ tag: String?, _ exchange: @Sendable () async throws -> (Data, URLResponse)) async throws -> Answer {
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
+        do { (data, response) = try await exchange() }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch { throw NexusError("Nexus is not answering right now.") }

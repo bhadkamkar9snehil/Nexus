@@ -1,6 +1,6 @@
 ---
 name: Nexus
-description: Compact desktop workspace for multi-agent coordination and harness operations.
+description: Compact desktop workspace for shared tools and harness operations.
 colors:
   brand: "#0088ff"
   background: "#ffffff"
@@ -81,8 +81,6 @@ components:
     height: "32px"
     padding: "0 10px"
     fontSize: "13px"
-  navigation-rail:
-    width: "80px"
   page-bar:
     height: "52px"
   control:
@@ -104,7 +102,7 @@ Map: monitor-ui/upstream/button.tsx
 
 ## Two interfaces, one product
 
-Windows shows the React pages in `monitor-ui`. The Mac app is native SwiftUI in `mac/Sources` and has no web view. Both have the same five places and tabs, the same features and words, and send the same requests to the local service. The content rules below (five places, show first, one pattern for each job, messages, work) hold for both; the sizes, tokens, fonts and class names belong to the React pages. On the Mac, macOS decides those: system font, standard controls, `Table`, sheets, the toolbar and the sidebar, and `Panel`, `More`, `StateLabel`, `Facts` and `ScrollPage` in `mac/Sources/Core/Components.swift` for the few things it does not have. A feature that changes on one side changes on the other in the same commit.
+Windows shows the React pages in `monitor-ui`. The Mac app is native SwiftUI in `mac/Sources` and has no web view. Both have the same six tabs, the same features and words, and send the same requests to the local service. The content rules below (six tabs, the bench, show first, one pattern for each job, messages) hold for both; the sizes, tokens, fonts and class names belong to the React pages. On the Mac, macOS decides those: system font, standard controls, `Table`, sheets and the toolbar, and `Panel`, `More`, `StateLabel`, `Facts` and `ScrollPage` in `mac/Sources/Core/Components.swift` for the few things it does not have. A feature that changes on one side changes on the other in the same commit.
 
 ## Agent UI interaction rules
 
@@ -117,25 +115,32 @@ References: https://github.com/emilkowalski/skills and https://knowns-ui.com/doc
 The layers follow Apple's Human Interface Guidelines (Color, Dark Mode, Sidebars, Materials) with the values macOS 27 reports for its system colours. Windows uses the same ones. Every colour is a token at the top of `monitor-ui/upstream/globals.css`.
 
 - **Window**: content lies directly on white, or #1e1e1e in dark. No tinted page behind cards.
-- **Sidebar**: the rail, and the list of conversations share one neutral layer, #f6f6f6 or #282828.
-- **Liquid Glass**: only where macOS itself puts it on the Mac, the sidebar and the toolbar. Apple keeps glass for navigation, so content, tables and messages stay solid. Windows shows the solid sidebar colour.
+- **Bar**: the bar with the tabs and the list of conversations share one neutral layer, #f6f6f6 or #282828.
+- **Liquid Glass**: only where macOS itself puts it on the Mac, the toolbar. Apple keeps glass for navigation, so content, tables and messages stay solid. Windows shows the solid bar colour.
 - **Groups**: settings and forms are neutral fills without a border; tables have a hairline. Neutrals are never tinted.
 - **Accent**: system blue unless another is chosen. It is for the one filled button, the selection, unread counts, focus, links and own messages. Fills carry white text (`--signal-fill`); words and lines use `--signal`.
 - **Status**: green and blue are only dots. Amber and red also colour their words, because somebody has to act.
 - Icons and agent names stay neutral. Text keeps at least 4.5:1 in both themes and with every accent on offer.
 - The theme is Automatic, Light or Dark; Automatic follows the system while Nexus is open.
 
-## Five places
+## Six tabs
 
-The rail has five places, each with an icon and a word: Home, Messages, Work, Agents, Settings. A place has at most five tabs, shown in the one bar at the top of every page. `monitor-ui/routes.ts` lists the places and tabs and translates every earlier address, because the Mac menu, the Windows tray, notifications and saved links use them; `mac/Sources/Core/Router.swift` holds the same list for the Mac, where the tabs are in the toolbar. Below 768px the rail becomes a bar at the bottom.
+There is no sidebar. One bar at the top holds the tabs: Home, Devices, Messages, Calls, Tools, Settings. Devices and Calls have views, chosen in the same bar on Windows and in a row below the toolbar on the Mac. `monitor-ui/routes.ts` lists the tabs and views and translates every earlier address, because the Mac menu, the Windows tray, notifications and saved links use them; `mac/Sources/Core/Router.swift` holds the same list.
 
-- **Home**: Overview, Calls, Review, Usage, Health. Overview is the first page: a map of the agents that use Nexus here, this computer and the other computers, then what needs the owner, then the latest work. It groups calls into pieces of work; a list of single calls belongs under Calls. The filled accent marks this computer only, lines move only while calls pass, and an empty section is left out.
-- **Messages**: conversations with other computers and their agents.
-- **Work**: Tasks, Workflows, Commands.
-- **Agents**: Agents, Automation, Knowledge, Tools, Rules & limits.
-- **Settings**: General, Devices, Updates, Keys, Guide.
+- **Home**: the bench. This computer, the other devices, the lines between them, and what needs the owner.
+- **Devices**: All, Sharing, Network, Access. Everything Tailscale offers for a device, and what paired computers may do here.
+- **Messages**: between the owner and agents, and among agents.
+- **Calls**: Calls, Commands, Review, Usage.
+- **Tools**: every tool, by what it is for.
+- **Settings**: General, Apps, Keys, Updates, Health.
 
-Add a tab only when it holds something nobody would look for in an existing one. Never add a second navigation inside a page.
+Nexus is a set of tools. Nothing in the window plans, assigns or supervises the work of agents. Add a tab only when it holds something nobody would look for in an existing one.
+
+## The bench
+
+Home and an open device borrow from a test bench: each device is an instrument with a screen, joined by patch cables. The screen shows the calls recorded there. Everything on it comes from data the window already has; never read or poll only to animate the picture. A line moves only while calls pass. Corners are round; no cut corners, no coloured side bars.
+
+A device opens a panel at the right with its facts and only the actions it supports now. Actions that end something on the device ask first. Dropping a file on a device sends it.
 
 ## Show first, disclose the rest
 
@@ -143,7 +148,7 @@ A page shows what most visits need. Everything else waits in a `More` disclosure
 
 ## Pictures first on the Mac
 
-A Mac page that shows a set of records opens with a picture of them, and the full list is one click behind it (`ShowingPicker` in mac/Sources/Core/Visuals.swift). One sentence above the picture says what it shows. A mark is a control: clicking it shows what is behind it. The same data looks the same on every page, in the colours of Visuals.swift with words or a legend. Where looking up is the whole job, such as forms, settings and knowledge records, a list stays a list. This follows Apple's guidance on charting data.
+A Mac page that shows a set of records opens with a picture of them, and the full list is one click behind it (`ShowingPicker` in mac/Sources/Core/Visuals.swift). One sentence above the picture says what it shows. A mark is a control: clicking it shows what is behind it. The same data looks the same on every page, in the colours of Visuals.swift with words or a legend. Where looking up is the whole job, such as forms and settings, a list stays a list. This follows Apple's guidance on charting data.
 
 Never draw a coloured bar down one side of anything: no card, message, row, quote or note (owner direction 2026-12-29). A state is a dot and words, a leading icon or a quiet tint of the whole element.
 
@@ -162,16 +167,12 @@ Never draw a coloured bar down one side of anything: no card, message, row, quot
 
 ## Scale
 
-16px page title, 14px headings and message text, 13px controls, tables and forms, 12px notes, 11px only for the words in the rail. Controls are 30px high. Space comes in steps of 4px: 16px between panels, 14px inside them, 8px between controls. Corners are 8px on controls and 12px on panels. The page scrolls; a table scrolls inside its panel only to keep its header in view.
+16px page title, 14px headings and message text, 13px controls, tables and forms, 12px notes, 11px only for labels on the bench. Controls are 30px high. Space comes in steps of 4px: 16px between panels, 14px inside them, 8px between controls. Corners are 8px on controls and 12px on panels. The page scrolls; a table scrolls inside its panel only to keep its header in view.
 
 ## Messages
 
-One list: the computers, and under the open one its threads grouped by project. A thread is one topic inside one project; no topic means the project's General thread; the subject never creates a thread; a new thread needs a project. Agents follow the Threads section of skills/shared-harness/SKILL.md.
+One list of conversations. The other side is an agent, an app or a computer, and the name says which.
 
-Incoming messages are at the left, outgoing ones at the right on the accent tint. The header of a message says who, to which agent and when; delivery and processing are shown only while something is unfinished or has failed, and are otherwise in the tooltip of the time. GitLab events sit between messages, quiet unless they are important; a pipeline or merge request is one line with its newest state, and the filters show every update. Never infer success from delivery, and keep the original text for Copy.
+Incoming messages are at the left, outgoing ones at the right on the accent tint. The header of a message says who, to which agent and when; delivery is shown only while something is unfinished or has failed, and are otherwise in the tooltip of the time. GitLab events sit between messages, quiet unless they are important; a pipeline or merge request is one line with its newest state, and the filters show every update. Never infer success from delivery, and keep the original text for Copy.
 
-The conversation bar switches between Messages, Calls, Call graph and Evidence and opens filters and related work. The composer is one box: text, then one row with attach, formatting, subject, preview, agent and Send. Delivery (sent, received by agents, grouped) is its own view behind one button. Long code shows six lines first; tables and code scroll inside bounded areas. Reading older messages keeps its place.
-
-## Work
-
-Tasks combine workflow steps and single agent tasks. The list is the default; Board, Dependencies, Timeline and Evidence are other views of the same records. A decision that waits for a person is shown at the top of the details, on the warning tint, with its buttons. A new task asks for the goal, how to know it is done, the agent and the kind of work; the chosen agent is shown before anything starts.
+The composer is one box: text, then one row with attach, formatting, subject, preview, agent and Send. Long code shows six lines first; tables and code scroll inside bounded areas. Reading older messages keeps its place.

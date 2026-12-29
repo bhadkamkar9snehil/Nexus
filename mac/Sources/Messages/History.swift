@@ -27,7 +27,7 @@ struct ConversationHistory: View {
                         VStack(spacing: 0) {
                             if let day = row.day { Text(day).font(.caption).foregroundStyle(.secondary).padding(.top, 14).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
                             MessageRow(row: row, name: name, saved: model.saved.contains(row.id), inThread: !model.thread.isEmpty,
-                                       toggleSaved: { toggleSaved(row.id) }, trace: { model.traced = row.id; model.view = .calls }, changed: changed)
+                                       toggleSaved: { toggleSaved(row.id) }, changed: changed)
                                 .padding(.top, row.grouped ? 3 : 10)
                         }
                         .id(row.id)

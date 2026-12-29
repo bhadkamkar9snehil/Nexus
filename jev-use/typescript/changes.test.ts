@@ -1,7 +1,7 @@
 // Open windows hear of changes, and pages then read once instead of asking every few seconds.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,9 +10,9 @@ import { listAgentSessions, putAgentSession } from '../../peer-message-store.mjs
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-test('a window hears of messages, jobs and calls, and of nothing when nothing changed', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-changes-')), jobs = join(root, 'secrets/fleet-jobs');
-  mkdirSync(jobs, { recursive: true }); writeFileSync(join(root, 'runs.jsonl'), '');
+test('a window hears of messages and calls, and of nothing when nothing changed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nexus-changes-'));
+  writeFileSync(join(root, 'runs.jsonl'), '');
   putAgentSession(root, 'first', {});
   await wait(300);
   const heard: string[] = [], stop = followChanges(root, (what: any) => heard.push(what.calls ? 'calls' : 'all'));
@@ -23,7 +23,6 @@ test('a window hears of messages, jobs and calls, and of nothing when nothing ch
   };
   try {
     await after(() => putAgentSession(root, 'second', {}), 'all');
-    await after(() => writeFileSync(join(jobs, 'a.json'), '{}'), 'all');
     await after(() => appendFileSync(join(root, 'runs.jsonl'), '{}\n'), 'calls');
     await after(() => announceChange(), 'all');
     await wait(500); heard.length = 0;

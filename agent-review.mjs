@@ -74,9 +74,9 @@ export function review(rows,{now=Date.now(),hours=24,limit=8}={}){
   clients:grouped(current,'client').slice(0,10),tools:grouped(current,'tool').slice(0,15)};
 }
 /** The review for a caller: scope session (this connection), client (every session of this client) or all. */
-export async function reviewRuns(root,{hours=24,limit=8,scope='all',client,connection,allowed=()=>true,now=Date.now(),windows}={}){
+export async function reviewRuns(root,{hours=24,limit=8,scope='all',client,connection,now=Date.now(),windows}={}){
  const {rows,complete}=await recentRuns(root,now-2*hours*HOUR,windows);
- const mine=rows.filter(r=>r.source!=='peer'&&allowed(r)&&(scope==='all'?!client||r.client===client:scope==='session'?r.conn===connection:r.client===client));
+ const mine=rows.filter(r=>r.source!=='peer'&&(scope==='all'?!client||r.client===client:scope==='session'?r.conn===connection:r.client===client));
  return {status:'done',scope,...(client&&scope!=='session'?{client}:{}),...review(mine,{now,hours,limit}),
   coverage:{complete,oldest_at:rows[0]?.started??null},
   next:'Apply the first fixes, then call nexus_review again later: trend shows whether it helped. nexus_get_trace opens an example.',decisions:0};

@@ -1,4 +1,4 @@
-// What stands inside a message: its text or GitLab event, task facts, and a delivery that did not finish.
+// What stands inside a message: its text or GitLab event, and a delivery that did not finish.
 import SwiftUI
 
 enum MessageTone {
@@ -60,58 +60,6 @@ private struct GitEventBody: View {
                 }.font(.caption)
             }
         }
-    }
-}
-
-/// The task a message assigns, or the result an agent returns.
-struct TaskMessageDetails: View {
-    let message: MailMessage
-    @Environment(Router.self) private var router
-    @Local private var acceptance = false
-    @Local private var evidence = false
-
-    var body: some View {
-        let task = message.task, result = message.result
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 8) {
-                Text(result != nil ? "Agent result" : "Task assignment").font(.callout.weight(.semibold))
-                if let state = result?.state, !state.isEmpty { ToneLabel(text: MailWords.state(state), tone: state == "completed" ? .success : state == "failed" ? .danger : .warning) }
-                if task?.full == true { Text("Full execution").font(.caption).foregroundStyle(.secondary) }
-                Spacer(minLength: 8)
-                if let id = result?.id ?? task?.id { Button("Open work") { router.open(.work, "tasks", id) }.buttonStyle(.link).font(.caption) }
-            }
-            let facts = self.facts(task, result)
-            if !facts.isEmpty {
-                MessageFlow(spacing: 18) {
-                    ForEach(facts, id: \.0) { label, value in
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(label).font(.caption).foregroundStyle(.secondary)
-                            Text(value).font(.callout).monospacedDigit().lineLimit(2).textSelection(.enabled)
-                        }.frame(maxWidth: 240, alignment: .leading)
-                    }
-                }
-            }
-            if let text = task?.acceptance, !text.isEmpty {
-                DisclosureGroup("Acceptance criteria", isExpanded: $acceptance) { if acceptance { RichText(text) } }.font(.callout)
-            }
-            if let workspace = result?.workspaceEvidence {
-                DisclosureGroup("Workspace evidence", isExpanded: $evidence) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("\(workspace.branch ?? "Branch not reported") · \(workspace.dirty == true ? "Uncommitted changes" : "No uncommitted changes reported")")
-                        if let head = workspace.head, !head.isEmpty { Text(head).font(.callout.monospaced()) }
-                    }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                }.font(.callout)
-            }
-        }
-    }
-    private func facts(_ task: MailMessage.Task?, _ result: MailMessage.Outcome?) -> [(String, String)] {
-        let usage = result?.usage
-        let reported = usage?.inputTokens != nil || usage?.outputTokens != nil
-        let deadline = task?.deadline.flatMap { Words.date(iso: $0).map(Words.time) ?? $0 }
-        let all: [(String, String?)] = [("Project", task?.project), ("Task kind", task?.kind), ("Effort", task?.effort), ("Deadline", deadline), ("Runtime", result?.runtime), ("Model", result?.model),
-            ("Duration", result?.executionMs.map(Words.duration)), ("Input", usage?.inputTokens.map(Words.number)), ("Output", usage?.outputTokens.map(Words.number)),
-            ("Reported cost", usage?.reportedCostUsd.map(Words.money)), ("Usage", result != nil && !reported ? "Not reported" : nil)]
-        return all.compactMap { label, value in value.flatMap { $0.isEmpty ? nil : (label, $0) } }
     }
 }
 

@@ -93,8 +93,7 @@ export async function askJev(args:Record<string,any>,addUsage:(u:unknown)=>void,
  if(process.env.NEXUS_SEMANTIC_OUTBOUND!=='1'||args.confirm_upload!==true)throw Error('Jev questions require operator opt-in and explicit task authorization');
  const paths=args.image_paths??[];
  if(!Array.isArray(paths)||paths.length>LIMITS.images||paths.some(p=>typeof p!=='string'||p.length>2000))throw Error('Supply up to four image paths');
- const managed=process.env.NEXUS_FLEET_PROJECT||undefined,project=visualProject(args.project??managed);
- if(managed&&project!==managed)throw Error('Project differs from managed assignment');
+ const project=visualProject(args.project);
  if(paths.length)authorizeVisualUpload(project,args.confirm_upload);
  const t=args.threshold??THRESHOLDS.asked;
  if(!prob(t)||t<=0.5)throw Error('Threshold must exceed 0.5');

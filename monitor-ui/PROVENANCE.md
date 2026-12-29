@@ -23,3 +23,5 @@ The 2026-11-13 operating upgrade follows the original component/theme authority 
 The 2026-11-29 interaction pass adapts the shared time-axis pattern from Knowns UI (https://knowns-ui.com/docs/trace-waterfall) and motion restraint from Emil Kowalski (https://github.com/emilkowalski/skills). No foreign component source or runtime dependency is imported. See DESIGN.md and #94/#59 for verification.
 
 The 2026-12-28 pass (owner direction: simplify the entire UI) replaced the ten-page navigation with five places, moved secondary facts and settings into disclosures and rewrote everything in `globals.css` after the colour tokens as one sheet. The Chitragupta primitives stay; on the owner's order its palette was replaced by Apple's window, sidebar and fill layers, system accents and an Automatic theme (Human Interface Guidelines, read 2026-12-28). The trace waterfall column was removed: with real calls it showed a single tick per row. DESIGN.md describes the current behaviour.
+
+The 2026-12-29 pass (Nexus 3, #172) removed the rail and everything about agent work, and replaced the overview with the bench of devices. DESIGN.md describes the current behaviour.

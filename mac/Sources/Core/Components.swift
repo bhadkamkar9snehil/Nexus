@@ -69,7 +69,11 @@ struct Facts: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(items.filter { $0.1?.isEmpty == false }, id: \.0) { label, value in
-                LabeledContent(label) { Text(value ?? "").monospacedDigit().multilineTextAlignment(.trailing).textSelection(.enabled) }.padding(.vertical, 4)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(label).foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(value ?? "").monospacedDigit().multilineTextAlignment(.trailing).textSelection(.enabled)
+                }.padding(.vertical, 4).accessibilityElement(children: .combine)
                 Divider()
             }
         }.font(.callout)

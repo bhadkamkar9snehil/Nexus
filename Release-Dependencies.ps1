@@ -60,6 +60,9 @@ function Get-HeldLines($Report) {
 }
 function Get-NextVersion([string]$Last, [string[]]$Subjects) {
     $major, $minor, $patch = ($Last.TrimStart('v') -split '\.') | ForEach-Object { [int]$_ }
+    # A commit "release 3.0.0: ..." names the version itself; an older or equal one is ignored.
+    $named = $Subjects | ForEach-Object { if ($_ -match '^release (\d+\.\d+\.\d+)\b') { [version]$Matches[1] } } | Sort-Object -Descending | Select-Object -First 1
+    if ($named -and $named -gt [version]"$major.$minor.$patch") { return "$named" }
     if ($Subjects -match '^(?i)(?:[\w-]+:\s*)?(feat|add|new)\b') { return "$major.$($minor + 1).0" }
     return "$major.$minor.$($patch + 1)"
 }

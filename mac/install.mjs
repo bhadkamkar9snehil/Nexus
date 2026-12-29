@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { accountFolder } from '../data-folder.mjs';
 import { appBuild, buildApp, installedBuild, replaceApp, restart } from './app.mjs';
-import { connectAgents } from './agents.mjs';
+import { connectAgents } from '../apps.mjs';
 import { fileHash } from './releases.mjs';
 
 const exec = promisify(execFile), VERSION = /^\d+\.\d+\.\d+(-[\w.]+)?$/, HEALTHY_MS = 90_000, STEADY_MS = 12_000;

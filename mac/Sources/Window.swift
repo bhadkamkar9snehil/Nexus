@@ -41,7 +41,7 @@ import SwiftUI
         return !windows.isEmpty && !windows.contains { wallpaper.contains($0[kCGWindowOwnerPID as String] as? pid_t ?? 0) }
     }
 
-    /// `route` is a page such as `inbox` or `settings`; empty shows the page that was open.
+    /// `route` is a page such as `messages` or `settings/updates`; empty shows the page that was open.
     func open(_ route: String = "") {
         if window == nil { create() }
         if !route.isEmpty { router.open(address: route) }
@@ -114,6 +114,7 @@ import SwiftUI
         window.isReleasedWhenClosed = false
         window.collectionBehavior = Self.normal
         window.toolbarStyle = .unified
+        window.titleVisibility = .hidden // the chosen tab says it
         let content = NSHostingController(rootView: MainView(router: router, status: status))
         content.sizingOptions = [.minSize]
         content.sceneBridgingOptions = [.all] // the title and the toolbar of the view become those of the window

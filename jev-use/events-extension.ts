@@ -1,3 +1,4 @@
+import { appOf } from '../agents.mjs';
 import { watchFolder } from '../coordination-lock.mjs';
 import { peersFolder } from '../data-folder.mjs';
 import { userInfo } from 'node:os';
@@ -28,25 +29,18 @@ const eventTypes = {
     match: (a: { kind?: string; project?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.project || d.project === a.project),
   },
   'peer.message': {
-    description: 'Mail or chat arrived from a connected peer Nexus. The payload names the sender and subject; read the body with nexus_mail.',
-    input: z.object({ kind: z.enum(['mail', 'chat']).optional(), from: z.string().max(40).optional() }).strict(),
-    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['mail', 'chat'] }, from: { type: 'string', description: 'Only this peer name' } }, additionalProperties: false },
-    payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, recordId:{type:'string'}, requestKey:{type:'string'}, from: { type: 'string' }, kind: { type: 'string' }, subject: { type: 'string' } }, required: ['messageId', 'from', 'kind'] },
-    match: (a: { kind?: string; from?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.from || d.from === a.from),
+    description: 'A message for an agent on this computer arrived. The payload names the sender, the agent it is for (null: any agent here) and the subject; read it with nexus_mail.',
+    input: z.object({ kind: z.enum(['mail', 'chat']).optional(), from: z.string().max(40).optional(), to: z.string().max(64).optional() }).strict(),
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['mail', 'chat'] }, from: { type: 'string', description: 'Only this computer' }, to: { type: 'string', description: 'Only messages for this agent (app or app-id, as in nexus_mail agents), its app, or any agent' } }, additionalProperties: false },
+    payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, recordId:{type:'string'}, requestKey:{type:'string'}, from: { type: 'string' }, fromAgent: { type: ['string', 'null'] }, to: { type: ['string', 'null'] }, inReplyTo: { type: ['string', 'null'] }, kind: { type: 'string' }, subject: { type: 'string' } }, required: ['messageId', 'from', 'kind'] },
+    match: (a: { kind?: string; from?: string; to?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.from || d.from === a.from) && (!a.to || !d.to || d.to === a.to || d.to === appOf(a.to)),
   },
   'peer.delivery': {
-    description:'Durable local outbound delivery transition. A delivered receipt is not task completion.',
+    description:'Durable local outbound delivery transition. Delivered means stored on the other computer.',
     input:z.object({peer:z.string().max(40).optional(),messageId:z.string().max(32).optional()}).strict(),
     inputSchema:{type:'object',properties:{peer:{type:'string'},messageId:{type:'string'}},additionalProperties:false},
     payloadSchema:{type:'object',properties:{messageId:{type:'string'},peer:{type:'string'},state:{type:'string'},attempts:{type:'integer'},error:{type:['string','null']}},required:['messageId','peer','state','attempts']},
     match:(a:{peer?:string;messageId?:string})=>(d:Record<string,unknown>)=>(!a.peer||d.peer===a.peer)&&(!a.messageId||d.messageId===a.messageId),
-  },
-  'schedule.fired': {
-    description:'A local Nexus scheduled agent trigger fired; the run ledger is authoritative.',
-    input:z.object({triggerId:z.string().max(40).optional()}).strict(),
-    inputSchema:{type:'object',properties:{triggerId:{type:'string'}},additionalProperties:false},
-    payloadSchema:{type:'object',properties:{triggerId:{type:'string'},runId:{type:'string'},mode:{type:'string'}},required:['triggerId','runId','mode']},
-    match:(a:{triggerId?:string})=>(d:Record<string,unknown>)=>!a.triggerId||a.triggerId===d.triggerId,
   },
   'visual.watch': {
     description: 'A durable visual watch observed changed evidence. Payload is a non-content summary, not execution authorization.',

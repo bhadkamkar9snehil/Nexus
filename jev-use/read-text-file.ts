@@ -10,12 +10,10 @@ export function fileRoots(envName:string) {
 }
 /** Folders that are huge or generated. Searches skip them by default; they are not secret. */
 export const noisyPath=(path:string)=>/(^|[\\/])(?:\.git|ChromeProfile|EdgeProfile|node_modules|\.nexus-transfer-[^\\/]*)(?:[\\/]|$)/i.test(path);
-/** The owner's own agents reach every file their user account can (owner direction 2026-12-27). Configured roots still narrow
- * access. Managed fleet assignments and auto-replies can be started by a teammate, so they keep the default folders. */
+/** The owner's own agents reach every file their user account can (owner direction 2026-12-27). Configured roots still narrow access. */
 export function fullAccess(envName='NEXUS_READ_ROOTS') {
-  const {NEXUS_FILE_ACCESS,NEXUS_FLEET_AGENT,NEXUS_RESPONDER}=process.env;
   return ['NEXUS_READ_ROOTS','NEXUS_WRITE_ROOTS'].includes(envName)&&process.env[envName]===undefined&&
-    NEXUS_FILE_ACCESS!=='limited'&&!NEXUS_FLEET_AGENT&&!NEXUS_RESPONDER;
+    process.env.NEXUS_FILE_ACCESS!=='limited';
 }
 /** Names left out of listings and searches when access is limited. */
 export const hiddenPath=(path:string)=>!fullAccess()&&protectedPath(path);
@@ -54,7 +52,7 @@ export async function guardPath(path:string,allowedRoots:string[]|undefined,envN
     const anchor=await realpath(root).catch(()=>null);
     if(anchor&&within(anchor,resolved))return resolved;
   }
-  throw new Error('Path outside allowed roots: '+roots.join('; ')+'. '+(process.env[envName]?envName+' limits this installation.':'This managed session is limited to them.'));
+  throw new Error('Path outside allowed roots: '+roots.join('; ')+'. '+(process.env[envName]?envName+' limits this installation.':'NEXUS_FILE_ACCESS=limited keeps this session to them.'));
 }
 
 export async function readTextFile(options:{path:string;offset?:number;length?:number;allowedRoots?:string[];maxChars?:number}) {
@@ -62,11 +60,6 @@ export async function readTextFile(options:{path:string;offset?:number;length?:n
   if(!Number.isSafeInteger(offset)||Math.abs(offset)>1_000_000)throw new Error('Invalid offset');
   if(!Number.isSafeInteger(length)||length<1||length>2000)throw new Error('Invalid length');
   const resolved=await guardPath(path,options.allowedRoots,'NEXUS_READ_ROOTS');
-  if(process.env.NEXUS_FLEET_AGENT&&process.env.NEXUS_FLEET_PROJECT){
-    const workspace=process.env.NEXUS_FLEET_WORKSPACE;
-    if(!workspace)throw new Error('Project file retrieval requires an assigned workspace');
-    await guardPath(resolved,[workspace],'NEXUS_READ_ROOTS');
-  }
   if((await stat(resolved)).size>8*1024*1024)return {status:'done',path:resolved,...await readLargeLines(resolved,offset,length,options.maxChars),decisions:0};
   const buffer=await readBounded(resolved,8*1024*1024,'File grew past 8 MiB while opening; read it again');
   if(/\.(?:docx|xlsx|pdf)$/i.test(resolved))throw new Error('Binary file; use nexus_read_document for .docx, .xlsx and .pdf');

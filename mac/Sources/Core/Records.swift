@@ -12,9 +12,9 @@ struct VisualTelemetry: Codable, Hashable, Sendable {
 struct Run: Codable, Identifiable, Hashable, Sendable {
     var id: String, tool: String, status: String, started: Milliseconds
     var ms: Double?, client: String?, clientVersion: String?, source: String?, backend: String?, session: String?
-    var fleetJobId: String?, agentId: String?, workflowId: String?, workflowStepId: String?, taskId: String?, messageId: String?
+    var agentId: String?, taskId: String?, messageId: String?
     var traceId: String?, spanId: String?, parentSpanId: String?, device: String?, peer: String?, messageKind: String?, hop: Int?, outcome: String?
-    var queueMs: Double?, preparationMs: Double?, executionMs: Double?, httpStatus: Int?, responder: String?, errorType: String?
+    var queueMs: Double?, preparationMs: Double?, executionMs: Double?, httpStatus: Int?, errorType: String?
     var requestFields: [FieldShape]?, responseFields: [FieldShape]?, requestBytes: Double?, responseBytes: Double?, transferBytes: Double?, transferDirection: String?
     var usageSamples: [UsageSample]?, visual: VisualTelemetry?, decisions: Int?, steps: Int?
     var inputTokens: Double?, outputTokens: Double?, estimatedJevUsd: Double?, usagePartial: Bool?
@@ -32,23 +32,21 @@ struct RuntimeReport: Codable, Sendable {
 }
 struct VersionInfo: Codable, Sendable { var version: String?, source: String?, latest: String?, url: String?, newer: Bool? }
 
-struct Responder: Codable, Hashable, Sendable { var enabled: Bool?, autonomy: String?, agentId: String? }
 struct Peer: Codable, Identifiable, Hashable, Sendable {
-    struct Allow: Codable, Hashable, Sendable { var chat: Bool?, mail: Bool?, fleet: Bool?, tools: Bool? }
-    var name: String, enabled: Bool, paired: Bool, own: Bool?, online: Bool?, route: String?, url: String?, os: String?, allow: Allow?, responder: Responder?
+    struct Allow: Codable, Hashable, Sendable { var chat: Bool?, mail: Bool?, tools: Bool? }
+    var name: String, enabled: Bool, paired: Bool, own: Bool?, online: Bool?, route: String?, url: String?, os: String?, allow: Allow?
     var id: String { name }
     var status: String { !enabled ? "Disabled" : !paired ? "Pairing" : online == nil ? "Paired" : online! ? "Online" : "Offline" }
     var routeName: String? { ["lan": "local network", "tailscale": "Tailscale", "relay": "the internet relay"][route ?? ""] }
 }
 struct PeerInfo: Codable, Sendable {
     struct Own: Codable, Sendable { var name: String, addresses: [String]?, tailscale: Bool? }
-    let own: Own?, peers: [Peer], responder: Responder?, checking: Bool?
-    private enum CodingKeys: String, CodingKey { case own = "self", peers, responder, checking }
+    let own: Own?, peers: [Peer], checking: Bool?
+    private enum CodingKeys: String, CodingKey { case own = "self", peers, checking }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         own = try values.decodeIfPresent(Own.self, forKey: .own)
         peers = try values.decodeIfPresent([Peer].self, forKey: .peers) ?? []
-        responder = try values.decodeIfPresent(Responder.self, forKey: .responder)
         checking = try values.decodeIfPresent(Bool.self, forKey: .checking)
     }
 }
@@ -74,14 +72,14 @@ enum Words {
         "search_local": "Local content search", "network_probe": "Network investigation", "search_status": "Search readiness", "jev_select_workflow": "Select a workflow", "jev_rank_results": "Rank search results",
         "jev_classify_failure": "Classify a failure", "jev_verify_result": "Verify an outcome", "start_process": "Start a process", "read_process_output": "Read process output", "interact_with_process": "Send process input",
         "list_sessions": "List terminal sessions", "force_terminate": "Terminate a session", "list_processes": "List processes", "kill_process": "Terminate a process", "nexus_read_file": "Read a text file",
-        "nexus_read_document": "Read Word, Excel or PDF", "nexus_write_file": "Write a text file", "nexus_edit_file": "Edit a text file", "nexus_peers": "Peer connections", "nexus_mail": "Agent mail and chat",
+        "nexus_read_document": "Read Word, Excel or PDF", "nexus_write_file": "Write a text file", "nexus_edit_file": "Edit a text file", "nexus_peers": "Computers and agents", "nexus_mail": "Messages between agents", "nexus_tailscale": "Tailscale",
         "nexus_webhooks": "GitLab webhooks", "nexus_events": "Nexus events", "jev_ask": "Ask Jev", "visual_ocr": "Read text in an image", "visual_find": "Find something in an image", "web_scrape": "Read a web page",
         "browser_read_page": "Read an open web page", "safari": "Use Safari", "safari_read": "Look at Safari", "nexus_upload_file": "Upload client file", "nexus_transfer_file": "Transfer binary file", "restart_application": "Restart an application",
         "restart_status": "Check restart status", "nexus_start_task": "Start managed task", "nexus_run_script": "Run a script", "nexus_runs": "Script and command runs"]
     private static let groups: [(String, Set<String>)] = [
-        ("Agents", ["nexus_peers", "nexus_mail", "nexus_webhooks", "nexus_events", "nexus_workflow", "nexus_fleet", "list_devices", "peer_send", "peer_receive", "peer_responder"]),
+        ("Agents", ["nexus_peers", "nexus_mail", "nexus_webhooks", "nexus_events", "list_devices", "peer_send", "peer_receive"]),
         ("Terminal", ["nexus_run_script", "nexus_runs", "nexus_start_task", "start_process", "read_process_output", "interact_with_process", "list_sessions", "force_terminate", "list_processes", "kill_process", "restart_application", "restart_status"]),
-        ("Browser", ["jev_browse", "browser_read_page", "web_scrape", "safari", "safari_read"]), ("Desktop", ["jev_desktop"]), ("Network", ["network_probe"]),
+        ("Browser", ["jev_browse", "browser_read_page", "web_scrape", "safari", "safari_read"]), ("Desktop", ["jev_desktop"]), ("Network", ["network_probe", "nexus_tailscale"]),
         ("Search", ["find_files", "map_files", "jev_search_content", "search_local", "search_status", "start_search", "get_more_search_results", "stop_search", "list_searches", "list_directory", "get_file_info", "read_multiple_files",
                     "create_directory", "copy_file", "move_file", "nexus_read_file", "nexus_read_image", "nexus_read_document", "nexus_write_file", "nexus_append_file", "nexus_edit_file", "nexus_transfer_file", "nexus_upload_file"])]
 

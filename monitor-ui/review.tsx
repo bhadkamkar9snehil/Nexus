@@ -29,7 +29,7 @@ export function ReviewView({age}:{age:string}){
    </Panel>
    <Panel title={finding?plainTitle(finding.title):'Details'} pad="none">
     {finding?<><p className="px-3 py-3 text-sm">{finding.fix}</p><dl className="border-t">{[['Tools',finding.tools.map(t=>toolName(t)).join(', ')],['Clients',finding.clients.join(', ')],['Last seen',time(finding.last_at)],...(finding.wasted_tokens?[['Tokens read (est.)',number(finding.wasted_tokens)]]:[])].map(([k,v])=><div key={k} className="ops-fact"><dt>{k}</dt><dd className="break-words">{v}</dd></div>)}</dl>
-     <div className="border-t px-3 py-2 text-[13px]">{finding.examples.filter(e=>e.trace_id).map(e=><a key={e.trace_id} className="block text-signal hover:underline" href={'#/activity/calls/'+e.trace_id}>{toolName(e.tool)}, {time(e.at)}</a>)}</div></>:<p className="p-2 text-sm text-muted-foreground">Select a habit.</p>}
+     <div className="border-t px-3 py-2 text-[13px]">{finding.examples.filter(e=>e.trace_id).map(e=><a key={e.trace_id} className="block text-signal hover:underline" href={'#/calls/calls/'+e.trace_id}>{toolName(e.tool)}, {time(e.at)}</a>)}</div></>:<p className="p-2 text-sm text-muted-foreground">Select a habit.</p>}
    </Panel>
   </div>
  </div>;

@@ -13,7 +13,7 @@ import {callStatus,errorCode} from '../call-outcome.js';
 
 const base=await mkdtemp(join(tmpdir(),'nexus-access-'));
 after(()=>rm(base,{recursive:true,force:true}));
-const LIMITS=['NEXUS_READ_ROOTS','NEXUS_WRITE_ROOTS','NEXUS_FILE_ACCESS','NEXUS_FLEET_AGENT','NEXUS_RESPONDER'];
+const LIMITS=['NEXUS_READ_ROOTS','NEXUS_WRITE_ROOTS','NEXUS_FILE_ACCESS'];
 beforeEach(()=>{for(const name of LIMITS)delete process.env[name];});
 
 test('the owner reaches any folder, new folders and files that limited sessions may not see',async()=>{
@@ -32,7 +32,7 @@ test('the owner reaches any folder, new folders and files that limited sessions 
 
 test('configured roots, managed assignments, auto-replies and the ChatGPT bridge stay limited; Jev never gets secrets',async()=>{
   await writeFile(join(base,'.env'),'KEY=1');await writeFile(join(base,'plain.txt'),'KEY=2');
-  for(const [name,value] of [['NEXUS_FILE_ACCESS','limited'],['NEXUS_FLEET_AGENT','agent'],['NEXUS_RESPONDER','1'],['NEXUS_READ_ROOTS',base]] as const){
+  for(const [name,value] of [['NEXUS_FILE_ACCESS','limited'],['NEXUS_READ_ROOTS',base]] as const){
     process.env[name]=value;
     await assert.rejects(guardPath(join(base,'.env'),undefined,'NEXUS_READ_ROOTS'),/Protected/,name);
     if(name!=='NEXUS_READ_ROOTS')await assert.rejects(guardPath(join(base,'plain.txt'),undefined,'NEXUS_READ_ROOTS'),/outside allowed roots/,name);
@@ -76,7 +76,7 @@ test('publishing never replaces a file, also where hard links are missing',async
 });
 
 test('call outcomes: answers without a status are not errors; failures carry a reason without content',()=>{
-  assert.equal(callStatus('nexus_fleet',{}),'passed');assert.equal(callStatus('x',{error:'no'}),'error');
+  assert.equal(callStatus('nexus_mail',{}),'passed');assert.equal(callStatus('x',{error:'no'}),'error');
   assert.equal(callStatus('x',{status:'error'}),'error');assert.equal(callStatus('x',{status:'partial'}),'blocked');
   assert.equal(errorCode(Object.assign(new Error('ENOENT: C:\\private\\name'),{code:'ENOENT'})),'not_found');
   assert.equal(errorCode(new Error('Path outside allowed roots: C:\\x')),'path_not_allowed');

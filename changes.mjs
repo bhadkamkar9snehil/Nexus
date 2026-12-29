@@ -1,6 +1,6 @@
 // Tells open windows when something they show has changed, so a page reads then instead of asking every few seconds.
 import { watch } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname } from 'node:path';
 import { peersFolder, runsFile } from './data-folder.mjs';
 import { watchFolder } from './coordination-lock.mjs';
 
@@ -17,9 +17,9 @@ export function followChanges(root, tell) {
     });
     watcher.on('error', () => watcher.close());
   } catch { /* the pages still look every half minute */ }
-  const stops = [peersFolder(root), join(peersFolder(root), 'fleet-jobs')].map(folder => watchFolder(folder, () => tell({})));
+  const stop = watchFolder(peersFolder(root), () => tell({}));
   listeners.add(tell);
-  return () => { listeners.delete(tell); clearTimeout(calls); watcher?.close(); for (const stop of stops) stop?.(); };
+  return () => { listeners.delete(tell); clearTimeout(calls); watcher?.close(); stop?.(); };
 }
 /** One long answer that carries a line for every change (server-sent events). */
 export function sendChanges(root, req, res, headers) {

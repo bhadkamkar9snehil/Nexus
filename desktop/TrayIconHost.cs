@@ -54,27 +54,27 @@ internal sealed class TrayIconHost : IDisposable
     private async Task RefreshMenuAsync()
     {
         JsonElement? peersData = null;
-        JsonElement? sessionsData = null;
+        JsonElement? agentsData = null;
         JsonElement? mailData = null;
         string? versionText = null;
         try
         {
             var t1 = _http.GetStringAsync(BaseUrl + "/api/peers");
-            var t2 = _http.GetStringAsync(BaseUrl + "/api/sessions");
+            var t2 = _http.GetStringAsync(BaseUrl + "/api/agents");
             var t3 = _http.GetStringAsync(BaseUrl + "/api/mail?summary=1");
             var t4 = _http.GetStringAsync(BaseUrl + "/version");
             await Task.WhenAll(
                 t1.ContinueWith(t => { if (t.IsCompletedSuccessfully) peersData = JsonDocument.Parse(t.Result).RootElement.Clone(); }),
-                t2.ContinueWith(t => { if (t.IsCompletedSuccessfully) sessionsData = JsonDocument.Parse(t.Result).RootElement.Clone(); }),
+                t2.ContinueWith(t => { if (t.IsCompletedSuccessfully) agentsData = JsonDocument.Parse(t.Result).RootElement.Clone(); }),
                 t3.ContinueWith(t => { if (t.IsCompletedSuccessfully) mailData = JsonDocument.Parse(t.Result).RootElement.Clone(); }),
                 t4.ContinueWith(t => { if (t.IsCompletedSuccessfully) versionText = JsonDocument.Parse(t.Result).RootElement.GetProperty("version").GetString(); }));
         }
         catch { /* monitor offline */ }
 
-        _window.Dispatcher.Invoke(() => BuildMenu(peersData, sessionsData, mailData, versionText));
+        _window.Dispatcher.Invoke(() => BuildMenu(peersData, agentsData, mailData, versionText));
     }
 
-    private void BuildMenu(JsonElement? peersData, JsonElement? sessionsData, JsonElement? mailData, string? version = null)
+    private void BuildMenu(JsonElement? peersData, JsonElement? agentsData, JsonElement? mailData, string? version = null)
     {
         _menu.Items.Clear();
 
@@ -91,10 +91,9 @@ internal sealed class TrayIconHost : IDisposable
         };
         _menu.Items.Add(openItem);
 
-        // Agent Chats & Inbox
-        var chatsMenu = new Forms.ToolStripMenuItem("Agent Chats & Inbox");
-        chatsMenu.DropDownItems.Add("Open Inbox", null, (_, _) => _window.OpenView(NexusView.Inbox));
-        chatsMenu.DropDownItems.Add("Open Mail", null, (_, _) => _window.OpenView(NexusView.Mail));
+        // Messages
+        var chatsMenu = new Forms.ToolStripMenuItem("Messages");
+        chatsMenu.DropDownItems.Add("Open Messages", null, (_, _) => _window.OpenView(NexusView.Inbox));
         if (mailData?.TryGetProperty("threads", out var threads) == true && threads.ValueKind == JsonValueKind.Array && threads.GetArrayLength() > 0)
         {
             chatsMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
@@ -112,46 +111,18 @@ internal sealed class TrayIconHost : IDisposable
         }
         _menu.Items.Add(chatsMenu);
 
-        // Active Sessions across Antigravity, Claude, Codex
-        var sessionCount = sessionsData?.TryGetProperty("sessions", out var sessArr) == true && sessArr.ValueKind == JsonValueKind.Array
-            ? sessArr.GetArrayLength() : 0;
-        var sessionsMenu = new Forms.ToolStripMenuItem($"Active Sessions ({sessionCount})");
-        if (sessionCount > 0 && sessionsData is not null)
-        {
-            var shown = 0;
-            foreach (var s in sessionsData.Value.GetProperty("sessions").EnumerateArray())
-            {
-                if (shown++ >= 8) break;
-                var host = s.TryGetProperty("host", out var h) ? h.GetString() ?? "agent" : "agent";
-                var folder = s.TryGetProperty("folder", out var f) ? f.GetString() ?? "" : "";
-                var topic = s.TryGetProperty("claim", out var cl) && !string.IsNullOrEmpty(cl.GetString())
-                    ? cl.GetString()!
-                    : (s.TryGetProperty("topic", out var tp) ? tp.GetString() ?? "" : "");
-                if (topic.Length > 48) topic = topic[..48] + "...";
-                var label = $"[{host}] {(string.IsNullOrEmpty(folder) ? "" : folder + " — ")}{topic}";
-                sessionsMenu.DropDownItems.Add(label, null, (_, _) => _window.OpenView(NexusView.Current));
-            }
-        }
-        else
-        {
-            sessionsMenu.DropDownItems.Add(new Forms.ToolStripMenuItem("No active sessions") { Enabled = false });
-        }
-        _menu.Items.Add(sessionsMenu);
+        // Agents connected to Nexus, on every computer
+        var agents = agentsData?.TryGetProperty("computers", out var computers) == true
+            ? computers.EnumerateArray().SelectMany(c => c.GetProperty("agents").EnumerateArray()).Select(a => a.GetProperty("address").GetString() ?? "").ToList()
+            : new List<string>();
+        var agentsMenu = new Forms.ToolStripMenuItem($"Connected agents ({agents.Count})") { Enabled = agents.Count > 0 };
+        foreach (var address in agents.Take(12)) agentsMenu.DropDownItems.Add(address, null, (_, _) => _window.OpenView(NexusView.Inbox));
+        _menu.Items.Add(agentsMenu);
 
         _menu.Items.Add(new Forms.ToolStripSeparator());
 
         // Important Configurations
         var configMenu = new Forms.ToolStripMenuItem("Configuration");
-        if (peersData?.TryGetProperty("responder", out var resp) == true)
-        {
-            var enabled = resp.TryGetProperty("enabled", out var en) && en.GetBoolean();
-            var autonomy = resp.TryGetProperty("autonomy", out var au) ? au.GetString() ?? "safe" : "safe";
-            configMenu.DropDownItems.Add($"Auto-reply: {(enabled ? "On" : "Off")} (toggle)", null,
-                async (_, _) => await PostResponderAsync(new JsonObject { ["enabled"] = !enabled }));
-            configMenu.DropDownItems.Add($"Autonomy: {autonomy} (switch to {(autonomy == "safe" ? "full" : "safe")})", null,
-                async (_, _) => await PostResponderAsync(new JsonObject { ["autonomy"] = autonomy == "safe" ? "full" : "safe" }));
-            configMenu.DropDownItems.Add(new Forms.ToolStripSeparator());
-        }
         configMenu.DropDownItems.Add("Devices & Peers", null, (_, _) => _window.OpenView(NexusView.Devices));
         configMenu.DropDownItems.Add("Settings", null, (_, _) => _window.OpenView(NexusView.Settings));
         configMenu.DropDownItems.Add("Check for Updates", null, (_, _) => _window.OpenView(NexusView.Updates));
@@ -160,20 +131,6 @@ internal sealed class TrayIconHost : IDisposable
 
         _menu.Items.Add(new Forms.ToolStripSeparator());
         _menu.Items.Add("Exit Nexus", null, (_, _) => _window.ExitApplication());
-    }
-
-    private async Task PostResponderAsync(JsonObject payload)
-    {
-        try
-        {
-            using var req = new HttpRequestMessage(HttpMethod.Post, BaseUrl + "/api/responder")
-            {
-                Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json")
-            };
-            req.Headers.Add("X-Nexus", "1");
-            await _http.SendAsync(req);
-        }
-        catch { /* monitor offline */ }
     }
 
     public void Dispose()

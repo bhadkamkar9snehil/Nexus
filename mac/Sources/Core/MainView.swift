@@ -1,4 +1,4 @@
-// The window: five places in the sidebar, the tabs of a place in the toolbar, the page beside them.
+// The window: six tabs in the toolbar, the views of a tab in a row below it, and the page.
 import SwiftUI
 
 /// Whether the service answers, for the pages.
@@ -14,21 +14,17 @@ struct MainView: View {
     @AppStorage("theme") private var theme = "auto"
     @AppStorage("accent") private var accent = ""
     private let mail = Feeds.mail, version = Feeds.version, runtime = Feeds.runtime
-    @Local private var narrow = false
 
     var body: some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { router.route.place }, set: { if let place = $0, place != router.route.place { router.open(place) } })) {
-                ForEach(Place.allCases) { place in Label(place.label, systemImage: place.symbol).badge(badge(place)).tag(place) }
+        page.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    notice
+                    if hasTabs { HStack { tabs; Spacer(minLength: 0) }.padding(.horizontal, 14).padding(.vertical, 7).background(.bar); Divider() }
+                }
             }
-            .navigationSplitViewColumnWidth(min: 160, ideal: 190, max: 260)
-        } detail: {
-            page.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .safeAreaInset(edge: .top, spacing: 0) { VStack(spacing: 0) { notice; if narrow, hasTabs { tabs.padding(6).frame(maxWidth: .infinity).background(.bar); Divider() } } }
-                .onGeometryChange(for: Bool.self) { $0.size.width < 860 } action: { narrow = $0 }
-                .navigationTitle(router.route.place.label)
-                .toolbar { toolbar }
-        }
+            .navigationTitle(router.route.place.label)
+            .toolbar { toolbar }
         .frame(minWidth: 800, minHeight: 520)
         .environment(router).environment(status)
         .following(mail).following(version).following(runtime)
@@ -48,11 +44,12 @@ struct MainView: View {
     @ViewBuilder private var page: some View {
         let route = router.route
         switch route.place {
-        case .activity: HomePages(tab: route.tab, arg: route.arg)
+        case .home: HomePage(chosen: route.arg)
+        case .devices: DevicesPages(tab: route.tab)
         case .messages: MessagesPage(peer: route.arg)
-        case .work: WorkPages(tab: route.tab, arg: route.arg)
-        case .agents: AgentsPages(tab: route.tab, arg: route.arg)
-        case .settings: SettingsPages(tab: route.tab, arg: route.arg)
+        case .calls: CallsPages(tab: route.tab, arg: route.arg)
+        case .tools: ToolsPage()
+        case .settings: SettingsPages(tab: route.tab)
         }
     }
     @ViewBuilder private var notice: some View {
@@ -70,11 +67,18 @@ struct MainView: View {
             Button("Back", systemImage: "chevron.left") { router.back() }.disabled(!router.canGoBack)
             Button("Forward", systemImage: "chevron.right") { router.forward() }.disabled(!router.canGoForward)
         }
-        if hasTabs, !narrow { ToolbarItem(placement: .principal) { tabs } } // a narrow toolbar would hide them in its overflow menu
+        ToolbarItem(placement: .principal) {
+            Picker("Page", selection: Binding(get: { router.route.place }, set: { if $0 != router.route.place { router.open($0) } })) {
+                ForEach(Place.allCases) { place in
+                    let count = badge(place)
+                    Text(place.label + (count > 0 ? " \(count)" : "")).accessibilityLabel(place.label + (count > 0 ? ", \(count) new" : "")).tag(place)
+                }
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        }
     }
     private var hasTabs: Bool { !router.route.place.tabs.isEmpty }
     private var tabs: some View {
-        Picker("Section", selection: Binding(get: { router.route.tab }, set: { router.open(router.route.place, $0) })) {
+        Picker("View", selection: Binding(get: { router.route.tab }, set: { router.open(router.route.place, $0) })) {
             ForEach(router.route.place.tabs, id: \.id) { Text($0.label + (marked($0.id) ? " •" : "")).accessibilityLabel($0.label + (marked($0.id) ? ", needs attention" : "")).tag($0.id) }
         }.pickerStyle(.segmented).labelsHidden().fixedSize()
     }

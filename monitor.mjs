@@ -21,14 +21,8 @@ import { startAutoUpdate } from './auto-update.mjs';
 import { announceVersion, installerFromPeer } from './peer-install.mjs';
 import { Readable } from 'node:stream';
 import { startVisualWatches } from './visual-watch.mjs';
-import { startConsumption } from './agent-responder.mjs';
 import { firewall } from './firewall.mjs';
 import { handleApi } from './peers-api.mjs';
-import { runtimeInventory } from './fleet.mjs';
-import { startWorkflows } from './fleet-workflows.mjs';
-import {startTriggers} from './fleet-triggers.mjs';
-import {runFleetProfile,loadResponderConfig} from './agent-responder.mjs';
-import {startChat} from './fleet-chat.mjs';
 import { versionInfo } from './version.mjs';
 import { startVersionCheck } from './jev-version.mjs';
 import { startAwake } from './peer-tools.mjs';
@@ -95,8 +89,8 @@ async function sendPeerInstaller(req,res,send){
 async function windowReads(req,res,send,cors){
   if (req.url === '/changes') { sendChanges(import.meta.dirname, req, res, cors); return true; }
   if (req.url === '/version') {
-    // The window asks this first. Load the slow lists now, so their pages do not wait for them later.
-    if (req.headers.origin === 'https://app.nexus.local') { toolCatalog().catch(() => {}); runtimeInventory().catch(() => {}); }
+    // The window asks this first. Load the slow tool list now, so its page does not wait for it later.
+    if (req.headers.origin === 'https://app.nexus.local') { toolCatalog().catch(() => {}); }
     send(200, 'application/json', JSON.stringify(await versionInfo(import.meta.dirname)));
   }
   else if (req.url.startsWith('/peer-installer?')) await sendPeerInstaller(req,res,send).catch(()=>res.destroy());
@@ -122,11 +116,21 @@ async function macDriver(){
   const root = import.meta.dirname, driver = join(root, 'runtime/CuaDriver.app/Contents/MacOS/cua-driver');
   return existsSync(driver) ? [driver, join(accountFolder(), 'cua.sock')] : [];
 }
-function desktopApprovalRequired(url, body) {
-  if (new URL(url, origin).pathname === '/api/workflows/submit') return body?.preapproveFull === true;
-  if (new URL(url, origin).pathname === '/api/peers/set') return body?.allow?.tools === true;
-  return ['/api/workflows/control/', '/api/fleet/workspaces/reconcile/', '/api/fleet/triggers/config',
-    '/api/fleet/knowledge/config', '/api/fleet/knowledge/verify', '/api/fleet/policy-change'].some(path=>url.startsWith(path));
+const fromDesktop = req => req.headers['user-agent']?.trim().split(' ').at(-1) === 'NexusDesktop/1.0';
+/** Changes that open this computer, a device or the network to others are taken from the Nexus window only. */
+function onlyFromDesktop(req, body) {
+  if (req.method !== 'POST' || fromDesktop(req)) return false;
+  const { pathname } = new URL(req.url, origin);
+  return pathname === '/api/peers/set' && body?.allow?.tools === true || /^\/api\/(tailscale|device|apps|open)(\/|$)/.test(pathname);
+}
+/** A file dropped on a device in the window, read as it arrives. True when the request was one. */
+async function deviceFile(req, send) {
+  if (req.method !== 'POST' || !req.url.startsWith('/api/device/file?')) return false;
+  if (!fromDesktop(req)) { send(403, 'text/plain', 'Open Nexus Desktop'); return true; }
+  const query = new URL(req.url, origin).searchParams;
+  try { send(200, 'application/json', JSON.stringify(await (await import('./device-actions.mjs')).sendUpload(req, { name: query.get('to'), file: query.get('file') }))); }
+  catch (error) { send(400, 'application/json', JSON.stringify({ error: error.message })); }
+  return true;
 }
 
 createServer(async (req, res) => {
@@ -148,6 +152,7 @@ createServer(async (req, res) => {
   if (req.url.startsWith('/api/')) {
     if (req.method === 'POST' && (req.headers['x-nexus'] !== '1' || (req.headers.origin && req.headers.origin !== origin && req.headers.origin !== 'https://app.nexus.local'))) return send(403, 'text/plain', 'Forbidden');
     if (req.method !== 'GET' && req.method !== 'POST') return send(405, 'text/plain', 'Method not allowed');
+    if (await deviceFile(req, send)) return;
     let body = {};
     if (req.method === 'POST') {
       const chunks = []; let size = 0;
@@ -155,10 +160,10 @@ createServer(async (req, res) => {
       try { body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; } catch { return send(400, 'text/plain', 'Bad JSON'); }
     }
     if(req.url==='/api/tasks/cancel'&&req.method==='POST'){
-      if(req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Forbidden');
+      if(!fromDesktop(req))return send(403,'text/plain','Forbidden');
       try{await requestTaskStop(body.taskId);return send(202,'application/json',JSON.stringify({status:'requested'}));}catch{return send(404,'text/plain','Task not found or unavailable');}
     }
-    if(req.method==='POST'&&desktopApprovalRequired(req.url,body)&&req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(403,'text/plain','Open Nexus Desktop for workflow approval or cancellation');
+    if(onlyFromDesktop(req,body))return send(403,'text/plain','Open Nexus Desktop for this');
     const result = await handleApi(import.meta.dirname, req.method, new URL(req.url, origin), body);
     return send(result.status, 'application/json', JSON.stringify(result.json));
   }
@@ -176,7 +181,7 @@ createServer(async (req, res) => {
   }
   if (req.url === '/webhook-events') return send(200, 'application/json', JSON.stringify({ port: webhookPort, events }));
   if(req.url==='/tasks'){
-    if(req.headers['user-agent']?.trim().split(' ').at(-1)!=='NexusDesktop/1.0')return send(404,'text/plain','Open Nexus Desktop');
+    if(!fromDesktop(req))return send(404,'text/plain','Open Nexus Desktop');
     try{return send(200,'application/json',JSON.stringify({tasks:await listTaskViews()}));}catch{return send(503,'text/plain','Task registry unavailable');}
   }
   if (req.url === '/sessions') {
@@ -189,7 +194,7 @@ createServer(async (req, res) => {
     } catch { return send(503, 'text/plain', 'Terminal sessions unavailable.'); }
   }
   if (new URL(req.url, origin).pathname === '/') {
-    if (req.headers['user-agent']?.trim().split(' ').at(-1) !== 'NexusDesktop/1.0') {
+    if (!fromDesktop(req)) {
       return send(404, 'text/plain; charset=utf-8', OPEN_HINT);
     }
     return send(200, 'text/html; charset=utf-8', html);
@@ -219,13 +224,13 @@ createServer(async (req, res) => {
 }).on('error', error => { console.error(new Date().toISOString() + ' monitor server error: ' + error.message); process.exit(1); }).listen(port, '127.0.0.1', async () => {
   console.log('Computer & Browser Use Monitor: ' + origin);
   if (process.env.NEXUS_APP === '1') { tellApp('ready', {}); process.stdin.resume().once('end', () => process.exit(0)); }
-  // Admin: the peer port is opened automatically. Peers: pair with the owner's own Tailscale devices, answer chat with the owner's agent.
+  // Admin: the peer port is opened automatically. Peers: pair with the owner's own Tailscale devices.
   firewall({ create: true }).then(f => { if (f.created) console.log('Opened inbound port ' + f.port + ' for peers.'); else if (!f.open) console.error('Peer port ' + f.port + ' is closed in Windows Firewall; run Nexus as administrator once, or use Open port on the Peers page.'); });
   startWebhook(import.meta.dirname, { onRelayPort: port => startRelay(import.meta.dirname, { port, log: console.log,onConnected:()=>wakePairedOutbox(import.meta.dirname) }) }).catch(e => console.error('Webhook receiver not started: ' + e.message)).then(()=>{if(managed)startAwake(import.meta.dirname);});
   startEventDelivery(import.meta.dirname, { log: console.error });
-  if(managed){startVisualWatches(import.meta.dirname,{log:console.error});startWorkflows(import.meta.dirname,{log:console.error});startTriggers(import.meta.dirname,{execute:runFleetProfile,log:console.error});startChat(import.meta.dirname,{execute:runFleetProfile,loadResponder:loadResponderConfig,log:console.error});}
+  if(managed){startVisualWatches(import.meta.dirname,{log:console.error});}
   startPeerDiscovery(import.meta.dirname, { log: console.log });
-  if(managed){startOutbox(import.meta.dirname,{log:console.error});startConsumption(import.meta.dirname,{log:console.error});}
+  if(managed){startOutbox(import.meta.dirname,{log:console.error});}
   if (process.platform === 'darwin' && managed) startMacParts(import.meta.dirname).catch(e => console.error(e.message));
   startAutoUpdate(import.meta.dirname, { log: console.error });
   if(managed)void startVersionCheck(import.meta.dirname,{log:console.error});

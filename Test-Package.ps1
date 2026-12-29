@@ -4,8 +4,8 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot 'jev-use')
 try {
     $tsc = Join-Path $PWD 'node_modules\typescript\bin\tsc'
-    $modules = @('monitor.mjs','run-history.mjs','agent-advice.mjs','agent-review.mjs','peer-install.mjs','peer-tools.mjs','coordination-lock.mjs','database.mjs','changes.mjs','peers-api.mjs','fleet.mjs','fleet-adapters.mjs','fleet-wire.mjs','fleet-jobs.mjs','fleet-workflows.mjs','fleet-workspaces.mjs','fleet-accounts.mjs','fleet-policy.mjs','fleet-triggers.mjs','fleet-factory.mjs','fleet-mentions.mjs','fleet-roles.mjs','fleet-knowledge.mjs','fleet-intelligence.mjs','fleet-handoff.mjs','fleet-ci-reader.mjs','fleet-sessions.mjs','fleet-chat.mjs','fleet-resources.mjs','fleet-policy-replay.mjs','fleet-timing.mjs','agent-responder.mjs','peer-message-store.mjs','events.mjs','peers.mjs','webhook.mjs','relay-client.mjs','runtime-status.mjs' |
-        ForEach-Object { Join-Path $PSScriptRoot $_ }) + @('fleet-jev-worker.mjs','terminal-worker.mjs','chatgpt-bridge.mjs','remote-host.mjs','start.mjs' | ForEach-Object { Join-Path $PWD $_ })
+    $modules = @('monitor.mjs','run-history.mjs','agent-advice.mjs','agent-review.mjs','peer-install.mjs','peer-tools.mjs','coordination-lock.mjs','database.mjs','changes.mjs','peers-api.mjs','agents.mjs','apps.mjs','tailscale.mjs','tailscale-admin.mjs','device-actions.mjs','peer-message-store.mjs','events.mjs','peers.mjs','webhook.mjs','relay-client.mjs','runtime-status.mjs' |
+        ForEach-Object { Join-Path $PSScriptRoot $_ }) + @('terminal-worker.mjs','chatgpt-bridge.mjs','remote-host.mjs','start.mjs' | ForEach-Object { Join-Path $PWD $_ })
     $steps = @(
         Start-BuildStep 'TypeScript validation' 'node.exe' @($tsc, '--noEmit', '--target', 'es2022', '--module', 'nodenext', '--strict', '--skipLibCheck', '--types', 'node', '--ignoreConfig', 'shared.ts')
         Start-BuildStep 'Monitor TypeScript validation' 'node.exe' @($tsc, '-p', (Join-Path $PSScriptRoot 'monitor-ui\tsconfig.json'))

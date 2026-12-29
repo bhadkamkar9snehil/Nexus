@@ -5,7 +5,7 @@ import {ChevronLeft,ChevronRight,X} from 'lucide-react';
 import {Button} from './upstream/button';
 import {Run,toolName,group,many,quantile,seconds,number,money,words} from './data';
 import {cn} from './utils';
-import {recordedDuration as duration,runTimeAxis,RunTimingBar} from './execution-flow';
+import {recordedDuration as duration,runTimeAxis,RunTimingBar} from './run-times';
 
 const control='nx-input';
 const fill=(s:string)=>s==='passed'?'fill-success':s==='error'?'fill-destructive':s==='blocked'?'fill-warning':s==='running'?'fill-info':'fill-subtle-foreground';
@@ -34,7 +34,7 @@ const contextRows=(r:Run):Row[]=>[['Agent',r.agentId],['Client',[r.client,r.clie
 const timeRows=(r:Run,ms:number|null):Row[]=>[['Started',stamp(r.started)],['Finished',r.ms==null?null:stamp(r.started+r.ms)],['Total',ms==null?null:seconds(ms)],['Waiting',span(r.queueMs)],['Preparing',span(r.preparationMs)],['Working',span(r.executionMs)]];
 const useRows=(r:Run):Row[]=>[['Tokens in',r.inputTokens?.toLocaleString()],['Tokens out',r.outputTokens?.toLocaleString()],['Estimated Jev cost',r.estimatedJevUsd==null?null:money(r.estimatedJevUsd)],['Complete',r.usagePartial?'Partly reported':null],...(r.usageSamples??[]).map((u):Row=>['After '+seconds(u.atMs),number(u.inputTokens)+' in, '+number(u.outputTokens)+' out'])];
 const visualRows=(r:Run):Row[]=>[['Model',r.visual?.model],['Verdict',r.visual?.verdict],['Saved answer used',yes(r.visual?.cacheHit)],['Repeated request',yes(r.visual?.deduplicated)],['Observations',r.visual?.observations],['Image hashes',r.visual?.assetHashes?.join(', ')],['Contract hash',r.visual?.contractHash]];
-const idRows=(r:Run):Row[]=>[['Call',r.id],['Trace',r.traceId],['Span',r.spanId],['Parent span',r.parentSpanId],['Session',r.session],['Task',r.taskId],['Agent task',r.fleetJobId],['Workflow',r.workflowId],['Step',r.workflowStepId],['Message',r.messageId],['Message kind',r.messageKind],['Responder',r.responder],['Source',r.source],['Hop',r.hop],['HTTP status',r.httpStatus],['Transfer',[r.transferDirection,bytes(r.transferBytes)].filter(Boolean).join(', ')||null]];
+const idRows=(r:Run):Row[]=>[['Call',r.id],['Trace',r.traceId],['Span',r.spanId],['Parent span',r.parentSpanId],['Session',r.session],['Task',r.taskId],['Message',r.messageId],['Message kind',r.messageKind],['Source',r.source],['Hop',r.hop],['HTTP status',r.httpStatus],['Transfer',[r.transferDirection,bytes(r.transferBytes)].filter(Boolean).join(', ')||null]];
 const some=(rows:Row[])=>rows.some(recorded);
 function Fields({title,list,size}:{title:string;list:Run['requestFields'];size?:number}){
  return <><h4>{title}{size!=null&&<span> {number(size)} B</span>}</h4>{list?.length?list.map(f=><div key={f.name} className="ops-fact"><dt className="break-all font-mono">{f.name}</dt><dd>{f.type}{f.bytes!=null?' · '+number(f.bytes)+' B':f.count!=null?' · '+many(f.count,'item'):''}</dd></div>):<p className="nx-empty">Not recorded</p>}</>;
@@ -76,7 +76,7 @@ export function ObservabilityView({runs,now,loading,initialQuery=''}:{runs:Run[]
   if(selectedStatus&&!selectedStatus.includes(r.status))return false;
   if(exactFields.some(([key,value])=>value&&r[key]!==value))return false;
   if(numericLimits.some(([key,value,scale,direction])=>value&&(r[key]==null||direction*(r[key]!-Number(value)*scale)<0)))return false;
-  return !search||[r.tool,toolName(r.tool),r.id,r.session,r.backend,r.status,r.client,r.peer,r.agentId,r.fleetJobId,r.workflowId,r.workflowStepId,r.taskId,r.traceId,r.messageId,r.outcome].join(' ').toLowerCase().includes(search);
+  return !search||[r.tool,toolName(r.tool),r.id,r.session,r.backend,r.status,r.client,r.peer,r.agentId,r.taskId,r.traceId,r.messageId,r.outcome].join(' ').toLowerCase().includes(search);
  };
  const filtered=inWindow.filter(match);
  const sorted=[...filtered].sort((a,b)=>{const x=sort==='ms'?duration(a,at):a[sort],y=sort==='ms'?duration(b,at):b[sort];if(x==null)return y==null?0:1;if(y==null)return -1;return (x<y?-1:x>y?1:0)*(asc?1:-1);});

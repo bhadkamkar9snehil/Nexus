@@ -13,7 +13,7 @@ struct KeysSettings: View {
     @Local private var assigned = ""
 
     var body: some View {
-        let keys = info?.keys ?? [], mapping = info?.mapping ?? [:]
+        let all = info?.keys ?? [], keys = all.filter { $0 != tailscaleKey }, mapping = info?.mapping ?? [:]
         SettingsForm {
             Section {
                 HStack {
@@ -25,6 +25,9 @@ struct KeysSettings: View {
                 Text("TypeSafe key")
             } footer: {
                 SettingsNote(info == nil ? "Checking…" : info?.keySaved == true ? "Saved. A new key replaces it." : "Not saved yet. Jev needs it.")
+            }
+            TailscaleKey(saved: all.contains(tailscaleKey), busy: action.busy || info == nil) { key, clear in
+                send(["type": "saveNamedKey", "alias": .string(tailscaleKey), "key": .string(key)], clear: clear)
             }
             Section {
                 More("Other keys for some tools", note: keys.isEmpty ? nil : "\(keys.count)") {
@@ -76,5 +79,23 @@ struct KeysSettings: View {
             }
             action.note = reply["message"].string ?? ""
         }
+    }
+}
+
+private let tailscaleKey = "tailscale"
+/// For the Access view of Devices. Tailscale ends such a key after at most 90 days.
+private struct TailscaleKey: View {
+    let saved: Bool, busy: Bool
+    let save: (String, @escaping @MainActor () -> Void) -> Void
+    @Local private var key = ""
+    var body: some View {
+        Section {
+            HStack {
+                SecureField("Tailscale access key", text: $key, prompt: Text("Tailscale access key")).labelsHidden().textFieldStyle(.roundedBorder)
+                Button("Save key") { save(key) { key = "" } }.disabled(busy || key.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: {
+            HStack { Text("Tailscale access key"); Spacer(); if let page = URL(string: "https://login.tailscale.com/admin/settings/keys") { Link("Make a key", destination: page).font(.callout) } }
+        } footer: { SettingsNote(saved ? "Saved. A new key replaces it." : "Not saved") }
     }
 }

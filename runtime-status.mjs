@@ -1,4 +1,5 @@
 import {accountFolder} from './data-folder.mjs';
+import {listApps} from './apps.mjs';
 import {hasSavedKey} from './jev-use/credential.mjs';
 import { homedir } from 'node:os';
 import { readFile } from 'node:fs/promises';
@@ -66,9 +67,6 @@ export async function runtimeStatus(inspect) {
   checks.push({id:'search',name:'File and content search',state:search.running?'healthy':search.status==='idle'?'idle':'attention',summary:search.running?'File index is available ('+search.engine+')':search.status==='idle'?'Index is idle; starts on demand':'Search status unavailable',detail:'The file index finds names and metadata. Ripgrep searches contents. This check does not warm the index.',metrics:[{label:'Broker',value:system.broker??'Unknown'},{label:'Indexed records',value:search.records??null},{label:'Last warm records',value:search.drives?search.drives.reduce((n,d)=>n+(d.records_when_warm??0),0):null},{label:'Index memory',value:search.workingSetBytes==null?null:Math.round(search.workingSetBytes/1048576),unit:'MiB'}]});
   const key=hasSavedKey() || Boolean(process.env.TYPESAFE_API_KEY);
   checks.push({id:'jev',name:'Jev decisions',state:key?'configured':'attention',summary:key?'Local credential enrolled':'Credential is missing',detail:key?'No paid API request was made. Authentication and provider availability are not tested.':'Enroll the TypeSafe credential using the masked local prompt.',metrics:[{label:'Provider',value:'TypeSafe'},{label:'API check',value:'Not requested'}]});
-  const agents=[];
-  const codex=join(homedir(),'.codex/config.toml');
-  try { const c=await readFile(codex,'utf8'); agents.push({name:'Codex',registered:/\[mcp_servers\.(shared_jev|nexus)\]/.test(c)}); } catch {agents.push({name:'Codex',registered:false});}
-  try { const c=JSON.parse(await readFile(join(homedir(),'.claude.json'),'utf8')); agents.push({name:'Claude Code',registered:Boolean(c.mcpServers?.shared_jev)}); } catch {agents.push({name:'Claude Code',registered:false});}
+  const agents=(await listApps()).map(app=>({name:app.name,registered:app.connected}));
   return {checkedAt:Date.now(),checks,agents,scope:'Read-only local observations. No browser, desktop action or paid Jev call was performed.'};
 }

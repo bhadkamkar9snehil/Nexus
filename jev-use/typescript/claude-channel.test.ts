@@ -7,7 +7,7 @@ import * as z from 'zod';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { emit } from '../../events.mjs';
-import {consumerConfig,acceptInbound} from '../../peer-message-store.mjs';
+import { deliverHere } from '../../peer-message-store.mjs';
 
 const Any = z.object({}).passthrough();
 const dir = await mkdtemp(join(tmpdir(), 'nexus-channel-'));
@@ -16,11 +16,11 @@ process.env.NEXUS_PEERS_DIR = dir;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = async (check: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (!check()) { if (Date.now() > end) throw new Error('timed out'); await sleep(50); } };
 
-async function connect(name: string, token = '') {
+async function connect(name: string) {
   const client = new Client({ name, version: '1.0.0' }); // Claude Code speaks the initialize handshake
   const seen: any[] = [];
   client.setNotificationHandler('notifications/claude/channel', { params: Any }, (params: any) => { seen.push(params); });
-  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, '..', 'start.mjs')], env: { ...process.env, NEXUS_CONSUMER_TOKEN: token } as Record<string, string>, stderr: 'ignore' }));
+  await client.connect(new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, '..', 'start.mjs')], env: { ...process.env } as Record<string, string>, stderr: 'ignore' }));
   after(() => client.close());
   return { client, seen };
 }
@@ -47,13 +47,10 @@ test('other clients never receive channel notifications', async () => {
   assert.equal(seen.length, 0);
 });
 
-test('only the configured consumer receives a durable peer notice', async () => {
-  const {token}=consumerConfig('',{agent:'@inbox'});
-  assert.ok(token);
-  const {seen}=await connect('claude-code',token);
-  const messageId='a'.repeat(32),requestKey='channel-fixture-0001';
-  const payload={kind:'mail',subject:'fixture',body:'test',hop:0};
-  acceptInbound('',{peerKey:'fixture',messageId,requestKey,payload,message:{...payload,box:'in',peer:'pc',at:Date.now()},recordEvent:true});
-  await until(()=>seen.length>=1);
-  assert.deepEqual(seen,[{content:'Pending mail from pc',meta:{event:'peer.message',message_id:messageId}}]);
+test('Claude Code is told of a message for it, without the body', async () => {
+  const { client, seen } = await connect('claude-code');
+  await client.listTools(); // the agent is on the list from its first request
+  const { messageId } = deliverHere('', { self: 'pc', payload: { kind: 'chat', subject: 'fixture', body: 'private', toAgent: 'claude-code', fromAgent: 'codex-aaaaaa' } });
+  await until(() => seen.length >= 1);
+  assert.deepEqual(seen, [{ content: 'Message from pc/codex-aaaaaa: fixture', meta: { event: 'peer.message', message_id: messageId } }]);
 });

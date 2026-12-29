@@ -28,5 +28,5 @@ function TaskDetails({task,close,children}:{task:Task;close:()=>void;children:Re
  const facts=[['State',status(task)],['Exit code',task.exitCode],['Started',date(task.createdAt)],['Last change',date(task.updatedAt)],['Started by',task.client],['Computer',task.device],['Owner',task.owner],['Process',task.pid],['ID',task.taskId],['Output',task.outputLimited?'Older output was dropped':null]].filter(([,v])=>v!=null);
  return <aside className="nexus-panel" aria-label="Command details"><div className="nx-aside-head"><div><h3>{words(task.type)}</h3></div><Close onClick={close}/></div>
   <dl>{facts.map(([k,v])=><div key={k} className="ops-fact"><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-  <div className="nx-aside-actions">{children}{task.traceId&&<a href={'#/activity/calls/'+encodeURIComponent(task.traceId)}>Open its calls</a>}</div></aside>;
+  <div className="nx-aside-actions">{children}{task.traceId&&<a href={'#/calls/calls/'+encodeURIComponent(task.traceId)}>Open its calls</a>}</div></aside>;
 }

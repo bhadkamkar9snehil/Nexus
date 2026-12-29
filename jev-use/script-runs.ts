@@ -183,22 +183,18 @@ function summarize(rows:Row[]) {
   }).sort((a,b)=>b.runs-a.runs);
 }
 const FILTERS=['outcome','kind','label','language','client'] as const;
-function managedRowsOnly(rows:Row[]) {
-  // A managed assignment sees only the runs of its own trace.
-  return fullAccess()||!process.env.NEXUS_FLEET_AGENT?rows:rows.filter(r=>r.trace_id!==undefined&&r.trace_id===process.env.NEXUS_TRACE_ID);
-}
 export async function runs(args:Args) {
   const action=args.action??'list';
   if(action==='get')return detail(args);
   if(!['list','stats'].includes(action))throw new Error('action must be list, stats or get');
   const limit=whole(args.limit,20,1,200,'limit'),since=whole(args.since,0,0,Number.MAX_SAFE_INTEGER,'since');
-  const rows=managedRowsOnly([...await liveRows(),...await ledger()]).filter(r=>r.started_at>=since&&FILTERS.every(k=>args[k]===undefined||r[k]===args[k]))
+  const rows=[...await liveRows(),...await ledger()].filter(r=>r.started_at>=since&&FILTERS.every(k=>args[k]===undefined||r[k]===args[k]))
     .sort((a,b)=>b.started_at-a.started_at);
   if(action==='stats')return {status:'done',total:rows.length,groups:summarize(rows).slice(0,limit),oldest_at:rows.at(-1)?.started_at??null,decisions:0};
   return {status:'done',total:rows.length,runs:rows.slice(0,limit),truncated:rows.length>limit,decisions:0};
 }
 async function detail(args:Args) {
-  const id=String(args.session_id??''),row=managedRowsOnly([...await liveRows(),...await ledger()]).find(r=>r.id===id);
+  const id=String(args.session_id??''),row=[...await liveRows(),...await ledger()].find(r=>r.id===id);
   if(!row)throw new Error('Run not found; use action=list');
   const kept=await stateById(id).then(()=>true,()=>false);
   const base={status:'done',...row,output_kept:kept,decisions:0};

@@ -3,7 +3,7 @@ import {apiUrl} from './data';
 
 const SETTLE=150,CHECK=30_000;
 // No change in the data folder announces these.
-const live=/^\/(tasks|sessions|runtime|webhook-events|api\/fleet\/capacity)\b/,fromCalls=/^\/(runs|api\/review)\b/;
+const live=/^\/(tasks|sessions|runtime|webhook-events|api\/tailscale)\b/,fromCalls=/^\/(runs|api\/review)\b/;
 type Reader={calls:boolean;due:()=>void};
 const readers=new Set<Reader>();
 let source:EventSource|undefined,told=false;

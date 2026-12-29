@@ -15,6 +15,7 @@ import { skillFiles } from './skill-files.js';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
 import { attachClaudeChannel, eventInstructions } from './channel.js';
+import { joinAgents, newsForMe } from '../agents.mjs';
 import { traceContext, traceMeta, withTrace } from './trace-context.js';
 import { appendRun } from '../run-history.mjs';
 import { currentVersion } from '../version.mjs';
@@ -225,7 +226,7 @@ const { version } = await currentVersion(root, { readText: async path => readFil
 const ALWAYS_VISIBLE = new Set(['nexus_run_script', 'read_process_output', 'find_files', 'nexus_read_document', 'nexus_review']);
 // Some clients show only the first 200 characters, so the most useful habit comes first.
 const NEXUS_INSTRUCTIONS = `Looking for a file? Call find_files first, not ${mac ? 'mdfind or find' : 'Get-ChildItem or dir'}: it searches this whole computer at once, and with query (what the file should be) Jev picks the right one of several. Nexus also works on the owner\'s other computers (pass device, see list_devices; paths and commands are then for that computer). Use it for: a passage by its meaning (jev_search_content) instead of reading many files, searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ` +
-  'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), desktop apps (jev_desktop), work on or messages to other computers and agents (nexus_peers, nexus_mail, nexus_fleet), long tasks that survive this session (nexus_start_task). ' +
+  'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), desktop apps (jev_desktop), messages to other agents here and on other computers (nexus_mail), the Tailscale network, phones included (nexus_tailscale), pairing computers (nexus_peers), long tasks that survive this session (nexus_start_task). ' +
   'Set a confirm argument only when the user agreed; leave it out and Nexus asks them where the client can. If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
 
 /** Remembers this connection's calls: a keyed fingerprint tells repeated calls apart without logging arguments, and each kind of tip is given once. */
@@ -259,6 +260,13 @@ function described(tool:any,apps:boolean){
  const _meta={...(ALWAYS_VISIBLE.has(tool.name)?{'anthropic/alwaysLoad':true}:{}),...(apps?viewOf(tool.name):{})};
  return {annotations:annotationsOf(tool.name),...tool,...(OUTPUTS[tool.name]?{outputSchema:OUTPUTS[tool.name]}:{}),...(Object.keys(_meta).length?{_meta}:{})};
 }
+const clientName=(server:any,ctx:any)=>{const envelope=ctx.mcpReq.envelope as Record<string,any>|undefined;return String((envelope?.clientInfo??envelope?.['io.modelcontextprotocol/clientInfo']??server.getClientVersion())?.name??'');};
+/** One line when another agent has written to this one. Each message is announced once. */
+const mailTip=(tool:string)=>{
+ if(tool==='nexus_mail')return [];
+ const news=newsForMe(root);
+ return news.length?[{type:'text' as const,text:`Nexus: ${news.length===1?'a message':news.length+' messages'} for you from ${[...new Set(news.map(m=>m.from))].slice(0,3).join(', ')}. Read with nexus_mail inbox.`}]:[];
+};
 function createServer(era: 'legacy' | 'modern') {
 const calls = callWatch();
 const registry = createCoreRegistry();
@@ -274,11 +282,13 @@ const approve=createApprovals();
 // Claude Code delivers channel messages only on the 2025-era handshake; 2026-07-28 connections use the Events extension.
 if (era === 'legacy') attachClaudeChannel(server, root);
 server.setRequestHandler('tools/list', async (request,ctx) => {
+ joinAgents(root,clientName(server,ctx));
  const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
  const remote=ownDevices(root).length>0,tools=registry.list().filter(t=>(t.name!=='nexus_upload_file'||extension)&&!(mac?Object.hasOwn(NOT_ON_MAC,t.name):!remote&&ONLY_ON_MAC.has(t.name)));
  return {tools:[...(remote?[LIST_DEVICES]:[]),...tools.map(t=>remote?withDevice(t):t)].map(t=>described(t,showsApps(clientCapabilities(server,ctx.mcpReq.envelope,request.params?._meta))))};
 });
 server.setRequestHandler('tools/call', async ({ params },ctx) => {
+ joinAgents(root,clientName(server,ctx));
  setFlagsFromString('--semi-space-growth-factor=2'); // start.mjs holds it at 1 while loading
  const approval=approve(params.name,params.arguments??{},clientCapabilities(server,ctx.mcpReq.envelope,params._meta),ctx.mcpReq.inputResponses,ctx.mcpReq.requestState());
  if('ask' in approval)return approval.ask as any;
@@ -325,12 +335,9 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     estimatedJevUsd: inputTokens * 0.042 / 1_000_000,
     usagePartial: decisions === undefined || decisions > usageResponses,
   } : {};
-  // Preserve explicit managed-agent correlation without logging prompt or project contents.
-  const scopedId=(value:string|undefined)=>value&&/^[a-zA-Z0-9_.:-]{1,128}$/.test(value)?value:undefined;
-  const assignment={fleetJobId:scopedId(process.env.NEXUS_FLEET_JOB_ID),agentId:scopedId(process.env.NEXUS_FLEET_AGENT),workflowId:scopedId(process.env.NEXUS_WORKFLOW_ID),workflowStepId:scopedId(process.env.NEXUS_WORKFLOW_STEP_ID)};
   const record = (details: object) => {
     if (!monitored) return;
-    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',...assignment,spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,conn:calls.id,argKey,requestBytes, requestFields, ...details });
+    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,conn:calls.id,argKey,requestBytes, requestFields, ...details });
   };
   record({ status: 'running' });
   try {
@@ -359,6 +366,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     const visual = params.name.startsWith('visual_') ? { model: jevModel, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
     record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, jevModel, visual, ...usageMetrics(decisions) });
     const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id},params.arguments);
+    tips.push(...mailTip(params.name));
     if(fileResult)return fileResult as any;
     const result=await formatToolResult(params.name,output,metrics,id,envelope,params._meta);
     return structured(params.name,withTips(result,tips));

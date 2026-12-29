@@ -1,9 +1,6 @@
 // The open conversation: its threads, its filter and the messages on screen, worked out once for each change.
 import SwiftUI
 
-enum ConversationView: String, CaseIterable {
-    case chat = "Messages", calls = "Calls", graph = "Call graph", evidence = "Evidence"
-}
 /// One message on screen, with what stands around it.
 struct ConversationRow: Identifiable {
     var message: MailMessage, presented: PresentedMessage
@@ -18,9 +15,6 @@ struct ConversationRow: Identifiable {
     var thread = "" { didSet { if thread != oldValue { derive() } } }
     var filter = MessageFilter() { didSet { if filter != oldValue { derive() } } }
     var saved = Set<String>() { didSet { if saved != oldValue { derive() } } }
-    var view = ConversationView.chat
-    /// The calls of only this message.
-    var traced = ""
     var filtering = false
     private(set) var messages: [MailMessage]?
     private(set) var threads: [ConversationThread] = []
@@ -40,7 +34,7 @@ struct ConversationRow: Identifiable {
         guard name != peer else { return }
         peer = name
         presented = [:]; known = [:]; places = [:]; drafts = []; self.messages = nil
-        thread = ""; filter = MessageFilter(); view = .chat; traced = ""
+        thread = ""; filter = MessageFilter()
         update(messages)
     }
     func update(_ new: [MailMessage]?) {
@@ -61,7 +55,6 @@ struct ConversationRow: Identifiable {
             drafts.insert(ConversationThread(key: key, label: label, project: project, latestAt: Date.now.timeIntervalSince1970 * 1000, preview: "New thread"), at: 0)
         }
         thread = key
-        view = .chat
         derive()
     }
 
@@ -84,7 +77,7 @@ struct ConversationRow: Identifiable {
             let newDay = previous.map { !calendar.isDate(Words.date($0.0.at), inSameDayAs: Words.date(message.at)) } ?? true
             let grouped = previous.map { before, was in
                 !newDay && !was.important && !own.important && was.event == nil && own.event == nil && (before.subject ?? "").isEmpty && (message.subject ?? "").isEmpty
-                    && before.box == message.box && before.fromAgent == message.fromAgent && before.targetAgent == message.targetAgent && before.kind == message.kind && message.at - before.at < 120_000
+                    && before.box == message.box && before.fromAgent == message.fromAgent && before.toAgent == message.toAgent && before.kind == message.kind && message.at - before.at < 120_000
             } ?? false
             previous = (message, own)
             return ConversationRow(message: message, presented: own, day: newDay ? Words.date(message.at).formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().year()) : nil, grouped: grouped)
@@ -94,14 +87,5 @@ struct ConversationRow: Identifiable {
     /// Unread messages that are on screen now.
     var unreadShown: [String] {
         inThread.filter { $0.unread && filter.matches($0, presented[$0.id]!, saved: saved) }.map(\.id)
-    }
-    /// The messages the calls belong to.
-    var tracedMessages: [MailMessage] { rows.map(\.message).filter { traced.isEmpty || $0.id == traced } }
-    func runs(_ all: [Run]) -> [Run] {
-        let wanted = tracedMessages
-        let found = relatedRuns(all, tasks: Set(wanted.flatMap { [$0.task?.id, $0.result?.id].compactMap { $0 } }), messages: Set(wanted.compactMap(\.messageId)))
-        // Calls of the same trace as a message belong to it too.
-        let traces = Set(wanted.compactMap(\.trace)), taken = Set(found.map(\.id))
-        return found + all.filter { !taken.contains($0.id) && $0.traceId.map(traces.contains) == true }
     }
 }

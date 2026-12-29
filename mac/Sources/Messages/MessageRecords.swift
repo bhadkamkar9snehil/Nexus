@@ -2,23 +2,17 @@
 import Foundation
 
 struct MailMessage: Decodable, Identifiable, Hashable, Sendable {
-    struct Task: Decodable, Hashable, Sendable { var id: String?, kind: String?, acceptance: String?, deadline: String?, project: String?, full: Bool?, effort: String? }
-    struct Usage: Decodable, Hashable, Sendable { var inputTokens: Double?, outputTokens: Double?, reportedCostUsd: Double? }
-    struct Workspace: Decodable, Hashable, Sendable { var head: String?, branch: String?, dirty: Bool? }
-    struct Outcome: Decodable, Hashable, Sendable { var id: String?, state: String?, runtime: String?, model: String?, executionMs: Double?, usage: Usage?, workspaceEvidence: Workspace? }
-
     var id: String, box: String, at: Milliseconds, kind: String, body: String, read: Bool
-    var trace: String?, thread: String?, project: String?, subject: String?, hop: Int?
-    var task: Task?, result: Outcome?
-    var messageId: String?, deliveryState: String?, consumptionState: String?, consumptionEvidence: String?, confirmation: String?
+    var trace: String?, thread: String?, project: String?, subject: String?
+    var messageId: String?, deliveryState: String?, confirmation: String?
     var attempts: Int?, nextAttemptAt: Milliseconds?, lastError: String?
-    var targetAgent: String?, fromAgent: String?, senderProfile: String?
+    var fromAgent: String?, toAgent: String?, readBy: String?
 
     var outgoing: Bool { box == "out" }
     var unread: Bool { box == "in" && !read }
 
     private enum Keys: String, CodingKey {
-        case id, box, at, kind, body, read, trace, thread, project, subject, hop, task, result, messageId, deliveryState, consumptionState, consumptionEvidence, confirmation, attempts, nextAttemptAt, lastError, targetAgent, fromAgent, senderProfile
+        case id, box, at, kind, body, read, trace, thread, project, subject, messageId, deliveryState, confirmation, attempts, nextAttemptAt, lastError, fromAgent, toAgent, readBy
     }
     /// One odd field in one record must never blank a whole conversation.
     init(from decoder: Decoder) throws {
@@ -26,11 +20,10 @@ struct MailMessage: Decodable, Identifiable, Hashable, Sendable {
         func read<Value: Decodable>(_ key: Keys) -> Value? { (try? values.decodeIfPresent(Value.self, forKey: key)) ?? nil }
         id = try values.decode(String.self, forKey: .id)
         box = read(.box) ?? "in"; at = read(.at) ?? 0; kind = read(.kind) ?? "chat"; body = read(.body) ?? ""; self.read = read(.read) ?? false
-        trace = read(.trace); thread = read(.thread); project = read(.project); subject = read(.subject); hop = read(.hop)
-        task = read(.task); result = read(.result)
-        messageId = read(.messageId); deliveryState = read(.deliveryState); consumptionState = read(.consumptionState); consumptionEvidence = read(.consumptionEvidence); confirmation = read(.confirmation)
+        trace = read(.trace); thread = read(.thread); project = read(.project); subject = read(.subject)
+        messageId = read(.messageId); deliveryState = read(.deliveryState); confirmation = read(.confirmation)
         attempts = read(.attempts); nextAttemptAt = read(.nextAttemptAt); lastError = read(.lastError)
-        targetAgent = read(.targetAgent); fromAgent = read(.fromAgent); senderProfile = read(.senderProfile)
+        fromAgent = read(.fromAgent); toAgent = read(.toAgent); readBy = read(.readBy)
     }
 }
 struct MailThread: Decodable, Sendable { var messages: [MailMessage]? }
@@ -78,14 +71,14 @@ struct PresentedMessage: Sendable {
         event = GitLabEvent(message)
         title = event.map { $0.title ?? message.subject } ?? (message.kind == "mail" ? message.subject : nil)
         let detail = event.map { "\($0.kind.replacingOccurrences(of: "_", with: " ")) · \($0.project)" } ?? message.body
-        let states = [message.deliveryState, message.consumptionState, message.result?.state, event?.status].compactMap { $0 }
+        let states = [message.deliveryState, event?.status].compactMap { $0 }
         let danger = states.contains { Self.failures.contains($0) }, warning = states.contains { Self.attention.contains($0) }
         let hasError = message.lastError?.isEmpty == false
         let explicit = event == nil && message.body.range(of: #"(?mi)^\s*(?:>\s*)?(?:\[!(?:IMPORTANT|WARNING|CAUTION)\]|#{1,6}\s+(?:Important|Warning|Blockers?|Action required)\b|\*\*(?:Important|Warning|Blockers?|Action required)\s*:)"#, options: .regularExpression) != nil
-        important = danger || warning || hasError || message.task != nil || message.result != nil || event?.kind == "release" || explicit
+        important = danger || warning || hasError || event?.kind == "release" || explicit
         deliveryIssue = Self.undelivered.contains(message.deliveryState ?? "") || hasError
-        tone = danger ? .danger : warning || hasError ? .warning : message.result?.state == "completed" || event?.status == "success" ? .success : .neutral
-        let found: [String?] = [title, detail, message.body, message.fromAgent, message.senderProfile, message.targetAgent, message.messageId, message.task?.id, message.result?.id, message.lastError]
+        tone = danger ? .danger : warning || hasError ? .warning : event?.status == "success" ? .success : .neutral
+        let found: [String?] = [title, detail, message.body, message.fromAgent, message.toAgent, message.messageId, message.lastError]
         haystack = found.map { $0 ?? "" }.joined(separator: " ").lowercased()
     }
 }
@@ -112,7 +105,7 @@ struct MessageFilter: Equatable {
     var narrowed: Bool { scope != .all || !agent.isEmpty || !query.isEmpty }
 
     func matches(_ message: MailMessage, _ presented: PresentedMessage, saved: Set<String>) -> Bool {
-        if !agent.isEmpty, message.fromAgent != agent, message.senderProfile != agent, message.targetAgent != agent { return false }
+        if !agent.isEmpty, message.fromAgent != agent, message.toAgent != agent { return false }
         switch scope {
         case .all: break
         case .important: if !presented.important && !saved.contains(message.id) { return false }
@@ -133,7 +126,7 @@ struct ConversationThread: Identifiable, Hashable, Sendable {
 
     static func place(of message: MailMessage, _ presented: PresentedMessage?) -> (key: String, label: String, project: String?) {
         func clean(_ text: String?) -> String? { text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } }
-        let project = clean(message.project) ?? clean(message.task?.project) ?? clean((presented?.event ?? GitLabEvent(message))?.project)
+        let project = clean(message.project) ?? clean((presented?.event ?? GitLabEvent(message))?.project)
         let small = project?.lowercased() ?? ""
         if let topic = clean(message.thread) { return ("t:\(small)/\(topic.lowercased())", topic, project) }
         if let project { return ("p:\(small)", "General", project) }
@@ -153,7 +146,7 @@ struct ConversationThread: Identifiable, Hashable, Sendable {
             if found[place.key]?.project == nil { found[place.key]?.project = place.project }
             found[place.key]?.count += 1
             if message.unread { found[place.key]?.unread += 1 }
-            agents[place.key, default: []].formUnion([message.fromAgent, message.senderProfile, message.targetAgent].compactMap { $0 }.filter { !$0.isEmpty })
+            agents[place.key, default: []].formUnion([message.fromAgent, message.toAgent].compactMap { $0 }.filter { !$0.isEmpty })
             if message.at >= found[place.key]!.latestAt { found[place.key]?.latestAt = message.at; latest[place.key] = message }
         }
         for (key, message) in latest {

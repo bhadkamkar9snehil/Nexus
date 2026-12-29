@@ -1,14 +1,12 @@
 import { networkInterfaces } from 'node:os';
-import {randomUUID} from 'node:crypto';
-import {consumerIdentity,claimMessage,advanceClaim,consumptionView,remoteHistory,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from '../../peer-message-store.mjs';
-const consumerOwner=randomUUID();
-import { listPeers, addPeer, setPeer, removePeer, sendMessage, readMailbox, markRead } from '../../peers.mjs';
+import { answersTo, cancelOutbound, findMessage, outboundStatus, outboxStatus, retryOutbound } from '../../peer-message-store.mjs';
+import { myAddress, readMine, waitMine } from '../../agents.mjs';
+import { listPeers, addPeer, setPeer, removePeer, sendMessage, allAgents, selfName } from '../../peers.mjs';
 import { loadWebhookConfig, configureWebhooks } from '../../webhook-config.mjs';
 import { listEvents, pollEvents } from '../events-extension.js';
 import type { ToolRegistry } from '../tool-registry.js';
 import type { ToolInvocation } from '../tool-context.js';
 
-const mailKind = (kind: unknown): string => (kind as string | undefined) ?? 'conversation';
 
 /** The address GitLab can send to: a real network adapter first, then a VPN address (100.64.0.0/10), never a virtual switch. */
 export function receiverAddress(adapters: ReturnType<typeof networkInterfaces>) {
@@ -23,7 +21,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
     const action = (args.action as string | undefined) ?? 'list';
           if (action === 'list') output = JSON.stringify({ status: 'done', peers: await listPeers(root) });
           else if (action === 'add') output = JSON.stringify({ status: 'done', peer: await addPeer(root, { name: required('name'), url: required('url'), outbound: args.outbound_token === undefined ? undefined : required('outbound_token'), allow: args.allow_mail === undefined && args.allow_chat === undefined ? undefined : { mail: args.allow_mail as boolean, chat: args.allow_chat as boolean } }) });
-          else if (action === 'set') output = JSON.stringify({ status: 'done', peer: await setPeer(root, required('name'), { enabled: args.enabled as boolean | undefined, outbound: args.outbound_token === undefined ? undefined : required('outbound_token'), allow: { mail: args.allow_mail as boolean, chat: args.allow_chat as boolean, fleet: args.allow_fleet as boolean | undefined } }) });
+          else if (action === 'set') output = JSON.stringify({ status: 'done', peer: await setPeer(root, required('name'), { enabled: args.enabled as boolean | undefined, outbound: args.outbound_token === undefined ? undefined : required('outbound_token'), allow: { mail: args.allow_mail as boolean, chat: args.allow_chat as boolean } }) });
           else if (action === 'remove') { await removePeer(root, required('name')); output = JSON.stringify({ status: 'done' }); }
           else throw new Error('Invalid action');
     return output;
@@ -50,32 +48,29 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
           else throw new Error('Invalid action');
     return output;
   });
-  registry.bind('nexus_mail', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId }) => {
-    let output: string;
-    const action = (args.action as string | undefined) ?? 'inbox';
-          const credential=process.env.NEXUS_CONSUMER_TOKEN;
-          if(['claim','renew','complete','fail','consumption','receipt_history'].includes(action)){
-            const identity=consumerIdentity(root,credential);
-            const context={agent:identity.agent,owner:consumerOwner,token:credential};
-            if(action==='claim'){const claimed=claimMessage(root,context);return JSON.stringify({status:'done',result:claimed?'claimed':'no_work',...claimed});}
-            if(action==='consumption'||action==='receipt_history')return JSON.stringify({status:'done',...consumptionView(root,{agent:identity.agent,recordId:args.record_id as string|undefined,limit:args.limit as number|undefined,before:args.before_seq as number|undefined})});
-            return JSON.stringify({status:'done',receipt:advanceClaim(root,{...context,recordId:required('record_id'),generation:Number(args.generation),action:action==='complete'?'processed':action==='fail'?'failed':'renew',evidence:args.evidence_ref as string|undefined})});
-          }
-          if(credential&&['inbox','wait','mark_read'].includes(action))throw Error('Use the scoped consumption claim and receipt tools; human unread state is separate');
-          if (action === 'send') output = JSON.stringify({ status: 'done', ...await sendMessage(root, { to: required('to'), kind: mailKind(args.kind), subject: args.subject as string | undefined, body: required('body', 64 * 1024),requestKey:args.request_key as string|undefined,queueOnly:true,trace:traceId,parentSpanId:spanId }) });
-          else if (action === 'wait') {
-            // Realtime without protocol support: hold the call until a peer message is unread, then return it.
-            const end = Date.now() + Math.min(Math.max((args.timeout_ms as number | undefined) ?? 30000, 1000), 55000);
-            let messages = await readMailbox(root, { box: 'in', unread: true });
-            while (!messages.length && Date.now() < end) { await new Promise(r => setTimeout(r, 250)); messages = await readMailbox(root, { box: 'in', unread: true }); }
-            output = JSON.stringify({ status: 'done', result: messages.length ? 'message' : 'timeout', messages });
-          }
-          else if(action==='status'){const id=required('message_id');output=JSON.stringify({status:'done',delivery:outboundStatus(root,id),processingReceipts:remoteHistory(root,id)});}
-          else if(action==='retry')output=JSON.stringify({status:'done',delivery:retryOutbound(root,required('message_id'))});
-          else if(action==='cancel')output=JSON.stringify({status:'done',delivery:cancelOutbound(root,required('message_id'))});
-          else if (action === 'inbox' || action === 'outbox') output = JSON.stringify({ status: 'done', messages: await readMailbox(root, { box: action === 'inbox' ? 'in' : 'out', unread: args.unread_only === true, limit: args.limit as number | undefined }),...(action==='outbox'?{outbox:outboxStatus(root,{peer:args.to as string|undefined,limit:args.limit as number|undefined,beforeSeq:args.before_seq as number|undefined})}:{}) });
-          else if (action === 'mark_read') { if (!Array.isArray(args.ids) || !args.ids.every(i => typeof i === 'string')) throw new Error('ids required'); await markRead(root, args.ids as string[]); output = JSON.stringify({ status: 'done' }); }
-          else throw new Error('Invalid action');
-    return output;
+  registry.bind('nexus_mail', async ({ args, required, root, traceId, spanId }) => {
+    const action = (args.action as string | undefined) ?? 'inbox', done = (answer: object) => JSON.stringify({ status: 'done', ...answer });
+    const write = async (to: string, more: object = {}) => done(await sendMessage(root, { to, kind: 'conversation', subject: args.subject as string | undefined, body: required('body', 64 * 1024),
+      requestKey: args.request_key as string | undefined, queueOnly: true, trace: traceId, parentSpanId: spanId, fromAgent: myAddress(), ...more }));
+    const delivery = () => outboundStatus(root, required('message_id'));
+    switch (action) {
+      case 'agents': { const me = myAddress(); return done({ you: me ? await selfName(root) + '/' + me : null, computers: await allAgents(root) }); }
+      case 'send': return write(required('to'));
+      case 'reply': {
+        const message = findMessage(root, required('message_id'));
+        if (!message || message.box !== 'in') throw new Error('No received message has this message_id');
+        return write(message.peer + (message.fromAgent ? '/' + message.fromAgent : ''), { inReplyTo: message.messageId, thread: message.thread });
+      }
+      case 'inbox': return done({ messages: readMine(root, { all: args.all === true, limit: args.limit as number | undefined }) });
+      case 'wait': {
+        const messages = await waitMine(root, { answerTo: args.message_id as string | undefined, ms: (args.timeout_ms as number | undefined) ?? 30_000 });
+        return done({ result: messages.length ? 'message' : 'timeout', messages });
+      }
+      case 'status': { const sent = delivery(); return done({ delivery: sent, answers: sent ? answersTo(root, sent.messageId).map(m => ({ message_id: m.messageId, from: m.peer + (m.fromAgent ? '/' + m.fromAgent : ''), body: m.body })) : [] }); }
+      case 'outbox': return done({ outbox: outboxStatus(root, { peer: args.to as string | undefined, limit: args.limit as number | undefined, beforeSeq: args.before_seq as number | undefined }) });
+      case 'retry': return done({ delivery: retryOutbound(root, required('message_id')) });
+      case 'cancel': return done({ delivery: cancelOutbound(root, required('message_id')) });
+      default: throw new Error('Invalid action');
+    }
   });
 }

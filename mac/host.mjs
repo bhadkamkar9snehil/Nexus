@@ -10,7 +10,7 @@ import { hasSavedKey } from '../jev-use/credential.mjs';
 import { recentTailscale } from '../peers-auto.mjs';
 import { isNewer } from '../version.mjs';
 import { saveKey } from './app.mjs';
-import { connectAgents } from './agents.mjs';
+import { connectAgents } from '../apps.mjs';
 import { saveUpdateState, updateState } from './install.mjs';
 import { installable, listReleases } from './releases.mjs';
 import { installedVersion, startInstallation } from './updates.mjs';

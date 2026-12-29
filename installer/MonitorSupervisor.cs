@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Nexus.Installation;
 
-// The windowless helper owns the monitor process. Detached agent work can outlive it.
+// The windowless helper owns the monitor process. Detached commands can outlive it.
 internal static class MonitorSupervisor
 {
     internal static async Task<int> RunAsync(string root)

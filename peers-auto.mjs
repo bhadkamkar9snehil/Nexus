@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { addPeer, listPeers, removePeer, selfName, setPeer, updateRoutes } from './peers.mjs';
 import { cleanAddresses } from './peer-routes.mjs';
 import {outboundWaiting,wakeOutbound} from './peer-message-store.mjs';
+import { tailscaleExe } from './tailscale.mjs';
 import { isRelayAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 
 export const PEER_PORT = Number(process.env.NEXUS_WEBHOOK_PORT || 8770);
@@ -20,7 +21,6 @@ const codesFile = (root) => join(folder(root), 'pairing-codes.json');
 const CODE_TTL_MS = 10 * 60_000;
 
 // ---- Tailscale ---------------------------------------------------------------------------------------------------
-const tailscaleExe = () => process.env.NEXUS_TAILSCALE || (process.platform === 'win32' ? 'C:\\Program Files\\Tailscale\\tailscale.exe' : '/usr/local/bin/tailscale');
 // Macs are often called "Pat’s MacBook Air"; Tailscale's DNS label is the same name in peer-name characters.
 const deviceName = (n) => /^[\w.-]{1,40}$/.test(n.HostName) ? n.HostName.toLowerCase() : String(n.DNSName).split('.')[0].slice(0, 40);
 /** Runs `tailscale status --json`; resolves null when Tailscale is missing or stopped. */
@@ -118,12 +118,12 @@ export function startPeerDiscovery(root, { intervalMs = 30_000, log = () => {} }
 const b64 = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
 
 /** Creates a single-use code valid for ten minutes. It carries this computer's name and addresses, so entering it is enough. */
-export async function createPairingCode(root, run = runTailscale, autoReply) {
+export async function createPairingCode(root, run = runTailscale) {
   const addresses = [...await localAddresses(run), ...[await relayAddress(root)].filter(Boolean)];
   if (!addresses.length) throw new Error('This computer has no address to pair with. Start Tailscale and try again.');
   const secret = randomBytes(9).toString('base64url');
   const codes = (await readCodes(root)).filter(c => c.expires > Date.now());
-  codes.push({ secret, expires: Date.now() + CODE_TTL_MS, autoReply });
+  codes.push({ secret, expires: Date.now() + CODE_TTL_MS });
   await mkdir(folder(root), { recursive: true });
   await writeFile(codesFile(root), JSON.stringify(codes));
   return { code: 'nexus-' + b64({ n: await selfName(root), a: addresses, s: secret }), expiresInMinutes: CODE_TTL_MS / 60000 };
@@ -138,14 +138,14 @@ export async function handlePair(root, remoteIp, body) {
   if (!hit) return { status: 403, json: { error: 'Invalid or expired code' } };
   if (typeof body.token !== 'string' || body.token.length < 16 || !/^[\w.-]{1,40}$/.test(body?.name ?? '')) return { status: 400, json: { error: 'name and token required' } };
   await writeFile(codesFile(root), JSON.stringify(codes.filter(c => c !== hit))); // single use
-  const mine = await addPeer(root, { name: body.name, url: isRelayAddress(body.url) ? body.url : `http://${remoteIp}:${PEER_PORT}`, outbound: body.token, autoReply: hit.autoReply });
+  const mine = await addPeer(root, { name: body.name, url: isRelayAddress(body.url) ? body.url : `http://${remoteIp}:${PEER_PORT}`, outbound: body.token });
   await updateRoutes(root, body.name, { addresses: body.addresses });
   const addresses = [...await localAddresses(), ...[await relayAddress(root)].filter(Boolean)];
   return { status: 200, json: { name: await selfName(root), token: mine.inbound, addresses } };
 }
 
 /** Enters a code shown on the other computer: tries each address it listed until one answers. */
-export async function pairWithCode(root, code, { fetcher = fetch, autoReply } = {}) {
+export async function pairWithCode(root, code, { fetcher = fetch } = {}) {
   let info;
   try { info = JSON.parse(Buffer.from(String(code).trim().replace(/^nexus-/, ''), 'base64url').toString('utf8')); } catch { throw new Error('That is not a Nexus pairing code'); }
   if (!/^[\w.-]{1,40}$/.test(info?.n ?? '') || !Array.isArray(info.a) || typeof info.s !== 'string') throw new Error('That is not a Nexus pairing code');
@@ -165,7 +165,7 @@ export async function pairWithCode(root, code, { fetcher = fetch, autoReply } = 
       if (reply.status === 403) { lastError = 'The code was refused (expired or already used)'; break; }
       if (!reply.ok) { lastError = 'HTTP ' + reply.status; continue; }
       const answer = await reply.json();
-      await addPeer(root, { name: info.n, url, outbound: answer.token, autoReply });
+      await addPeer(root, { name: info.n, url, outbound: answer.token });
       await updateRoutes(root, info.n, { addresses: cleanAddresses(answer.addresses).length ? answer.addresses : info.a });
       return { name: info.n, url };
     } catch (error) { lastError = `${url}: ${error.message}`; }

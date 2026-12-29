@@ -28,7 +28,7 @@ const POLL='read_process_output',READ='nexus_read_file';
 const STARTERS=new Set(['start_process','nexus_start_task']);
 const WRITERS=new Set(['nexus_write_file','write_file','nexus_append_file']);
 // Asking these twice is normal: their answer changes by itself.
-const LIVE=/^(?:read_process_output|interact_with_process|restart_status|search_status|network_probe|get_more_search_results|(?:jev|browser|web|visual)_.*|nexus_(?:mail|events|peers|fleet|workflow|webhooks|runs|review|time|get_.*)|list_.*)$/;
+const LIVE=/^(?:read_process_output|interact_with_process|restart_status|search_status|network_probe|get_more_search_results|(?:jev|browser|web|visual)_.*|nexus_(?:mail|events|peers|webhooks|runs|review|time|get_.*)|list_.*)$/;
 // After one of these an identical read may answer differently.
 const PURE=/^(?:find_files|search_local|get_file_info|read_multiple_files|nexus_read_\w+|map_files)$/;
 export const tokens=bytes=>Math.round(bytes/4);

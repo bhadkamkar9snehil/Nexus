@@ -1,26 +1,24 @@
 import {follow} from './changes';
 import {useEffect,useCallback,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Bot,House,MessagesSquare,Settings,SquareKanban} from 'lucide-react';
 import {PageFrame} from './layout';
 import {SettingsView,type Theme} from './settings';
 import {host} from './host';
 import {InboxView} from './inbox';
-import {WorkView} from './work';
-import {AgentsView} from './agents';
+import {ToolsView} from './views';
 import {CommandCentre} from './command-centre';
 import {HomeView} from './home';
+import {DevicesView} from './devices';
+import {Segmented} from './pickers';
 import {api,lastAnswer,usePoll} from './mail';
 import {Button} from './upstream/button';
 import {Run,Runtime,apiUrl} from './data';
 import {locate,places,type Place} from './routes';
-import {cn} from './utils';
-const icons:Record<Place,typeof Bot>={activity:House,messages:MessagesSquare,work:SquareKanban,agents:Bot,settings:Settings};
 const safe=<T,>(fn:()=>T,fallback:T):T=>{try{return fn();}catch{return fallback;}};
 // What each place reads first. Pointing at it fetches that, so the page is filled when the click arrives.
-const firstReads:Record<Place,string[]>={activity:['/api/peers','/api/mail?summary'],messages:['/api/mail?summary','/api/peers?view=inbox'],work:['/api/workflows','/api/fleet/jobs','/api/fleet?public=1'],agents:['/api/fleet'],settings:['/api/mail/settings','/api/peers']};
-const warm=(id:Place)=>{for(const path of firstReads[id])if(!lastAnswer(path))void api(path).catch(()=>{});};
-// macOS keeps Ctrl+1..5 for switching desktops.
+const firstReads:Partial<Record<Place,string[]>>={messages:['/api/mail?summary','/api/peers?view=inbox'],tools:['/tools'],settings:['/api/mail/settings','/api/apps']};
+const warm=(id:Place)=>{for(const path of firstReads[id]??[])if(!lastAnswer(path))void api(path).catch(()=>{});};
+// macOS keeps Ctrl+1..6 for switching desktops.
 const onMac=navigator.platform.startsWith('Mac');
 /** After an update an open window loads the new screens, but never while text is being written. */
 function useNewScreens(version?:string){
@@ -36,8 +34,8 @@ function useNewScreens(version?:string){
 function useWhere(){
  const [where,Where]=useState(()=>locate(location.hash));
  useEffect(()=>{const sync=()=>Where(locate(location.hash));window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync);},[]);
- // Cmd or Ctrl with 1 to 5 opens the places in order.
- useEffect(()=>{const jump=(e:KeyboardEvent)=>{if(!(onMac?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey)||e.altKey||e.shiftKey)return;const place=/^[1-5]$/.test(e.key)&&places[Number(e.key)-1];if(place){e.preventDefault();location.hash='/'+place.id;}};window.addEventListener('keydown',jump);return()=>window.removeEventListener('keydown',jump);},[]);
+ // Cmd or Ctrl with 1 to 6 opens the tabs in order.
+ useEffect(()=>{const jump=(e:KeyboardEvent)=>{if(!(onMac?e.metaKey&&!e.ctrlKey:e.ctrlKey&&!e.metaKey)||e.altKey||e.shiftKey)return;const place=/^[1-6]$/.test(e.key)&&places[Number(e.key)-1];if(place){e.preventDefault();location.hash='/'+place.id;}};window.addEventListener('keydown',jump);return()=>window.removeEventListener('keydown',jump);},[]);
  return where;
 }
 function useRuns(){
@@ -57,8 +55,8 @@ function useRuns(){
  return {runs,offline,loaded};
 }
 /** The checks start helper programs, so they run often only while their own page is open. */
-function useRuntime(place:Place,tab:string){
- const wanted=place==='activity'||place==='agents'&&tab==='tools',every=place==='activity'&&tab!=='health'?300000:30000;
+function useRuntime(place:Place){
+ const wanted=place==='home'||place==='settings',every=place==='home'?300000:30000;
  const [runtime,SetRuntime]=useState<Runtime|null>(null),[error,SetError]=useState(''),[checking,Checking]=useState(false);
  const check=useCallback(async()=>{Checking(true);try{const r=await fetch(apiUrl('/runtime'));if(!r.ok)throw new Error();SetRuntime(await r.json());SetError('');}catch{SetError('The checks are not answering. Recorded calls still show.');}finally{Checking(false);}},[]);
  useEffect(()=>wanted?follow('/runtime',every,check):undefined,[check,wanted,every]);
@@ -81,33 +79,28 @@ function useLook(){
  useEffect(()=>{document.documentElement.style.setProperty('--brand',accent);safe(()=>localStorage.setItem('nexus.accent',accent),undefined);},[accent]);
  return {...useTheme(),accent,setAccent:Accent};
 }
-function Rail({place,badges}:{place:Place;badges:Partial<Record<Place,{text:string;label:string}>>}){
- return <nav aria-label="Nexus" className="nx-rail">{places.map((p,i)=>{const Icon=icons[p.id],badge=badges[p.id];return <a key={p.id} href={'#/'+p.id} onPointerEnter={()=>warm(p.id)} onFocus={()=>warm(p.id)} aria-current={place===p.id?'page':undefined} aria-label={badge?p.label+', '+badge.label:undefined} title={(badge?badge.label+' ':'')+`${onMac?'⌘':'Ctrl+'}${i+1}`}><span className="nx-rail-icon"><Icon aria-hidden/>{badge&&<b aria-hidden>{badge.text}</b>}</span>{p.label}</a>;})}</nav>;
-}
 function Offline(){
  return <div role="alert" className="nx-notice nx-notice-bad"><span>Nexus is not answering. It is being started again; Settings still work.</span><Button size="sm" variant="outline" onClick={()=>(window as {chrome?:{webview?:{postMessage:(m:unknown)=>void}}}).chrome?.webview?.postMessage({type:'service.start',id:Date.now()})}>Start now</Button></div>;
 }
 function App(){
- const {place,tab,arg}=useWhere(),{runs,offline,loaded}=useRuns(),look=useLook();
- const {runtime,error,checking,check}=useRuntime(place,tab);
+ const {place,view,arg}=useWhere(),{runs,offline,loaded}=useRuns(),look=useLook();
+ const {runtime,error,checking,check}=useRuntime(place);
  const [unread,Unread]=useState(0),[version,Version]=useState<{version:string;latest:string|null;newer:boolean}|null>(null);
  // An update restarts Nexus, so look at the version again as soon as it answers.
  usePoll('/version',600000,Version,undefined,offline);
  useNewScreens(version?.version);
  usePoll('/api/mail?summary',5000,({threads})=>Unread(threads.reduce((n:number,t:{unread:number})=>n+t.unread,0)));
- const current=places.find(p=>p.id===place)!;
- const attention=runtime?.checks.filter(c=>c.state==='attention'||c.state==='error').length??0;
- const badges={...(unread?{messages:{text:unread>99?'99+':String(unread),label:unread+' unread'}}:{}),...(version?.newer?{settings:{text:'1',label:'Version '+version.latest+' is available'}}:{})};
- const marks={health:attention>0&&<b title={attention+' need attention'}>{attention}</b>,updates:version?.newer&&<b title={'Version '+version.latest}>1</b>};
- return <div className="nx-app"><Rail place={place} badges={badges}/>
-  <main><PageFrame title={current.label} tabs={current.tabs} tab={tab} href={t=>`#/${place}/${t}`} marks={marks} fill={place==='messages'||place==='work'&&tab==='tasks'&&arg!=='new'}>
-   {offline&&<Offline/>}
-   {place==='activity'&&(tab==='now'?<HomeView runs={runs} runtime={runtime} newer={version?.newer?version.latest:null} loading={!loaded}/>:<CommandCentre tab={tab} query={arg} runs={runs} runtime={runtime} runtimeError={error} checking={checking} refresh={check} loading={!loaded}/>)}
-   {place==='messages'&&<InboxView peer={arg} runs={runs} open={name=>{location.hash='/messages/'+encodeURIComponent(name);}}/>}
-   {place==='work'&&<WorkView tab={tab} arg={arg} runs={runs}/>}
-   {place==='agents'&&<AgentsView tab={tab} runs={runs} runtime={runtime}/>}
-   {place==='settings'&&<SettingsView tab={tab} {...look}/>}
-  </PageFrame></main>
- </div>;
+ const current=places.find(p=>p.id===place)!,go=(v:string)=>{location.hash='/'+place+'/'+v;};
+ const badges:Partial<Record<Place,{text:string;label:string}>>={...(unread?{messages:{text:unread>99?'99+':String(unread),label:unread+' unread'}}:{}),...(version?.newer?{settings:{text:'1',label:'Version '+version.latest+' is available'}}:{})};
+ const tabs=places.map((p,i)=>({id:p.id,label:p.label,badge:badges[p.id],hint:`${onMac?'\u2318':'Ctrl+'}${i+1}`,warm:()=>warm(p.id)}));
+ return <main className="nx-app"><PageFrame tabs={tabs} tab={place} views={current.views.length>0&&<Segmented label={current.label} value={view} options={current.views.map(([value,label])=>({value,label}))} onChange={go}/>} fill={place==='messages'||place==='home'||place==='devices'}>
+  {offline&&<Offline/>}
+  {place==='home'&&<HomeView runs={runs} runtime={runtime} newer={version?.newer?version.latest:null} loading={!loaded} chosen={arg}/>}
+  {place==='devices'&&<DevicesView view={view} runs={runs}/>}
+  {place==='messages'&&<InboxView peer={arg} open={name=>{location.hash='/messages/'+encodeURIComponent(name);}}/>}
+  {place==='calls'&&<CommandCentre view={view} query={arg} runs={runs} loading={!loaded}/>}
+  {place==='tools'&&<ToolsView runs={runs}/>}
+  {place==='settings'&&<SettingsView part={arg} runtime={runtime} runtimeError={error} checking={checking} check={check} {...look}/>}
+ </PageFrame></main>;
 }
 createRoot(document.getElementById('app')!).render(<App/>);

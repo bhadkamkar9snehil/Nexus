@@ -1,6 +1,8 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { inputRequired, inputResponse } from '@modelcontextprotocol/server';
 
+import { tailscaleQuestion } from '../tailscale.mjs';
+
 // Some calls need a yes (`confirm...: true`). An agent that already has it passes it on. Without it, Nexus asks the person itself when the
 // client can show questions, instead of refusing; other clients get the same refusal as before.
 type Args = Record<string, any>;
@@ -16,9 +18,7 @@ const image = upload(['confirm_upload'], args => args.path);
 const QUESTIONS: Record<string, (args: Args) => Question | undefined> = {
   kill_process: args => ({ fields: ['confirm'], message: `End ${short(args.expected_name)} (process ${short(args.pid, 12)}) now? Work it has not saved is lost.` }),
   restart_application: args => ({ fields: ['confirm'], message: `Close ${short(args.expected_name)} and open it again?` }),
-  nexus_fleet: args => args.action === 'dispatch' || args.action === 'team_submit'
-    ? { fields: ['confirm'], message: `Start this work with your agents? ${short(args.goal ?? args.record_title, 300)}` } : undefined,
-  nexus_workflow: args => args.action === 'submit' ? { fields: ['confirm'], message: `Start the workflow "${short(args.title)}" with ${Array.isArray(args.steps) ? args.steps.length : 0} steps?` } : undefined,
+  nexus_tailscale: args => { const message = tailscaleQuestion(args); return message ? { fields: ['confirm'], message: short(message, 400) + (args.device ? ` (on ${short(args.device, 40)})` : '') } : undefined; },
   visual_capture: args => ({ fields: ['confirm_capture'], message: `Take a picture of ${short(args.app ?? args.session ?? 'the chosen window')}? It stays on the computer.` }),
   visual_asset: args => args.action === 'export' ? { fields: ['confirm_export'], message: `Save a copy of the stored picture as ${short(args.destination, 300)}?` } : undefined,
   visual_sensitive: args => args.action === 'redact' ? { fields: ['confirm_redact'], message: `Write a copy with sensitive text covered to ${short(args.destination, 300)}?` } : undefined,

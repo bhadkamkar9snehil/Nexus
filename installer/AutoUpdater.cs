@@ -326,7 +326,8 @@ internal static partial class AutoUpdater
     }
 
     // Always created and run with normal rights, so the monitor can always replace it. Only Setup itself is elevated.
-    private const string InstallTaskName = "Nexus-Update";
+    // Up to 1.48 the task was "Nexus-Update". An update started with administrator rights left one that only administrators can replace.
+    private const string InstallTaskName = "Nexus-Install-Update";
 
     [DllImport("advapi32.dll", SetLastError = true)]
     private static extern bool GetTokenInformation(Microsoft.Win32.SafeHandles.SafeAccessTokenHandle token, int informationClass,
@@ -390,7 +391,9 @@ internal static partial class AutoUpdater
         action.Path = exePath;
         action.Arguments = arguments;
         action.WorkingDirectory = workingDir;
-        dynamic task = folder.RegisterTaskDefinition(InstallTaskName, definition, 6, identity.Name, null, 3, null);
+        // The same user can replace it later without administrator rights.
+        var security = $"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{identity.User!.Value})";
+        dynamic task = folder.RegisterTaskDefinition(InstallTaskName, definition, 6, identity.Name, null, 3, security);
         task.Run(null);
     }
 

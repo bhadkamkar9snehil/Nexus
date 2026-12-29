@@ -47,7 +47,6 @@ test('a review reads the run log by scope, and a session starts with lessons or 
   appendRun(root,row('find_files',now-50_000,{client:'other',conn:'z'}));
   const calls=async(o:object)=>((await reviewRuns(root,{...o})) as any).summary.calls;
   assert.deepEqual([await calls({}),await calls({scope:'client',client:'agent'}),await calls({scope:'session',connection:'a'})],[9,8,4]);
-  assert.equal(await calls({allowed:(r:any)=>r.conn==='z'}),1);
   assert.match(sessionLessons(await reviewRuns(root,{hours:168,scope:'client',client:'agent'})),/nexus_edit_file failed: conflict \(8 times\)/);
   assert.match(sessionLessons(await reviewRuns(root,{hours:168,scope:'client',client:'other'})),/hardly used/);
 });

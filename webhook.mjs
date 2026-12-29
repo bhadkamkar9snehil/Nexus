@@ -6,14 +6,14 @@ import { networkInterfaces } from 'node:os';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { receive, sendMessage, peerFleetInventory, deliveryCapability, peerProcessingReceipt, takeReports } from './peers.mjs';
+import { receive, sendMessage, agentsForPeer, deliveryCapability } from './peers.mjs';
 import { handleHello, handlePair } from './peers-auto.mjs';
 import { handleRemoteTools, VIA_RELAY } from './jev-use/remote-host.mjs';
 import { relayProof } from './relay-client.mjs';
 import { handlePeerInstaller } from './peer-install.mjs';
 import { createReadStream } from 'node:fs';
 import { emit } from './events.mjs';
-import {sharedEventStore} from './peer-message-store.mjs';
+import {arrival,sharedEventStore} from './peer-message-store.mjs';
 import { accepts, loadWebhookConfig } from './webhook-config.mjs';
 import { notify } from './notify.mjs';
 import { recentTailscale } from './peers-auto.mjs';
@@ -66,6 +66,7 @@ export function summarize(kind, body) {
 
 const peerRoutes = {
   '/peer/hello': { limit: 16 * 1024, handle: (root, ip, body) => handleHello(root, ip, body) },
+  '/peer/agents': { limit: 16 * 1024, handle: (root, ip, body, authorization) => agentsForPeer(root, authorization) },
   '/peer/pair': { limit: 16 * 1024, handle: (root, ip, body) => handlePair(root, ip, body) },
   '/peer/tools': { limit: 16 * 1024 * 1024, handle: (root, ip, body, authorization) => handleRemoteTools(root, ip, authorization, body) },
   '/peer/installer': { limit: 16 * 1024, handle: (root, ip, body, authorization) => handlePeerInstaller(root, ip, authorization, body) },
@@ -116,26 +117,21 @@ export async function startWebhook(root, options = {}) {
   const secret = Buffer.from(await webhookSecret(root));
   const answer = (req, res) => {
     const done = (status) => { res.writeHead(status).end(); };
-    if(req.method==='POST'&&req.url==='/peer/fleet'){
-      req.resume();
-      peerFleetInventory(root,req.headers.authorization).then(result=>res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(result.json))).catch(()=>done(500));
-      return;
-    }
-    if (req.method === 'POST' && (req.url === '/peer/message'||req.url==='/peer/agent-message')) {
+    if (req.method === 'POST' && req.url === '/peer/message') {
       let size = 0; const chunks = [];
       req.on('data', (c) => { size += c.length; if (size > 180 * 1024) req.destroy(); else chunks.push(c); });
       req.on('end', async () => {
         try {
           const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if(payload.processingReceipt===1){const result=await peerProcessingReceipt(root,req.headers.authorization,payload);res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(result.json??{}));return;}
-          if(payload.processingReports===1){const result=await takeReports(root,req.headers.authorization,payload,console.error);res.writeHead(result.status,{'Content-Type':'application/json'}).end(JSON.stringify(result.json??{}));return;}
-          if(payload.deliveryProbe===1){const probe=await deliveryCapability(root,req.headers.authorization,payload,req.url==='/peer/agent-message');res.writeHead(probe.status,{'Content-Type':'application/json'}).end(JSON.stringify(probe.json??{}));return;}
+          // Nexus 1.x asks what became of its messages. Nexus 3 does not keep that; an answer is a message of its own.
+          if(payload.processingReceipt===1||payload.processingReports===1)return done(404);
+          if(payload.deliveryProbe===1){const probe=await deliveryCapability(root,req.headers.authorization,payload);res.writeHead(probe.status,{'Content-Type':'application/json'}).end(JSON.stringify(probe.json??{}));return;}
           let receipt;const status=await receive(root, req.headers.authorization, payload, async m => {
             notify(`Message from ${m.peer}`, m.subject || m.body, 'inbox/' + encodeURIComponent(m.peer));
             // Minimal payload: the body stays in the mailbox (nexus_mail).
-            if(!sharedEventStore(root))await emit(root, { name: 'peer.message', eventId: m.id, deduplicate:true,data: { messageId:m.messageId,recordId:m.id,requestKey:m.requestKey,from:m.peer,kind:m.kind,subject:m.subject??'' } }).catch(() => {});
+            if(!sharedEventStore(root))await emit(root, arrival(m)).catch(() => {});
             Promise.resolve().then(()=>options.onMessage?.(m)).catch(()=>{});
-          },{fleet:req.url==='/peer/agent-message',onReceipt:r=>{receipt=r;},recordEvent:true});
+          },{onReceipt:r=>{receipt=r;},recordEvent:true});
           if(status===200&&receipt&&payload.messageVersion===1)res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify(receipt));else done(status);
         } catch(error) { done(error instanceof SyntaxError?400:503); }
       });
