@@ -184,7 +184,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `run_sql` | Query SQL Server or run a script over a saved connection: read-only unless asked, with a trial run and a before/after comparison. |
 | `wait_for` | Wait until a file, port, website, program, pipeline or SQL result is ready. |
 | `find_session` | Find an earlier Claude or Codex session and see where it stopped. |
-| `change_files` | Different edits in several files as one step, with a check and undo. |
+| `change_files` | Any number of edits in one or many files as one step: all or nothing, with preview, check, history and undo. A misfit names the closest place in the file. |
 | `show_to_user` | Open a file or a text on the user's screen. |
 | `replace_in_files` | Replace text or a pattern in many files after a preview, only when the count matches. |
 | `edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
@@ -199,7 +199,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `list_sessions` | Inspect terminal sessions across Codex, Claude and CLI processes. |
 | `force_terminate` | Stop a managed terminal session and its process tree. |
 | `pair_computers` | Connect to other Nexus installations, switch them on/off and set mail/chat permissions. |
-| `message_agents` | Write to other agents on this and on paired computers, answer, and wait for an answer. |
+| `message_agents` | Write to other agents on this and on paired computers, answer, and wait for an answer. A message to a computer that is off is kept by your internet relay until it comes back, see [Usage](USAGE.md). |
 | `tailscale_network` | See every device on the Tailscale network, test a connection, share an app, folder or file, send a file to any device, and change the settings of Tailscale on a computer. |
 | `get_time` | Read current time, deadline remaining and authorized task timing. |
 | `list_directory`, `get_file_info`, `read_multiple_files` | Bounded local directory, metadata and batch UTF-8 reads. |

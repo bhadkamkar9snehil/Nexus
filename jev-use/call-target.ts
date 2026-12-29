@@ -8,7 +8,7 @@ const site = (value: string) => { try { const url = new URL(value); return url.h
 export function callTarget(args: Record<string, unknown> = {}): string | undefined {
   if (typeof args.url === 'string') return plain(site(args.url));
   for (const key of KEYS) { const found = plain(args[key]); if (found) return found.includes('://') ? plain(site(found)) : found; }
-  for (const key of ['paths', 'files']) if (Array.isArray(args[key]) && args[key].length) {
+  for (const key of ['paths', 'files', 'edits']) if (Array.isArray(args[key]) && args[key].length) {
     const first = args[key][0], found = plain(typeof first === 'object' && first ? (first as Record<string, unknown>).path : first);
     if (found) return args[key].length > 1 ? `${found} and ${args[key].length - 1} more` : found;
   }

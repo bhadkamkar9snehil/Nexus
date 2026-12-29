@@ -8,7 +8,7 @@ import {copyOrMoveFile,createDirectory,listDirectory} from '../file-operations.j
 import {searchLocal} from '../local-search.js';
 import {searchContent} from '../search-content.js';
 import {publishNew} from '../file-io.js';
-import {callStatus,errorCode} from '../call-outcome.js';
+import {callStatus,errorCode,resultCode} from '../call-outcome.js';
 import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const base=tempFolder('nexus-access-');
@@ -82,4 +82,10 @@ test('call outcomes: answers without a status are not errors; failures carry a r
   assert.equal(errorCode(new Error('Path outside allowed roots: C:\\x')),'path_not_allowed');
   assert.equal(errorCode(new Error('Set NEXUS_VISUAL_OUTBOUND=1 to allow image upload')),'switched_off');
   assert.equal(errorCode(new TypeError('odd')),'TypeError');
+  assert.equal(errorCode(new Error('C:\\private\\name: odd')),'other','an unnamed cause keeps no words of the message');
+  assert.equal(errorCode(Object.assign(new Error('Command failed: tool.exe'),{killed:true})),'timeout');
+  assert.equal(errorCode(new Error('Session registry full; wait for an active session to finish')),'too_large');
+  assert.equal(errorCode(new Error('This computer runs powershell, cmd commands, not zsh')),'not_supported');
+  assert.equal(resultCode({isError:true,content:[{type:'text',text:'Error: ENOENT: no such file'}]}),'not_found');
+  assert.equal(resultCode({content:[{type:'text',text:'{"status":"error","reason":"Browser session not open"}'}]}),'unavailable');
 });

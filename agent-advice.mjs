@@ -12,6 +12,16 @@ export const ERROR_FIX={
  connection:'Check the other side with pair_computers or network_probe before retrying.',
  unavailable:'The program or service it needs is not running or not installed. Use another tool instead of repeating the call.',
  invalid_input:'Compare the arguments with the tool schema; the same arguments will fail again.',
+ too_large:'Send or ask for less: a smaller part, a lower limit, or several smaller calls.',
+ not_allowed:'It needs an approval or is protected. Do not repeat the call; ask the user.',
+ not_supported:'This computer or version cannot do it. Use another tool, or the computer that can.',
+ program_failed:'The program it ran did not work. Check its state or run the step with run_script to see why, before repeating.',
+ bad_answer:'The other side answered with something unexpected. Check that it works and is up to date before retrying.',
+ TypeError:'This looks like a fault in Nexus. Do not repeat the call; tell the user so it can be reported.',
+ RangeError:'This looks like a fault in Nexus. Do not repeat the call; tell the user so it can be reported.',
+ ReferenceError:'This looks like a fault in Nexus. Do not repeat the call; tell the user so it can be reported.',
+ SyntaxError:'Something that should be data could not be read. Check the input or file it names before retrying.',
+ declined:'The user did not approve it. Do not repeat the call; ask what they want instead.',
 };
 export const PATTERNS={
  polling:{title:'Asked again and again whether a run had finished',fix:'Call read_process_output once with until_exit=true and timeout_ms up to 50000; it returns the moment the run ends.'},
@@ -34,14 +44,25 @@ const PURE=/^(?:find_files|search_file_contents|get_file_info|read_multiple_file
 export const tokens=bytes=>Math.round(bytes/4);
 
 // Each watch below follows one habit. It gets a finished call and adds how many calls of that habit were not needed.
+/** Whether this read of a running command brought nothing new: the same question got an answer of the same size. Paging asks for another page. */
+function watchNews(){
+ const last=new Map();
+ return ({session,key,bytes,running})=>{
+  const before=last.get(session);last.set(session,{key,bytes});
+  return Boolean(running&&key&&before?.key===key&&before.bytes===bytes);
+ };
+}
 function watchPolling(){
- const polls=new Map(),started=new Map();
- return ({tool,at,session,waited},add)=>{
+ const polls=new Map(),started=new Map(),nothingNew=watchNews();
+ return (call,add)=>{
+  const {tool,at,session,waited,paged}=call;
   if(!session)return;
   if(STARTERS.has(tool))started.set(session,at);
-  if(tool!==POLL||waited)return;
+  if(tool!==POLL)return;
+  const stale=nothingNew(call);
+  if(waited||paged&&!stale)return;
   const n=(polls.get(session)??0)+1;polls.set(session,n);
-  if(n===1&&at-(started.get(session)??-Infinity)<60_000)add('start_then_read',1);
+  if(n===1&&!paged&&at-(started.get(session)??-Infinity)<60_000)add('start_then_read',1);
   if(n>=3)add('polling',n===3?2:1);
  };
 }

@@ -8,7 +8,7 @@ const appOf=(agent:string)=>agent.replace(/-[0-9a-f]{6}$/,'');
 const endOf=(r:Run)=>r.started+(r.ms??0);
 function describe(id:string,runs:Run[]):Work{
  const last=runs[runs.length-1],newest=[...runs].reverse(),named=newest.find(r=>r.agentId),changed=new Map<string,Work['changed'][number]>();
- for(const r of runs)if(CHANGES.has(r.tool)&&r.target&&r.status==='passed'&&r.outcome!=='preview')changed.set((r.device??'')+r.target,{path:r.target,tool:r.tool,at:r.started,device:r.device});
+ for(const r of runs)if(CHANGES.has(r.tool)&&r.target&&r.status==='passed'&&r.outcome!=='preview')for(const path of r.paths??[r.target])changed.set((r.device??'')+path,{path,tool:r.tool,at:r.started,device:r.device});
  return {id,client:named?.agentId?appOf(named.agentId):last.client??'Unknown',agent:named?.agentId,folder:newest.find(r=>r.folder)?.folder,runs,started:runs[0].started,ended:Math.max(...runs.map(endOf)),
   failed:runs.filter(isBad).length,running:runs.some(r=>r.status==='running'),computers:[...new Set(runs.flatMap(r=>r.device?[r.device]:[]))],changed:[...changed.values()].reverse(),messages:runs.filter(r=>r.tool==='message_agents').length};
 }

@@ -4,6 +4,7 @@ import {createPatternWatch,ERROR_FIX,PATTERNS,tokens} from './agent-advice.mjs';
 const HOUR=3600_000,STALE_MS=150_000,LARGE_BYTES=40_000,MIN_COMPARE=20;
 const FILE_BYTES=new Set(['transfer_file','upload_file','read_image']); // their size is the file's, not text for the model
 const FAILED_RUN=new Set(['failed','timed_out','lost']);
+const UNNAMED='No known cause was recorded. get_call_trace shows the call; if it keeps failing, report the tool and the time.';
 const percentile=(sorted,p)=>sorted.length?sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))]:null;
 const rate=(n,all)=>all?Math.round(n/all*1000)/10:null;
 const streamOf=row=>row.conn??'client:'+row.client;
@@ -22,21 +23,25 @@ function collector(){
   list:()=>[...found.values()].map(f=>({...f,tools:[...f.tools].slice(0,5),clients:[...f.clients].slice(0,5),examples:f.examples.slice(-3)})),
  };
 }
+/** How a logged call read a command: waited for its end, asked for a page, and whether the command was still running. */
+function reading(row){
+ const asked=name=>row.requestFields?.some(f=>f.name===name)===true;
+ return {waited:asked('until_exit'),paged:asked('offset'),running:row.responseFields?.some(f=>f.name==='exit_code'&&f.type==='null')===true,bytes:row.responseBytes};
+}
 function patterns(rows,findings){
  const watches=new Map();
  for(const row of rows){
   if(row.status==='running')continue;
   const id=streamOf(row),watch=watches.get(id)??createPatternWatch();watches.set(id,watch);
-  const waited=row.requestFields?.some(f=>f.name==='until_exit'||f.name==='offset')===true; // an offset reads the next page of output
-  for(const {id:pattern,calls} of watch({tool:row.tool,at:row.started,key:row.argKey,failed:failed(row),session:row.session,waited}))
+  for(const {id:pattern,calls} of watch({tool:row.tool,at:row.started,key:row.argKey,failed:failed(row),session:row.session,...reading(row)}))
    findings.add(pattern,row,{calls,ms:row.ms??0,bytes:row.responseBytes??0});
  }
 }
 function outcomes(rows,findings,now){
  for(const row of rows){
   if(failed(row)){
-   const code=row.errorType??'unknown';
-   findings.add('error:'+row.tool+':'+code,row,{calls:1,ms:row.ms??0},{title:row.tool+' failed'+(/^[a-z_]+$/.test(code)&&code!=='unknown'?': '+code.replaceAll('_',' '):''),fix:ERROR_FIX[code]??'The failed answer named the reason. Change the call to match it before repeating it.'});
+   const code=row.errorType??'other',named=Object.hasOwn(ERROR_FIX,code);
+   findings.add('error:'+row.tool+':'+code,row,{calls:1,ms:row.ms??0},{title:row.tool+' failed'+(named?': '+code.replaceAll('_',' '):', cause not recorded'),fix:ERROR_FIX[code]??UNNAMED,unnamed:!named});
   }
   if(row.tool==='run_script'&&FAILED_RUN.has(row.outcome))findings.add('failed_scripts',row,{calls:1,ms:row.ms??0});
   if(row.responseBytes>LARGE_BYTES&&!FILE_BYTES.has(row.tool))findings.add('large_answers',row,{bytes:row.responseBytes-LARGE_BYTES});
@@ -90,7 +95,8 @@ export async function startLessons(root,event,env=process.env){
 }
 /** One short paragraph for the start of a session, or nothing when there is nothing worth saying. */
 export function sessionLessons(result){
- const top=result.findings.filter(f=>f.count>=3).slice(0,2);
+ // A failure without a known cause teaches nothing at the start of a session.
+ const top=result.findings.filter(f=>f.count>=3&&!f.unnamed).slice(0,2);
  if(result.summary.calls<5)return UNUSED;
  if(!top.length)return '';
  return `Nexus self-review of the last ${Math.round(result.hours/24)} days for this client (${result.summary.calls} calls, ${result.summary.error_percent}% failed):\n`+

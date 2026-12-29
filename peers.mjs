@@ -2,14 +2,14 @@
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {peersFolder} from './data-folder.mjs';
 import {whenChanged} from './coordination-lock.mjs';
-import {nextOutbound,envelope,validRequestKey,validMessageId,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,deliverHere} from './peer-message-store.mjs';
+import {claimKept,settleKept,nextOutbound,envelope,validRequestKey,validMessageId,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,deliverHere} from './peer-message-store.mjs';
 import { agentName, publicAgents } from './agents.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { join } from 'node:path';
-import { isRelayAddress, maskAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
+import { forgetKept, isRelayAddress, keepAtRelay, keptStatus, maskAddress, peerFetch, relayAddress, setupRelay } from './relay-client.mjs';
 import { candidates, cleanAddresses, routeOf, timeoutFor } from './peer-routes.mjs';
 
 const kinds = ['mail', 'chat'];
@@ -71,7 +71,7 @@ export async function setPeer(root, name, { enabled, allow, outbound }) {
   // allow.tools: the owner's own computers may run our tools remotely unless switched off (jev-use/remote-host.mjs).
   setToolsGrant(peer, allow);
   await save(root, config);
-  if(peer.enabled)wakeOutbound(root,name);
+  if(peer.enabled)wakeOutbound(root,name,Date.now(),{seen:false});
   return clean(peer);
 }
 
@@ -221,7 +221,7 @@ function retryDelay(response,now){
 }
 const transientStatus=s=>s===408||s===429||s>=500;
 function peerErrorType(state,error,httpStatus){
- if(state==='delivered')return undefined;
+ if(state==='delivered'||state==='kept')return undefined;
  const text=String(error??'');
  if(/deadline|timed? ?out/i.test(text)||httpStatus===408)return 'timeout';
  if(/unreachable|network response lost/i.test(text))return 'connection';
@@ -240,7 +240,8 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
  const settle=(state,error,extra={})=>{
   if(state==='failed'&&priorAmbiguous)state='uncertain';
   const receipt=settleOutbound(root,claim,{state,error,now:clock(),random,...extra});
-  span.finish(state==='delivered'?'passed':state==='failed'?'blocked':'error',state==='delivered'?'delivered':state==='failed'?'refused':'transport_error',{httpStatus,errorType:peerErrorType(state,error,httpStatus)});
+  const [status,outcome]={delivered:['passed','delivered'],kept:['passed','queued'],failed:['blocked','refused']}[state]??['error','transport_error'];
+  span.finish(status,outcome,{httpStatus,errorType:peerErrorType(state,error,httpStatus)});
   return receipt;
  };
  if(claim.fleet)return settle('failed','Written by an older Nexus for its agent jobs');
@@ -253,12 +254,16 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
  const signal=url=>AbortSignal.any([deadline,AbortSignal.timeout(timeoutFor(url,routeList.length>1))]);
  const addresses=await ownAddresses(root).catch(()=>[]);
  let lastError='Peer unreachable',retryAfter=0;
+ // The relay, when it could not reach that computer: it can then keep the message until that computer connects.
+ let away;
+ const missed=(url,status)=>{if(isRelayAddress(url)&&(status===undefined||status===503||status===504))away=url;};
  for(const url of routeList){
   if(deadline.aborted)break;
   if(clock()>=claim.expires_at)return settle(claim.mode==='none'?'expired':'uncertain','Message deadline elapsed');
   let probe;
-  try{probe=await peerFetch(url+path,{...base,body:JSON.stringify({deliveryProbe:1,kind}),signal:signal(url)},fetcher);}catch{continue}
+  try{probe=await peerFetch(url+path,{...base,body:JSON.stringify({deliveryProbe:1,kind}),signal:signal(url)},fetcher);}catch{missed(url);continue}
   httpStatus=probe.status;
+  missed(url,httpStatus);
   if([401,403,409].includes(httpStatus))return settle('failed','Peer refused delivery (HTTP '+httpStatus+')');
   const modern=probe.status===200&&(await probe.json().catch(()=>null))?.durableMessages===true;
   const legacy=[400,404].includes(probe.status);
@@ -271,9 +276,10 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
   catch{return settle('failed','Peer grant or pairing changed');}
   let response;
   try{response=await peerFetch(url+path,{...base,body:JSON.stringify({...wire,parentSpanId:span.spanId,addresses}),signal:signal(url)},fetcher);}
-  catch{if(legacy)return settle('uncertain','Legacy delivery response lost');lastError='Network response lost';continue;}
+  catch{if(legacy)return settle('uncertain','Legacy delivery response lost');missed(url);lastError='Network response lost';continue;}
   httpStatus=response.status;
   if(httpStatus!==200){
+   missed(url,httpStatus);
    if(!transientStatus(httpStatus))return settle('failed','Peer refused delivery (HTTP '+httpStatus+')');
    if(legacy)return settle('uncertain','Legacy delivery unconfirmed');
    retryAfter=Math.max(retryAfter,retryDelay(response,clock()));lastError='Transient HTTP '+httpStatus;continue;
@@ -285,17 +291,70 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
    else if(modern)throw Error('Missing durable receipt');
   }catch{return settle('uncertain','Invalid or missing peer receipt');}
   const receipt=settle('delivered',null,{receipt:{confirmation,remoteRecordId,from:await selfName(root)}});
+  await forgetCopy(priorAmbiguous,routeList,messageId,fetcher);
   if(url!==peer.url)await updateRoutes(root,to,{url}).catch(()=>{});
   await maybeCompact(root);
   return receipt;
  }
- return settle('retry',lastError,{retryAfter});
+ const next=await keepForLater(root,claim,{url:away,base,fetcher,clock,lastError});
+ return settle(next.state,next.error,{retryAfter});
+}
+/** The relay may hold a copy from an earlier attempt: delivered, so it can go. */
+async function forgetCopy(tried,routes,messageId,fetcher){
+ const url=tried&&routes.find(isRelayAddress);
+ if(url)await forgetKept(url,messageId,{signal:AbortSignal.timeout(timeoutFor(url,true)),fetcher}).catch(()=>{});
+}
+/** Nobody answered: leave the message at the relay, if it can be left there, or try again later as before. */
+async function keepForLater(root,claim,{url,base,fetcher,clock,lastError}){
+ const retry={state:'retry',error:lastError};
+ if(!url||claim.mode==='legacy')return retry;
+ try{
+  const latest=(await load(root)).peers.find(p=>p.name===claim.peer);checkGrant(latest,claim.wire.kind);if(deliveryKey(latest)!==claim.recipient_key)return retry;
+  // Without addresses: old ones must not replace newer ones when the message arrives late.
+  const outcome=await keepAtRelay(url,{...base,body:JSON.stringify(claim.wire),signal:AbortSignal.timeout(timeoutFor(url,true))},{messageId:claim.message_id,until:claim.expires_at,fetcher});
+  // From here on it may arrive, so it can no longer count as never sent.
+  if(outcome==='kept')return setDeliveryMode(root,claim,'modern',{now:clock()})?{state:'kept',error:null}:retry;
+  return outcome==='full'?{state:'retry',error:'Relay mailbox full'}:retry;
+ }catch{return retry;}
+}
+/** What the receiver's answer to a kept message means. Delivered only with its own receipt for this message. */
+function keptOutcome(claim,answer){
+ if(answer.status!==200)return {state:'failed',error:'Peer refused delivery (HTTP '+answer.status+')'};
+ try{
+  const r=JSON.parse(answer.body);
+  if(r.messageId===claim.message_id&&r.requestKey===claim.request_key&&r.state==='stored'&&typeof r.recordId==='string'&&r.recordId&&r.recordId.length<=128)return {state:'delivered',recordId:r.recordId};
+ }catch{}
+ return {state:'uncertain',error:'Invalid or missing peer receipt'};
+}
+/** Asks the relay what became of a kept message. */
+export async function checkKept(root,claim,{fetcher=fetch,clock=Date.now}={}){
+ const messageId=claim.message_id,to=claim.peer,late=()=>clock()>=claim.expires_at;
+ const settle=(state,error=null,receipt=null)=>settleKept(root,messageId,{state,error,receipt,now:clock()});
+ let peer,url;
+ try{peer=(await load(root)).peers.find(p=>p.name===to);checkGrant(peer,JSON.parse(claim.wire).kind);if(deliveryKey(peer)!==claim.recipient_key)throw Error('Pairing changed');url=candidates(peer).find(isRelayAddress);if(!url)throw Error('No relay');}
+ catch{return settle('uncertain','Peer grant or pairing changed');}
+ const signal=AbortSignal.timeout(timeoutFor(url,true));
+ let found={state:'unknown'};
+ try{found=await keptStatus(url,messageId,{signal,fetcher});}catch{/* the relay or the network is away: ask again later */}
+ if(found.state==='waiting'||found.state==='unknown')return late()?settle('uncertain','Delivery deadline elapsed'):undefined;
+ // The relay no longer has it: send it again as before. The receiver stores a repeated message once.
+ if(found.state==='gone')return late()?settle('uncertain','Delivery deadline elapsed'):settle('queued','Peer unreachable');
+ let result;
+ if(found.state==='refused')result=settle('uncertain','Peer could not open the kept message');
+ else{
+  const outcome=keptOutcome(claim,found);
+  result=outcome.state==='delivered'?settle('delivered',null,{confirmation:'stored',remoteRecordId:outcome.recordId,from:await selfName(root)}):settle(outcome.state,outcome.error);
+ }
+ await forgetKept(url,messageId,{signal,fetcher}).catch(()=>{});
+ return result;
 }
 export async function tickOutbox(root,{fetcher=fetch,clock=Date.now,random=Math.random}={}){
  const claims=claimOutbound(root,{now:clock()});
- return Promise.all(claims.map(c=>deliverClaim(root,c,{fetcher,clock,random})));
+ const sent=Promise.all(claims.map(c=>deliverClaim(root,c,{fetcher,clock,random})));
+ await Promise.all(claimKept(root,{now:clock()}).map(c=>checkKept(root,c,{fetcher,clock})));
+ return sent;
 }
-export async function wakePairedOutbox(root){for(const p of (await load(root)).peers.filter(p=>p.enabled&&p.outbound))wakeOutbound(root,p.name);}
+export async function wakePairedOutbox(root){for(const p of (await load(root)).peers.filter(p=>p.enabled&&p.outbound))wakeOutbound(root,p.name,Date.now(),{seen:false});}
 export function startOutbox(root,{log=()=>{}}={}){
  return whenChanged(async()=>{await tickOutbox(root);return nextOutbound(root)},{folders:[peersFolder(root)],ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
 }
@@ -357,7 +416,9 @@ export async function receive(root, authorization, payload, onMessage, {onReceip
   if(payload.messageId!==undefined&&!validMessage(payload.messageId)||payload.requestKey!==undefined&&!validRequestKey(payload.requestKey)||payload.messageVersion!==undefined&&payload.messageVersion!==1||payload.messageVersion===1&&(!payload.senderDeviceId||!payload.messageId||!payload.requestKey))return 400;
   const messageId=payload.messageId??randomBytes(16).toString('hex'),requestKey=payload.requestKey??messageId;
   const identity={peerKey:pairingKey(peer),messageId,requestKey,remoteId:payload.senderDeviceId,payload:envelope({...payload,fromAgent:undefined,inReplyTo:undefined,by:undefined,...meta})};
-  try{const prior=lookupInbound(root,identity);if(prior){wakeOutbound(root,peer.name);onReceipt?.(prior);return 200;}}catch(e){if(e.code==='MESSAGE_CONFLICT')return 409;throw e;}
+  // A live delivery carries the sender's addresses. One the relay kept does not: its sender may well be off by now.
+  const heard=()=>wakeOutbound(root,peer.name,Date.now(),{seen:payload.addresses!==undefined});
+  try{const prior=lookupInbound(root,identity);if(prior){heard();onReceipt?.(prior);return 200;}}catch(e){if(e.code==='MESSAGE_CONFLICT')return 409;throw e;}
   const advertised = cleanAddresses(payload.addresses);
   await updateRoutes(root, peer.name, { addresses: advertised });
   // Only a paired, token-checked peer gets here. Without a mailbox of our own it could not reach us over the internet.
@@ -368,7 +429,7 @@ export async function receive(root, authorization, payload, onMessage, {onReceip
   let accepted;try{accepted=acceptInbound(root,{...identity,message,recordEvent});}catch(error){span.finish('error','storage_error');if(error.code==='MESSAGE_CONFLICT')return 409;throw error;}
   span.finish('passed','received',{httpStatus:200});
   onReceipt?.(accepted.receipt);
-  wakeOutbound(root,peer.name);
+  heard();
   if(accepted.created){await maybeCompact(root);await onMessage?.(accepted.message);}
   return 200;
 }

@@ -18,7 +18,7 @@ async function* walk(folder:string):AsyncGenerator<string> {
 }
 // A separate context gives the caller's pattern a time limit; a bad one would otherwise stop the whole server.
 const REPLACE=new Script('(()=>{const re=new RegExp(pattern,flags);let count=0,first=-1;for(const m of text.matchAll(re)){if(!count++)first=m.index;}return JSON.stringify({count,first,text:count?text.replace(re,to):""});})()');
-function replacer(o:ReplaceOptions) {
+export function replacer(o:ReplaceOptions) {
   const pattern=o.regex?o.old_text:o.old_text.replace(/\r\n/g,'\n').replace(/[\\^$.*+?()[\]{}|]/g,'\\$&');
   const flags='gm'+(o.ignore_case?'i':'');
   new RegExp(pattern,flags); // Reports a wrong pattern before any file is read.

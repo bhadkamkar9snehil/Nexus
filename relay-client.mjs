@@ -11,9 +11,12 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 
 const folder = (root) => peersFolder(root);
 const ADDRESS = /^(https?:\/\/[^\s#]+?\/box\/[0-9a-f]{64})\/k\/([\w-]{43})$/;
+const MESSAGE = '/peer/message';
 const TOOLS = '/peer/tools';
-const PATHS = new Set(['/peer/message', '/peer/pair','/peer/agents', TOOLS]);
+const PATHS = new Set([MESSAGE, '/peer/pair','/peer/agents', TOOLS]);
 const FRESH_MS = 5 * 60_000;
+/** The longest the relay keeps a message for a computer that is off; the sender's outbox gives up after the same time. */
+const KEEP_MS = 7 * 24 * 60 * 60_000;
 const STARTED = Date.now();
 /** Tells this process's own receiver that a tools request came sealed through the relay. New in every process, never sent out. */
 export const relayProof = randomBytes(32).toString('hex');
@@ -72,21 +75,89 @@ export async function peerFetch(url, init, fetcher = fetch) {
   return new Response(reply.body || null, { status: reply.status });
 }
 
-/** Turns one sealed request into a call on this computer's own receiver and seals the answer. */
-export async function handleEnvelope(key, sealed, { port, seen = new Map(), fetcher = fetch }) {
-  const request = open(key, 'request', sealed);
-  const now = Date.now();
+// Kept messages: the relay holds a sealed message until its receiver connects. The ticket names it at the relay and the
+// nonce ties the answer to it; both come from the key and the message id, so a sender needs to store nothing more.
+const derived = (key, label, messageId) => createHash('sha256').update(`nexus-kept-${label}|${key}|${messageId}`).digest('hex');
+/** `url` is a relay address. Returns the address of one kept message, its key and the nonce of its answer. */
+function keptPlace(url, messageId) {
+  const [, box, key] = ADDRESS.exec(url);
+  return { url: `${box}/keep/${derived(key, 'ticket', messageId)}`, key, nonce: derived(key, 'nonce', messageId).slice(0, 32) };
+}
+
+/** Leaves a message at the relay. 'kept', 'full', or 'unavailable' (an older relay, or a receiver that cannot take kept messages). */
+export async function keepAtRelay(url, init, { messageId, until, fetcher = fetch }) {
+  const place = keptPlace(url, messageId);
+  // Its own label, so that an ordinary envelope can never be handed over as a kept one, nor the other way round.
+  const sealed = seal(place.key, 'kept', { path: MESSAGE, nonce: place.nonce, at: Date.now(), until, authorization: init.headers?.Authorization, body: init.body });
+  const response = await fetcher(place.url, { method: 'POST', signal: init.signal, headers: { 'Content-Type': 'text/plain', 'X-Nexus-Until': String(until) }, body: sealed });
+  if (response.status === 202) return 'kept';
+  return response.status === 507 ? 'full' : 'unavailable';
+}
+
+const KEPT_STATES = { 202: 'waiting', 404: 'gone', 409: 'gone', 410: 'refused' };
+/** What became of a kept message: waiting, done (with the receiver's own answer), gone, refused or unknown. */
+export async function keptStatus(url, messageId, { signal, fetcher = fetch } = {}) {
+  const place = keptPlace(url, messageId);
+  const response = await fetcher(place.url, { method: 'GET', signal });
+  if (response.status !== 200) return { state: KEPT_STATES[response.status] ?? 'unknown' };
+  const reply = open(place.key, 'response:' + place.nonce, await response.text());
+  return { state: 'done', status: reply.status, body: reply.body };
+}
+
+export async function forgetKept(url, messageId, { signal, fetcher = fetch } = {}) {
+  await fetcher(keptPlace(url, messageId).url, { method: 'DELETE', signal });
+}
+
+const refused = () => Object.assign(new Error('refused envelope'), { refused: true });
+function openRequest(key, label, sealed) {
+  try { return open(key, label, sealed); } catch { throw refused(); }
+}
+
+/** Only a message with its own identity may arrive late: the mailbox stores such a message once, also after a restart. */
+function checkKept(request, now) {
+  let message;
+  try { message = JSON.parse(request.body); } catch { throw refused(); }
+  const identified = message?.messageVersion === 1 && message.deliveryProbe === undefined && message.messageId && message.requestKey && message.senderDeviceId;
+  const inTime = request.at <= now + FRESH_MS && now <= request.until + FRESH_MS && request.until - request.at <= KEEP_MS + FRESH_MS;
+  if (request.path !== MESSAGE || !identified || !inTime) throw refused();
+}
+
+/** A live request is fresh and used once. The list of used requests is new in every process. */
+function checkLive(request, now, seen) {
   for (const [nonce, at] of seen) if (now - at > 2 * FRESH_MS) seen.delete(nonce);
-  if (!PATHS.has(request.path) || Math.abs(now - request.at) > FRESH_MS || seen.has(request.nonce)) throw new Error('refused envelope');
+  if (!PATHS.has(request.path) || Math.abs(now - request.at) > FRESH_MS || seen.has(request.nonce)) throw refused();
   seen.set(request.nonce, now);
-  // The list of used requests is new in every process, so one from before the start could be a replay that runs a command again.
+  // One from before the start could be a replay that runs a command again.
+  if (request.path === TOOLS && request.at < STARTED) throw new Error('refused a tools request from before this start');
+}
+
+async function callReceiver(key, request, { port, fetcher }) {
   const tools = request.path === TOOLS;
-  if (tools && request.at < STARTED) throw new Error('refused a tools request from before this start');
   const response = await fetcher(`http://127.0.0.1:${port}${request.path}`, {
     method: 'POST', signal: AbortSignal.timeout(tools ? 28_000 : 7000), body: request.body,
     headers: { 'Content-Type': 'application/json', ...(request.authorization ? { Authorization: request.authorization } : {}), ...(tools ? { 'X-Nexus-Relay': relayProof } : {}) },
   });
-  return seal(key, 'response:' + request.nonce, { status: response.status, body: await response.text() }, tools);
+  return { status: response.status, sealed: seal(key, 'response:' + request.nonce, { status: response.status, body: await response.text() }, tools) };
+}
+
+/** Turns one sealed request into a call on this computer's own receiver and seals the answer. */
+export async function handleEnvelope(key, sealed, { port, seen = new Map(), fetcher = fetch }) {
+  const request = openRequest(key, 'request', sealed);
+  checkLive(request, Date.now(), seen);
+  return (await callReceiver(key, request, { port, fetcher })).sealed;
+}
+
+/** Takes one kept message and says what the relay may do with it. Without an answer the relay keeps it and offers it again. */
+export async function handleKept(key, ticket, sealed, { port, fetcher = fetch }) {
+  try {
+    const request = openRequest(key, 'kept', sealed);
+    checkKept(request, Date.now());
+    const answer = await callReceiver(key, request, { port, fetcher });
+    const later = answer.status === 408 || answer.status === 429 || answer.status >= 500;
+    return later ? { kept: ticket, later: true } : { kept: ticket, reply: answer.sealed };
+  } catch (error) {
+    return error.refused ? { kept: ticket, refused: true } : { kept: ticket, later: true };
+  }
 }
 
 /** Keeps this computer's mailbox connected. Re-reads relay.json on every connect, so setup needs no restart. */
@@ -97,7 +168,8 @@ export function startRelay(root, { port, log = () => {}, onConnected = () => {} 
   async function connect() {
     const config = await loadRelay(root);
     if (!config) { delay = 30_000; return again(); }
-    socket = new WebSocket(boxOf(config).replace(/^http/, 'ws') + '/connect', ['nexus', config.secret]);
+    // keep=1: this computer takes messages the relay kept while it was off. An older relay ignores it.
+    socket = new WebSocket(boxOf(config).replace(/^http/, 'ws') + '/connect?keep=1', ['nexus', config.secret]);
     let answered = Date.now();
     socket.onopen = () => {
       delay = 2000; log('Internet relay connected.');Promise.resolve().then(onConnected).catch(()=>{});
@@ -107,8 +179,9 @@ export function startRelay(root, { port, log = () => {}, onConnected = () => {} 
       answered = Date.now();
       if (data === 'pong') return;
       try {
-        const { id, sealed } = JSON.parse(data);
-        socket.send(JSON.stringify({ id, sealed: await handleEnvelope(config.key, sealed, { port, seen }) }));
+        const { id, sealed, kept } = JSON.parse(data);
+        const answer = kept ? await handleKept(config.key, kept, sealed, { port }) : { id, sealed: await handleEnvelope(config.key, sealed, { port, seen }) };
+        socket.send(JSON.stringify(answer));
       } catch (error) { log('Internet relay: ' + error.message); }
     };
     socket.onclose = again;

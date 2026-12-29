@@ -97,7 +97,7 @@ test('change_files writes all or nothing, keeps line ends, and can be undone', a
   const root=await folder(t),allowedRoots=[root],store=join(root,'store'),a=join(root,'a.txt'),b=join(root,'b.txt'),c=join(root,'new','c.txt');
   await writeFile(a,'one\r\ntwo\r\n');await writeFile(b,'x x');
   const both=[{path:a,old_text:'one\ntwo',new_text:'1\n2'},{path:a,old_text:'2',new_text:'3'},{path:c,content:'fresh'}];
-  await assert.rejects(changeFiles({allowedRoots,store,edits:[...both,{path:b,old_text:'x',new_text:'y'}]}),/Edit 4 .*found 2 times, expected 1; nothing/);
+  await assert.rejects(changeFiles({allowedRoots,store,edits:[...both,{path:b,old_text:'x',new_text:'y'}]}),/Edit 4 .*found 2 times, expected 1/);
   assert.equal(await readFile(a,'utf8'),'one\r\ntwo\r\n');
   const done=await changeFiles({allowedRoots,store,edits:both}) as any;
   assert.equal(await readFile(a,'utf8'),'1\r\n3\r\n');

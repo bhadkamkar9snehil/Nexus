@@ -28,6 +28,7 @@ export function deliveryLabel(m:Msg){
  if(m.deliveryState==='stored'||m.deliveryState==='delivered'&&m.confirmation==='stored')return 'Stored';
  if(m.deliveryState==='legacy-http'||m.deliveryState==='delivered'&&m.confirmation==='legacy-http')return 'HTTP accepted';
  if(m.deliveryState==='pending')return 'Delivery unconfirmed';
+ if(m.deliveryState==='kept')return 'Kept by the relay';
  return stateLabel(m.deliveryState??'');
 }
 export function MessageActions({m,saved,toggle}:{m:Msg;saved:boolean;toggle:()=>void}){

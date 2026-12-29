@@ -40,7 +40,7 @@ import { OUTPUTS, structured } from './tool-outputs.js';
 import { clientCapabilities } from './client-capabilities.js';
 import { createApprovals } from './approvals.js';
 import { attachApps, showsApps, viewOf } from './apps-extension.js';
-import { callStatus, errorCode, runOutcome } from './call-outcome.js';
+import { answerCode, callStatus, changedPaths, errorCode, resultCode, runOutcome } from './call-outcome.js';
 import { createCoreRegistry } from './tool-handlers/index.js';
 
 const root = join(import.meta.dirname, '..');
@@ -224,7 +224,7 @@ async function formatToolResult(name:string,output:string,metrics:any,id:string,
 const { version } = await currentVersion(root, { readText: async path => readFileSync(path, 'utf8') });
 
 // Claude Code hides MCP tools behind a search by default. These few stay visible, because an agent that never sees them never uses them.
-const ALWAYS_VISIBLE = new Set(['run_script', 'read_process_output', 'find_files', 'read_document', 'message_agents', 'list_devices', 'playwright']);
+const ALWAYS_VISIBLE = new Set(['run_script', 'read_process_output', 'find_files', 'read_document', 'message_agents', 'list_devices', 'playwright', 'change_files', 'wait_for', 'run_long_task', 'transfer_file', 'run_sql', 'query_data']);
 // Some clients show only the first 200 characters, so the most useful habit comes first.
 const NEXUS_INSTRUCTIONS = `These tools work on this whole computer and on the owner's other ones: add device to any call (names from list_devices; paths and commands are then for that computer). Looking for a file? find_files searches every folder in under a second; use it before ${mac ? 'mdfind or find' : 'dir or Get-ChildItem'}. ` +
   'Also use: run_script to run code in one call; run_long_task for builds and tests that must outlive this session; read_document for Word, Excel and PDF; read_text_in_image for text in screenshots; search_files_by_meaning when you do not know the exact words, search_file_contents when you do; playwright to use and test websites, read_web_page to read one; operate_app for desktop apps; message_agents to talk to other AI agents here or on other computers; transfer_file to copy files between computers; tailscale_network for the network, phones included; the visual_ tools to check, compare, search and watch screenshots; the judge_ tools and rank_results to have a small model read many items for you. ' +
@@ -236,9 +236,9 @@ function callWatch() {
   return {
     id,
     key: (tool: string, args: unknown) => createHmac('sha256', salt).update(tool + JSON.stringify(args ?? {})).digest('hex').slice(0, 12),
-    /** The tip this finished call earns, as extra answer text: none or one. An offset reads the next page of output, so it is not polling. */
-    tips(call: { tool: string; at: number; key: string; failed: boolean; session?: string }, args: Record<string, unknown> = {}) {
-      const pattern = watch({ ...call, waited: args.until_exit === true || args.offset !== undefined }).find(found => !told.has(found.id))?.id;
+    /** The tip this finished call earns, as extra answer text: none or one. An offset that brings new text is paging, not polling. */
+    tips(call: { tool: string; at: number; key: string; failed: boolean; session?: string; running?: boolean; bytes?: number }, args: Record<string, unknown> = {}) {
+      const pattern = watch({ ...call, waited: args.until_exit === true, paged: args.offset !== undefined }).find(found => !told.has(found.id))?.id;
       if (!pattern) return [];
       told.add(pattern);
       return [{ type: 'text' as const, text: `Nexus tip: ${PATTERNS[pattern].title.toLowerCase()}. ${PATTERNS[pattern].fix}` }];
@@ -255,7 +255,8 @@ async function otherComputer(params: { name: string; arguments?: Record<string, 
   const { device, ...args } = params.arguments;
   const started = Date.now(), run = { id: randomUUID(), tool: params.name, source: 'mcp', started, device: String(device).slice(0, 63), ...caller(args), ...record };
   const answer = await callDevice(root, device, params.name, args).catch(error => { appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: 'error', errorType: errorCode(error) }); throw error; });
-  if (answer) appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: (answer as { isError?: boolean }).isError ? 'error' : 'passed' });
+  const failed = (answer as { isError?: boolean } | undefined)?.isError === true;
+  if (answer) appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: failed ? 'error' : 'passed', errorType: failed ? resultCode(answer) : undefined });
   else params.arguments = args;
   return answer;
 }
@@ -372,8 +373,8 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     const jevModel=answeringModel(metrics);
     // Only bounded non-content visual telemetry. No image, prompt, label, path or criteria values.
     const visual = params.name.startsWith('visual_') ? { model: jevModel, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
-    record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['transfer_file','upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['transfer_file','upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, jevModel, visual, ...usageMetrics(decisions) });
-    const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id},params.arguments);
+    record({ status, paths: changedPaths(params.name, metrics), outcome: runOutcome(metrics), errorType: status === 'error' ? answerCode(metrics) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['transfer_file','upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['transfer_file','upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, jevModel, visual, ...usageMetrics(decisions) });
+    const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id,running:metrics.exit_code===null,bytes:Buffer.byteLength(output)},params.arguments);
     tips.push(...mailTip(params.name));
     if(fileResult)return fileResult as any;
     const result=await formatToolResult(params.name,output,metrics,id,envelope,params._meta);

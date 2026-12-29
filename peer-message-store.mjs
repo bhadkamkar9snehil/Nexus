@@ -136,7 +136,7 @@ export function reserveOutbound(root,{to,recipientKey,deliveryKey=recipientKey,p
   const prior=findIdentity(db,'out','self',null,key,contentHash,{keyOnly:true});
   if(prior){return {...prior,wire:prior.wire?JSON.parse(prior.wire):null,receipt:prior.receipt?JSON.parse(prior.receipt):null}}
   const bytes=Buffer.byteLength(JSON.stringify(payload));
-  const cap=db.prepare("SELECT count(*) AS n,coalesce(sum(bytes),0) AS bytes FROM outbox WHERE peer=? AND state IN ('queued','sending')").get(to);
+  const cap=db.prepare("SELECT count(*) AS n,coalesce(sum(bytes),0) AS bytes FROM outbox WHERE peer=? AND state IN "+OUTBOX_PENDING).get(to);
   if(cap.n>=500||cap.bytes+bytes>16*1024*1024)throw Error('Peer outbox full');
   const expires=now+7*86400000;
   const messageId=randomBytes(16).toString('hex'),deviceId=db.prepare("SELECT value FROM metadata WHERE key='device_id'").get().value;
@@ -186,13 +186,13 @@ export function readFlags(root,ids){return use(root,db=>transaction(db,()=>{
  for(const id of ids){if(q.run(id).changes)continue;const rows=db.prepare("SELECT record_id FROM message_identities WHERE box='in' AND message_id=? LIMIT 2").all(id);if(rows.length===1)q.run(rows[0].record_id);}
 }))}
 export function pruneMessages(root,cutoff){return use(root,db=>transaction(db,()=>{
- const r=cutoff?db.prepare("DELETE FROM messages WHERE at<? AND NOT EXISTS(SELECT 1 FROM message_identities i WHERE i.record_id=messages.id AND i.state IN ('pending','queued','sending','uncertain'))").run(cutoff):{changes:0};
+ const r=cutoff?db.prepare("DELETE FROM messages WHERE at<? AND NOT EXISTS(SELECT 1 FROM message_identities i WHERE i.record_id=messages.id AND i.state IN ('pending','queued','sending','kept','uncertain'))").run(cutoff):{changes:0};
  return {pruned:Number(r.changes),remaining:db.prepare('SELECT count(*) AS n FROM messages').get().n};
 }))}
 // Operator-only export to a new file. Stop writers before downgrade; never overwrite source history.
 export function exportLegacyMailbox(root,destination){
  return use(root,db=>transaction(db,()=>{
-  if(db.prepare("SELECT 1 FROM message_identities WHERE box='out' AND state IN ('pending','queued','sending','uncertain') LIMIT 1").get())throw Error('Reconcile pending deliveries before legacy export');
+  if(db.prepare("SELECT 1 FROM message_identities WHERE box='out' AND state IN ('pending','queued','sending','kept','uncertain') LIMIT 1").get())throw Error('Reconcile pending deliveries before legacy export');
   const rows=db.prepare('SELECT record,read FROM messages ORDER BY seq').all();
   const lines=rows.flatMap(r=>{const m=JSON.parse(r.record);return r.read?[r.record,JSON.stringify({read:m.id})]:[r.record]});
   writeFileSync(destination,lines.length?lines.join('\n')+'\n':'',{flag:'wx',mode:0o600});
@@ -314,7 +314,9 @@ export function exportLegacyAuxiliary(root,destination){
  return {sessions:sessions.length,cursors:Object.keys(cursors).length};
 }
 
+// Active holds back the messages behind it. A kept one does not: the relay has it and hands it over in order.
 const OUTBOX_ACTIVE="('queued','sending')";
+const OUTBOX_PENDING="('queued','sending','kept')";
 const outboxRow=(db,id)=>db.prepare("SELECT o.*,i.request_key,i.wire,i.receipt FROM outbox o JOIN message_identities i ON i.message_id=o.message_id AND i.box='out' AND i.owner='self' WHERE o.message_id=?").get(id);
 const deliveryView=r=>r?{id:r.message_id,messageId:r.message_id,requestKey:r.request_key,peer:r.peer,state:r.state,delivered:r.state==='delivered',attempts:r.attempts,createdAt:r.created_at,lastAttemptAt:r.last_attempt,nextAttemptAt:r.state==='queued'?r.next_attempt:null,expiresAt:r.expires_at,lastError:r.error,acknowledgedAt:r.acknowledged_at,...(r.receipt?JSON.parse(r.receipt):{})}:null;
 function deliveryEvent(db,r,state,error=null){
@@ -371,7 +373,23 @@ export function settleOutbound(root,claim,{state,error=null,receipt=null,retryAf
     return transition(db,r,'queued',{now,error,next:Math.min(r.expires_at,now+delay)});
    }
   }
-  return transition(db,r,state,{now,error,receipt,clear:['delivered','cancelled','expired'].includes(state)});
+  // The relay was just told; it is asked about the message 30 seconds later at the earliest.
+  return transition(db,r,state,{now,error,receipt,next:state==='kept'?now+30000:now,clear:['delivered','cancelled','expired'].includes(state)});
+ }));
+}
+/** Kept messages whose relay should be asked again. Asking less often the longer it takes: between 30 seconds and an hour. */
+export function claimKept(root,{now=Date.now()}={}){
+ return use(root,db=>transaction(db,()=>{
+  const rows=db.prepare("SELECT message_id,last_attempt FROM outbox WHERE state='kept' AND (next_attempt<=? OR next_attempt>?) ORDER BY seq LIMIT 8").all(now,now+3600000);
+  const later=db.prepare('UPDATE outbox SET next_attempt=? WHERE message_id=?');
+  return rows.map(r=>{later.run(now+Math.min(3600000,Math.max(30000,now-r.last_attempt)),r.message_id);return outboxRow(db,r.message_id)});
+ }));
+}
+export function settleKept(root,id,{state,error=null,receipt=null,now=Date.now()}){
+ return use(root,db=>transaction(db,()=>{
+  const r=outboxRow(db,id);
+  if(r?.state!=='kept')return deliveryView(r);
+  return transition(db,r,state,{now,error,receipt,clear:['delivered','expired'].includes(state)});
  }));
 }
 export function outboundStatus(root,id){
@@ -389,7 +407,7 @@ export function outboxStatus(root,{peer,limit=100,beforeSeq}={}){
   const n=Math.max(1,Math.min(200,Math.trunc(Number(limit))||100)),args=[];const filters=[];if(peer){filters.push('peer=?');args.push(peer)}if(beforeSeq){filters.push('seq<?');args.push(beforeSeq)}
   const rows=db.prepare('SELECT message_id,seq FROM outbox '+(filters.length?'WHERE '+filters.join(' AND ')+' ':'')+'ORDER BY seq DESC LIMIT ?').all(...args,n+1);const page=rows.slice(0,n);
   const old=db.prepare("SELECT message_id FROM message_identities WHERE box='out' AND owner='self' AND state='uncertain' AND NOT EXISTS(SELECT 1 FROM outbox o WHERE o.message_id=message_identities.message_id) LIMIT 100").all();
-  const queues=db.prepare("SELECT peer,count(*) AS depth,min(created_at) AS oldestAt,min(next_attempt) AS nextAttemptAt,sum(bytes) AS bytes FROM outbox WHERE state IN "+OUTBOX_ACTIVE+" GROUP BY peer ORDER BY peer").all();
+  const queues=db.prepare("SELECT peer,count(*) AS depth,min(created_at) AS oldestAt,min(next_attempt) AS nextAttemptAt,sum(bytes) AS bytes FROM outbox WHERE state IN "+OUTBOX_PENDING+" GROUP BY peer ORDER BY peer").all();
   return {queues:peer?queues.filter(q=>q.peer===peer):queues,nextBefore:rows.length>n?page.at(-1).seq:null,messages:[...page.map(r=>deliveryView(outboxRow(db,r.message_id))),...(!peer&&!beforeSeq?old.map(r=>({id:r.message_id,messageId:r.message_id,state:'uncertain',delivered:false,lastError:'Pre-upgrade delivery was not confirmed'})):[])]};
  });
 }
@@ -397,7 +415,7 @@ export function retryOutbound(root,id,{now=Date.now()}={}){
  return use(root,db=>transaction(db,()=>{
   const r=outboxRow(db,id);
   if(!r||r.state!=='failed'||r.expires_at<=now||!r.wire)throw Error('Only a failed, unexpired message can be retried');
-  const cap=db.prepare("SELECT count(*) AS n,coalesce(sum(bytes),0) AS bytes FROM outbox WHERE peer=? AND state IN ('queued','sending')").get(r.peer);
+  const cap=db.prepare("SELECT count(*) AS n,coalesce(sum(bytes),0) AS bytes FROM outbox WHERE peer=? AND state IN "+OUTBOX_PENDING).get(r.peer);
   if(cap.n>=500||cap.bytes+r.bytes>16*1024*1024)throw Error('Peer outbox full');
   db.prepare("UPDATE outbox SET attempts=0,mode='none' WHERE message_id=?").run(id);
   return transition(db,{...r,attempts:0},'queued',{now});
@@ -412,13 +430,18 @@ export function cancelOutbound(root,id,{now=Date.now()}={}){
 }
 /** Milliseconds until a message has to be sent again or an interrupted delivery is recovered. A message behind another one waits for that one. */
 export function nextOutbound(root,now=Date.now()){
- const at=use(root,db=>db.prepare("SELECT min(CASE state WHEN 'sending' THEN lease_until ELSE min(next_attempt,expires_at) END) AS at FROM outbox o WHERE state IN "+OUTBOX_ACTIVE+" AND NOT EXISTS(SELECT 1 FROM outbox p WHERE p.peer=o.peer AND p.state IN "+OUTBOX_ACTIVE+" AND p.seq<o.seq)").get().at);
+ const at=use(root,db=>db.prepare("SELECT min(at) AS at FROM (SELECT CASE state WHEN 'sending' THEN lease_until ELSE min(next_attempt,expires_at) END AS at FROM outbox o WHERE state IN "+OUTBOX_ACTIVE+" AND NOT EXISTS(SELECT 1 FROM outbox p WHERE p.peer=o.peer AND p.state IN "+OUTBOX_ACTIVE+" AND p.seq<o.seq) UNION ALL SELECT next_attempt FROM outbox WHERE state='kept')").get().at);
  return at===null?undefined:Math.max(0,at-now);
 }
 /** Whether a message still waits for its computer to come back. */
 export function outboundWaiting(root){return use(root,db=>Boolean(db.prepare("SELECT 1 FROM outbox WHERE state='queued' LIMIT 1").get()))}
-export function wakeOutbound(root,peer,now=Date.now()){
- return use(root,db=>db.prepare("UPDATE outbox SET next_attempt=? WHERE peer=? AND state='queued' AND next_attempt>? AND (error IS NULL OR error IN ('Peer unreachable','Network response lost','Recovered interrupted delivery'))").run(now,peer,now).changes);
+/** `seen`: that computer showed it is there, so a message the relay keeps for it is sent the ordinary way again, which also
+ * covers a computer whose relay connection is broken. Otherwise the relay is just asked about it now. */
+export function wakeOutbound(root,peer,now=Date.now(),{seen=true}={}){
+ return use(root,db=>transaction(db,()=>{
+  if(seen)for(const r of db.prepare("SELECT * FROM outbox WHERE peer=? AND state='kept'").all(peer))transition(db,r,'queued',{now,error:'Peer unreachable'});
+  return db.prepare("UPDATE outbox SET next_attempt=? WHERE peer=? AND next_attempt>? AND (state='kept' OR state='queued' AND (error IS NULL OR error IN ('Peer unreachable','Network response lost','Recovered interrupted delivery','Relay mailbox full')))").run(now,peer,now).changes;
+ }));
 }
 
 // Agents connected to this Nexus, and the messages that are for them. Reading marks a message for every agent; the owner's own unread

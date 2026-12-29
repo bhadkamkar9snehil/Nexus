@@ -36,7 +36,7 @@ const eventTypes = {
     match: (a: { kind?: string; from?: string; to?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.from || d.from === a.from) && (!a.to || !d.to || d.to === a.to || d.to === appOf(a.to)),
   },
   'peer.delivery': {
-    description:'Durable local outbound delivery transition. Delivered means stored on the other computer.',
+    description:'Durable local outbound delivery transition. Kept means the relay holds it for a computer that is off; delivered means stored on the other computer.',
     input:z.object({peer:z.string().max(40).optional(),messageId:z.string().max(32).optional()}).strict(),
     inputSchema:{type:'object',properties:{peer:{type:'string'},messageId:{type:'string'}},additionalProperties:false},
     payloadSchema:{type:'object',properties:{messageId:{type:'string'},peer:{type:'string'},state:{type:'string'},attempts:{type:'integer'},error:{type:['string','null']}},required:['messageId','peer','state','attempts']},

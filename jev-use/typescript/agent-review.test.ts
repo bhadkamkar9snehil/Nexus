@@ -22,6 +22,26 @@ test('patterns name wasteful sequences and leave normal ones alone',()=>{
   assert.deepEqual(ids([{tool:'read_file',key:'a'},{tool:'edit_file',key:'b'},{tool:'read_file',key:'a'}]),[],'a change in between makes the same read useful');
   assert.deepEqual(ids([{tool:'network_probe',key:'a'},{tool:'network_probe',key:'a'}]),[],'live state may be asked twice');
 });
+test('reads of a running command that bring nothing new are polling, also with an offset; paging is not',()=>{
+  const read=(more:object)=>({tool:'read_process_output',session:'s',paged:true,running:true,key:'a',bytes:300,...more});
+  assert.deepEqual(ids([1,2,3,4].map(()=>read({}))),['polling'],'the same question, the same size, still running');
+  assert.deepEqual(ids([1,2,3,4,5].map(i=>read({key:'page'+i}))),[],'each call asks for another page');
+  assert.deepEqual(ids([1,2,3,4,5].map(i=>read({bytes:300+i}))),[],'the same question with new text each time');
+  assert.deepEqual(ids([1,2,3,4,5].map(()=>read({running:false}))),[],'the command has ended');
+  assert.deepEqual(ids([1,2,3,4,5].map(()=>read({waited:true}))),[],'each call waited');
+  // From the run log: the fields say whether the command still ran.
+  const logged=(offset:number,exit:string)=>row('read_process_output',NOW-HOUR+offset,{session:'s',argKey:'same',requestFields:[{name:'session_id'},{name:'offset'}],responseFields:[{name:'exit_code',type:exit}]});
+  assert.deepEqual(review([1,2,3,4,5].map(i=>logged(i,'null')),{now:NOW}).findings.map((f:any)=>f.id),['polling']);
+  assert.deepEqual(review([1,2,3,4,5].map(i=>logged(i,'number')),{now:NOW}).findings,[]);
+});
+test('a failure without a recorded cause is not a lesson at the start of a session',()=>{
+  const failures=(errorType:string)=>review([1,2,3,4,5,6].map(i=>row('find_files',NOW-HOUR+i,{status:'error',errorType})),{now:NOW});
+  assert.match(sessionLessons(failures('program_failed')),/find_files failed: program failed \(6 times\)\. The program it ran/);
+  for(const old of ['other','Error']){
+    assert.equal(sessionLessons(failures(old)),'');
+    assert.match(failures(old).findings[0].title,/cause not recorded/);
+  }
+});
 test('an error message gets a fix only when it has none',()=>{
   assert.match(withFix('Error: gone','not_found'),/\nFix: Look it up/);
   assert.equal(withFix('Error: use find_files','not_found'),'Error: use find_files');
