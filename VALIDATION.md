@@ -21,6 +21,7 @@ Checked on a Mac with Apple silicon and macOS 27.3. No Windows installation was 
 - With the window closed, the app used 0 % processor time, and app and service together 130 MB.
 - Labels, structured answers, approvals and the MCP Apps view were tested through a real `shared_jev` process with a 2026-07-28 client and a 2025-era client: declining left the process running, approving ended it. The view was drawn in a sandboxed frame that plays the client, in light and dark and at 340 and 640 pixels.
 - Safari: `safaridriver --mcp` was started through Nexus and stopped with the connection. Its answer that remote automation is off arrives with the steps to turn it on. The page actions were tested against a stand-in server only, because that setting belongs to the user.
+- Idle use, found after 1.48.0: a Windows computer on 1.47.1 asked about 248 stored messages every 30 seconds, wrote every answer to its database although nothing had changed, and each write woke all nine Nexus processes there. One of them used about 40% of a core and seven about 28% each. From 1.48.1 an answer without news is not written, changes that keep coming wake a service at most five times in five seconds, and a computer that is asked keeps one connection for the whole batch (158 ms to 16 ms of processor time for 231 questions). Six watching processes on a Mac went from 97 to 9 runs each in 13 seconds.
 - Not tested: VoiceOver, pairing two computers from the Mac window, and approvals or views inside a particular chat app.
 
 ## Terminal retention for issue #90

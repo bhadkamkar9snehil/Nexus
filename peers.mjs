@@ -2,7 +2,7 @@
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {peersFolder} from './data-folder.mjs';
 import {whenChanged} from './coordination-lock.mjs';
-import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,authenticatedPrincipal,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
+import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -230,8 +230,7 @@ function checkGrant(peer,kind,fleet){
 }
 export async function peerProcessingReceipt(root,authorization,payload){
  const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
- const principal=authenticatedPrincipal(root,pairingKey(p));if(!principal)return {status:404};
- const result=receiptForPeer(root,{principal,recordId:payload.recordId,messageId:payload.messageId});
+ const result=receiptForPeer(root,{peerKey:pairingKey(p),recordId:payload.recordId,messageId:payload.messageId});
  if(!result)return {status:404};if(!p.allow?.[result.kind])return {status:403};return {status:200,json:result};
 }
 export async function deliveryCapability(root,authorization,payload,fleet){

@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import { statSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { whenChanged } from '../../coordination-lock.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addPeer, listPeers, markRead, readMailbox, receive, sendMessage, setPeer } from '../../peers.mjs';
+import { addPeer, listPeers, markRead, peerProcessingReceipt, readMailbox, receive, sendMessage, setPeer } from '../../peers.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
-import { advanceClaim, claimMessage, consumerConfig, consumptionView, dueReceipts } from '../../peer-message-store.mjs';
+import { advanceClaim, claimMessage, consumerConfig, consumptionView, dueReceipts, importPeerReceipt } from '../../peer-message-store.mjs';
 
 async function pair() {
   const a = await mkdtemp(join(tmpdir(), 'nexus-a-'));
@@ -72,4 +75,45 @@ test('a message that stays unprocessed is asked about ever more rarely', async (
   assert.ok(asked > 20 && asked < 80, `asked ${asked} times in a day`);
   assert.equal(dueReceipts(a, now + 6 * 3600_000).length, 1);
   assert.equal(dueReceipts(a, now + 7 * 3600_000).length, 0);
+});
+
+test('answering hundreds of processing questions opens the database once and keeps the answers fresh', async t => {
+  const { a, b, fetcher } = await pair();
+  for (let i = 0; i < 20; i++) await sendMessage(a, { to: 'mahesh', subject: 'm' + i, body: 'x' }, fetcher);
+  const token = JSON.parse(await readFile(join(b, 'secrets', 'peers.json'), 'utf8')).peers[0].inbound;
+  const inbox = await readMailbox(b, { box: 'in' }) as { id: string; messageId: string }[];
+  const ask = (m: { id: string; messageId: string }, key = token) => peerProcessingReceipt(b, 'Bearer ' + key, { recordId: m.id, messageId: m.messageId }) as Promise<{ status: number; json?: any }>;
+  await ask(inbox[0]);
+  const exec = t.mock.method(DatabaseSync.prototype, 'exec');
+  for (const m of inbox) assert.equal((await ask(m)).json.history.at(-1).state, 'stored');
+  assert.equal(exec.mock.callCount(), 0);
+  exec.mock.restore();
+  const { token: consumer } = consumerConfig(b, { agent: '@inbox' });
+  const claim = claimMessage(b, { agent: '@inbox', owner: 'o', token: consumer })!.claim!;
+  assert.equal((await ask(inbox.find(m => m.id === claim.recordId)!)).json.history.at(-1).state, 'agent_claimed');
+  assert.equal((await ask(inbox[0], 'y'.repeat(token.length))).status, 401);
+  assert.equal((await ask({ ...inbox[0], messageId: '0'.repeat(32) })).status, 404);
+});
+
+test('an answer without news writes nothing, and a storm of changes wakes a service only a few times', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nexus-quiet-')), message = { recordId: 'r1', messageId: 'a'.repeat(32), taskId: null };
+  const report = { ...message, agent: '@inbox', kind: 'mail', history: ['accepted', 'stored'].map((state, i) => ({ seq: i + 1, state, generation: 0, at: 1 })) };
+  assert.equal(importPeerReceipt(root, message as any, report as any), 'stored');
+  const file = join(root, 'secrets', 'peer-messages.sqlite'), before = statSync(file).mtimeMs;
+  assert.equal(importPeerReceipt(root, message as any, report as any), 'stored');
+  assert.equal(statSync(file).mtimeMs, before);
+  report.history.push({ seq: 3, state: 'gap', generation: 0, at: 2 });
+  assert.equal(importPeerReceipt(root, message as any, report as any), 'gap');
+
+  const folder = await mkdtemp(join(tmpdir(), 'nexus-storm-')); let runs = 0;
+  const stop = whenChanged(async () => { runs++; }, { folders: [folder], ms: 2000, onError: assert.fail });
+  try {
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    const quiet = runs;
+    writeFileSync(join(folder, 'state.json'), '0');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(runs, quiet + 1, 'the first change is served at once');
+    for (let i = 0; i < 40; i++) { writeFileSync(join(folder, 'state.json'), String(i)); await new Promise(resolve => setTimeout(resolve, 50)); }
+    assert.ok(runs - quiet <= 8, `${runs - quiet} runs for 41 changes`);
+  } finally { stop(); }
 });

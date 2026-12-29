@@ -12,10 +12,12 @@ names.restart_status='Check restart status';
 names.nexus_start_task='Start managed task';
 names.nexus_run_script='Run a script';
 names.nexus_runs='Script and command runs';
+names.safari='Use Safari';
+names.safari_read='Look at Safari';
 const terminalTools=['nexus_run_script','nexus_runs','nexus_start_task','start_process','read_process_output','interact_with_process','list_sessions','force_terminate','list_processes','kill_process','restart_application','restart_status'];
 const groups:[string,string[]][]=[
  ['Agents',['nexus_peers','nexus_mail','nexus_webhooks','nexus_events','nexus_workflow','nexus_fleet','list_devices','peer_send','peer_receive','peer_responder']],
- ['Terminal',terminalTools],['Browser',['jev_browse','browser_read_page','web_scrape']],['Desktop',['jev_desktop']],['Network',['network_probe']],
+ ['Terminal',terminalTools],['Browser',['jev_browse','browser_read_page','web_scrape','safari','safari_read']],['Desktop',['jev_desktop']],['Network',['network_probe']],
  ['Search',['find_files','map_files','jev_search_content','search_local','search_status','start_search','get_more_search_results','stop_search','list_searches','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_read_file','nexus_read_image','nexus_read_document','nexus_write_file','nexus_append_file','nexus_edit_file','nexus_transfer_file','nexus_upload_file']],
 ];
 const groupOf=new Map(groups.flatMap(([name,tools])=>tools.map(tool=>[tool,name] as const)));

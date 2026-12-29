@@ -148,7 +148,6 @@ export function reserveOutbound(root,{to,recipientKey,deliveryKey=recipientKey,f
   return {message_id:messageId,request_key:key,record_id:messageId,state:'queued',wire,receipt:null};
  }));
 }
-export function authenticatedPrincipal(root,peerKey){return use(root,db=>db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(peerKey)?.principal??null)}
 export function lookupInbound(root,{peerKey,messageId,requestKey,remoteId,payload}){
  return use(root,db=>transaction(db,()=>{
   const p=principal(db,peerKey,remoteId,configuredPairs(root).filter(p=>p.inbound).map(pairingKey)),prior=findIdentity(db,'in',p.principal,messageId,requestKey,hash(payload));
@@ -561,9 +560,23 @@ export function consumptionView(root,{agent,recordId,limit=100,before}={}){
   return {rows:rows.map(view),history,cursors,legacyHistoryBefore:Number(db.prepare("SELECT value FROM metadata WHERE key='consumption_start'").get().value),nextBefore:rows.at(-1)?.seq??null};
  });
 }
-export function receiptForPeer(root,{principal,recordId,messageId}){
- return use(root,db=>{
-  const r=rowFor(db,recordId);if(!r||r.principal!==principal||r.message_id!==messageId)return null;
+// Another computer can ask about hundreds of messages in a row. Opening the database for each one costs far more than the answer,
+// so one connection stays open while questions come and closes after two quiet seconds.
+const QUIET_MS=2000;let asked;
+function closeAsked(){clearTimeout(asked?.timer);asked?.db.close();asked=undefined}
+function answer(root,fn){
+ const file=path(root);
+ if(asked?.file!==file){
+  closeAsked();use(root,()=>{}); // creates or upgrades the database first
+  asked={file,db:new DatabaseSync(file)};asked.db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;');
+ }
+ clearTimeout(asked.timer);asked.timer=setTimeout(closeAsked,QUIET_MS);asked.timer.unref();
+ try{return fn(asked.db)}catch(e){closeAsked();throw e}
+}
+export function receiptForPeer(root,{peerKey,recordId,messageId}){
+ return answer(root,db=>{
+  const principal=db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(peerKey)?.principal,r=rowFor(db,recordId);
+  if(!principal||!r||r.principal!==principal||r.message_id!==messageId)return null;
   return {recordId,messageId,taskId:r.task_id,agent:r.agent,kind:r.kind,history:receiptHistory(db,recordId)};
  });
 }
@@ -607,6 +620,7 @@ export function importPeerReceipt(root,expected,report,now=Date.now()){
   for(const [i,x] of existing.entries()){
    if(x.seq!==records[i].seq||x.record!==records[i].record)throw Error('Receipt history changed');
   }
+  if(current&&existing.length===records.length)return current.state; // no news: a write would wake every Nexus process
   const insert=db.prepare('INSERT INTO remote_receipts(message_id,seq,record) VALUES(?,?,?)');
   for(const r of records.slice(existing.length))insert.run(expected.messageId,r.seq,r.record);
   db.prepare('INSERT INTO remote_consumption(message_id,record_id,state,seq,record,checked) VALUES(?,?,?,?,?,?) ON CONFLICT(message_id) DO UPDATE SET state=excluded.state,seq=excluded.seq,record=excluded.record,checked=excluded.checked').run(expected.messageId,expected.recordId,last.state,last.seq,JSON.stringify({agent:report.agent,taskId:report.taskId,evidence:last.evidence??null,generation:last.generation}),now);

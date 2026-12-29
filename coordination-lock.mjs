@@ -34,39 +34,49 @@ function contentOf(path){
 export function watchFolder(folder,changed){
  let entry=watched.get(folder);
  if(!entry){
-  const seen=new Map(),listeners=new Set();let timer,watcher;
-  const fire=()=>{timer=undefined;for(const listener of listeners)listener()};
+  const seen=new Map(),listeners=new Set(),touched=new Set();let timer,watcher,other=false;
+  // A burst of events costs one look at the files.
+  const fire=()=>{
+   timer=undefined;let news=other;other=false;
+   for(const database of touched){const now=contentOf(join(folder,database));if(seen.get(database)!==now){seen.set(database,now);news=true}}
+   touched.clear();
+   if(news)for(const listener of listeners)listener();
+  };
   try{
    mkdirSync(folder,{recursive:true});
    watcher=watch(folder,{persistent:false},(_,name)=>{
     const database=DATABASE.exec(name??'')?.[1];
     if(name&&NOISE.test(name))return;
-    if(database){const now=contentOf(join(folder,database));if(seen.get(database)===now)return;seen.set(database,now)}
+    if(database)touched.add(database);else other=true;
     timer??=setTimeout(fire,20);
    });
   }catch{return undefined}
-  watcher.on('error',()=>{watched.delete(folder);watcher.close();fire()});
+  watcher.on('error',()=>{watched.delete(folder);watcher.close();other=true;fire()});
   watched.set(folder,entry={watcher,listeners});
  }
  entry.listeners.add(changed);
  return()=>{entry.listeners.delete(changed);if(!entry.listeners.size&&watched.get(folder)===entry){watched.delete(folder);entry.watcher.close()}};
 }
-const ACTIVE_MS=30_000,IDLE_MS=30_000;
+const ACTIVE_MS=30_000,IDLE_MS=30_000,STORM_RUNS=5,STORM_MS=5000;
 /** Like periodic, but sleeps while nothing changes. A change in one of the folders runs it at once and then every `ms` until 30
  * seconds passed without a change, or while `run` returns true because it still has work. Otherwise it runs at each half minute
- * of the clock, together with the other services, so the computer wakes once for all of them. */
+ * of the clock, together with the other services, so the computer wakes once for all of them.
+ * A change is served at once. Only when changes keep coming are there at most five runs in five seconds, because each opens the database. */
 export function whenChanged(run,{folders,ms,onError,firstMs=0}){
- let timer,busy=false,again=false,stopped=false,activeUntil=Date.now()+ACTIVE_MS;
+ let timer,busy=false,again=false,stopped=false,woken=false,activeUntil=Date.now()+ACTIVE_MS;
  const next=delay=>{clearTimeout(timer);timer=setTimeout(tick,delay);timer.unref()};
+ const served=[]; // when the last few changes were served
+ const soon=()=>{woken=true;next(served.length<STORM_RUNS?0:Math.max(0,served[0]+STORM_MS-Date.now()))};
  async function tick(){
   if(busy){again=true;return}
   busy=true;let working=false;
+  if(woken){woken=false;served.push(Date.now());if(served.length>STORM_RUNS)served.shift()}
   try{working=await run()===true}catch(e){onError(e)}finally{busy=false}
   if(stopped)return;
-  if(again){again=false;return next(0)}
+  if(again){again=false;return soon()}
   next(working||Date.now()<activeUntil||!stops.every(Boolean)?ms:IDLE_MS-Date.now()%IDLE_MS+20);
  }
- const stops=folders.map(folder=>watchFolder(folder,()=>{activeUntil=Date.now()+ACTIVE_MS;void (busy?again=true:next(0))}));
+ const stops=folders.map(folder=>watchFolder(folder,()=>{activeUntil=Date.now()+ACTIVE_MS;void (busy?again=true:soon())}));
  next(firstMs);
  return()=>{stopped=true;clearTimeout(timer);for(const stop of stops)stop?.()};
 }
