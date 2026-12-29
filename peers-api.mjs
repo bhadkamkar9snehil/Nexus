@@ -1,4 +1,5 @@
 // JSON API behind the Peers page of the monitor UI (loopback only, same-origin requests with an X-Nexus header).
+import { announceChange } from './changes.mjs';
 import { createPairingCode, discoverAndPair, localAddresses, pairWithCode, recentTailscale, runTailscale, tailnet } from './peers-auto.mjs';
 import {consumerConfig,consumerList,consumptionView,remoteHistory,resolveConsumption,storageHealth,outboxStatus,outboundStatus,cancelOutbound,retryOutbound} from './peer-message-store.mjs';
 import { compactMailbox, listPeers, loadMailboxSettings, mailboxStats, mailboxSummary, markRead, readMailbox, removePeer, saveMailboxSettings, selfName, sendMessage, setPeer } from './peers.mjs';
@@ -32,7 +33,11 @@ function lastReachable(url, fetcher) {
   reachable.set(url, state);
   if (!state.pending && Date.now() - state.at > 10_000) {
     state.pending = true;
-    void probe(url, fetcher).then(online => Object.assign(state, { online, at: Date.now(), pending: false }));
+    void probe(url, fetcher).then(online => {
+      const news = state.online !== online;
+      Object.assign(state, { online, at: Date.now(), pending: false });
+      if (news) announceChange();
+    });
   }
   return state;
 }

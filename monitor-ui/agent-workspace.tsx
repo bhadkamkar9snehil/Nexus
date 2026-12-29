@@ -1,3 +1,4 @@
+import {follow} from './changes';
 import {More,ScrollRegion} from './layout';
 import {useEffect,useMemo,useState} from 'react';
 import {api,time,useLastAnswers,usePoll} from './mail';
@@ -26,7 +27,7 @@ const agentState=(a:Agent)=>!a.enabled?'Disabled':!a.available?'Unavailable':a.a
 export function useWorkspace():WorkspaceData{
  const [agents,A]=useState<Agent[]>([]),[workflows,W]=useState<Workflow[]>([]),[jobs,J]=useState<Job[]>([]),[self,S]=useState(''),[error,E]=useState(''),[agentError,AE]=useState(''),[updated,U]=useState(0),[revision,R]=useState(0);
  useLastAnswers({'/api/workflows':r=>W(r.workflows??[]),'/api/fleet/jobs':r=>J(r.jobs??[])});
- useEffect(()=>{let stop=false,timer:ReturnType<typeof setTimeout>;async function poll(){const r=await Promise.allSettled([api('/api/workflows'),api('/api/fleet/jobs')]);if(stop)return;if(r[0].status==='fulfilled')W(r[0].value.workflows??[]);if(r[1].status==='fulfilled')J(r[1].value.jobs??[]);E(r.some(x=>x.status==='rejected')?'Some work data is unavailable; showing last received records.':'');if(r.every(x=>x.status==='fulfilled'))U(Date.now());timer=setTimeout(poll,3000);}void poll();return()=>{stop=true;clearTimeout(timer)}},[revision]);
+ useEffect(()=>{let stop=false;async function poll(){const r=await Promise.allSettled([api('/api/workflows'),api('/api/fleet/jobs')]);if(stop)return;if(r[0].status==='fulfilled')W(r[0].value.workflows??[]);if(r[1].status==='fulfilled')J(r[1].value.jobs??[]);E(r.some(x=>x.status==='rejected')?'Some work data is unavailable; showing last received records.':'');if(r.every(x=>x.status==='fulfilled'))U(Date.now());}const end=follow('/api/workflows',3000,poll);return()=>{stop=true;end();}},[revision]);
  usePoll('/api/fleet?public=1',15000,x=>{A(x.agents??[]);S(x.self??'');AE('');},()=>{A([]);AE('Agent inventory unavailable');},revision);
  return {agents,workflows,jobs,self,error,agentError,updated,refresh:()=>R(n=>n+1)};
 }

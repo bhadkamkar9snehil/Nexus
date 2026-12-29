@@ -1,3 +1,4 @@
+import {follow} from './changes';
 import {State as StateLabel} from './widgets';
 import {More,PageActions,ScrollRegion} from './layout';
 import {useEffect,useState} from 'react';
@@ -101,7 +102,7 @@ function RecentRuns({view,rules}:{view:View|null;rules:Rule[]}){
 export function TriggerControls({agents}:{agents:{address:string}[]}){
  const [view,ViewState]=useState<View|null>(null),[rules,Rules]=useState<Rule[]>([]),[draftRevision,DraftRevision]=useState(0),[dirty,Dirty]=useState(false),[error,ErrorState]=useState(''),[busy,Busy]=useState(false),[picking,Picking]=useState(false),[opened,Opened]=useState(-1);
  async function refresh(reset=false){try{const v=await api('/api/fleet/triggers') as View;ViewState(v);if(reset){Rules(v.rules);DraftRevision(v.revision);Dirty(false)}ErrorState('')}catch(e){ErrorState(e instanceof Error?e.message:'Automations are not available right now')}}
- useEffect(()=>{void refresh(true);const t=setInterval(()=>void refresh(),5000);return()=>clearInterval(t)},[]);
+ useEffect(()=>{let first=true;return follow('/api/fleet/triggers',5000,()=>{const reset=first;first=false;return refresh(reset);})},[]);
  const change=(r:Rule[])=>{Rules(r);Dirty(true)};
  const edit=(i:number,v:Partial<Rule>)=>change(rules.map((r,n)=>n===i?{...r,...v}:r));
  const source=(i:number,v:Partial<FactorySource>)=>{const s=rules[i].factorySource??{project:rules[i].gitlabProject??'',ref:'',file:'.nexus/factory.json'};edit(i,{factorySource:{...s,...v},factory:undefined,...(v.project!==undefined?{gitlabProject:v.project}:{})})};

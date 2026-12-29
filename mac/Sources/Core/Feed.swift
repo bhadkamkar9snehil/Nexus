@@ -37,6 +37,8 @@ import SwiftUI
     private(set) var updated: Date?
     @ObservationIgnored let path: String
     @ObservationIgnored private let every: Duration
+    /// The service tells of a change, so other pages only look now and then. No change in the data folder announces these four.
+    private var pause: Duration { ["/tasks", "/sessions", "/webhook-events", "/api/fleet/capacity"].contains(path) ? every : max(every, .seconds(30)) }
     @ObservationIgnored private var followers = 0
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var reading = false
@@ -83,7 +85,7 @@ import SwiftUI
                 if Changes.shared.visible { await self.refresh() }
                 // While the service still asks other computers, the page looks again soon.
                 let checking = (self.last.flatMap { try? JSONDecoder().decode(Checking.self, from: $0) })?.checking == true
-                try? await Task.sleep(for: self.error != nil ? .seconds(3) : checking ? .milliseconds(700) : self.every)
+                try? await Task.sleep(for: self.error != nil ? .seconds(3) : checking ? .milliseconds(700) : self.pause)
             }
         }
     }

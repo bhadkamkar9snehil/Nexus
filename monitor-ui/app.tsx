@@ -1,3 +1,4 @@
+import {follow} from './changes';
 import {useEffect,useCallback,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Bot,House,MessagesSquare,Settings,SquareKanban} from 'lucide-react';
@@ -42,7 +43,7 @@ function useWhere(){
 function useRuns(){
  const [runs,Runs]=useState<Run[]>([]),[offline,Offline]=useState(false),[loaded,Loaded]=useState(false);
  useEffect(()=>{
-  let stopped=false,timer:ReturnType<typeof setTimeout>,last='',etag='',data:Run[]=[];
+  let stopped=false,last='',etag='',data:Run[]=[];
   const show=(raw:string)=>{if(raw===last&&!data.some(v=>v.status==='running'))return;last=raw;Runs(data.map(v=>({...v,status:v.status==='running'&&Date.now()-v.started>150000?'unconfirmed':v.status})));};
   const refresh=async()=>{
    try{
@@ -50,16 +51,17 @@ function useRuns(){
     if(r.status!==304){if(!r.ok)throw new Error();raw=await r.text();data=JSON.parse(raw);etag=r.headers.get('ETag')??'';}
     if(!stopped){show(raw);Loaded(true);Offline(false);}
    }catch{if(!stopped)Offline(true);}
-   if(!stopped)timer=setTimeout(refresh,2000);
   };
-  refresh();return()=>{stopped=true;clearTimeout(timer);};
+  const stop=follow('/runs',2000,refresh);return()=>{stopped=true;stop();};
  },[]);
  return {runs,offline,loaded};
 }
-function useRuntime(wanted:boolean){
+/** The checks start helper programs, so they run often only while their own page is open. */
+function useRuntime(place:Place,tab:string){
+ const wanted=place==='activity'||place==='agents'&&tab==='tools',every=place==='activity'&&tab!=='health'?300000:30000;
  const [runtime,SetRuntime]=useState<Runtime|null>(null),[error,SetError]=useState(''),[checking,Checking]=useState(false);
  const check=useCallback(async()=>{Checking(true);try{const r=await fetch(apiUrl('/runtime'));if(!r.ok)throw new Error();SetRuntime(await r.json());SetError('');}catch{SetError('The checks are not answering. Recorded calls still show.');}finally{Checking(false);}},[]);
- useEffect(()=>{if(!wanted)return;check();const timer=setInterval(check,30000);return()=>clearInterval(timer);},[check,wanted]);
+ useEffect(()=>wanted?follow('/runtime',every,check):undefined,[check,wanted,every]);
  return {runtime,error,checking,check};
 }
 const standardAccent='#0088ff',systemDark=matchMedia('(prefers-color-scheme: dark)');
@@ -87,7 +89,7 @@ function Offline(){
 }
 function App(){
  const {place,tab,arg}=useWhere(),{runs,offline,loaded}=useRuns(),look=useLook();
- const {runtime,error,checking,check}=useRuntime(place==='activity'||place==='agents'&&tab==='tools');
+ const {runtime,error,checking,check}=useRuntime(place,tab);
  const [unread,Unread]=useState(0),[version,Version]=useState<{version:string;latest:string|null;newer:boolean}|null>(null);
  // An update restarts Nexus, so look at the version again as soon as it answers.
  usePoll('/version',600000,Version,undefined,offline);

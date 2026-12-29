@@ -1,3 +1,4 @@
+import {follow} from './changes';
 import {useEffect,useState} from 'react';
 import {Button} from './upstream/button';
 import {many,number} from './data';
@@ -9,7 +10,7 @@ type Capacity={observation:{cpuPercent:number|null;freeRamMiB:number;totalRamMiB
 export function CapacityControls({policy,change}:{policy:HostPolicy;change:(p:HostPolicy)=>void}){
  const [v,V]=useState<Capacity|null>(null),[error,ErrorState]=useState('');
  async function refresh(){try{V(await api('/api/fleet/capacity'));ErrorState('')}catch(e){ErrorState(e instanceof Error?e.message:'Capacity unavailable')}}
- useEffect(()=>{void refresh();const t=setInterval(()=>void refresh(),5000);return()=>clearInterval(t)},[]);
+ useEffect(()=>{return follow('/api/fleet/capacity',5000,refresh)},[]);
  return <div className="nx-form">
  {error&&<p role="alert" className="text-xs">{error}</p>}
  {v&&<><p>{[v.observation.cpuPercent!==null&&"CPU at "+v.observation.cpuPercent+"%",(v.observation.freeRamMiB/1024).toFixed(1)+" GB memory free",many(v.reservations.length,"running agent"),many(v.budget.turns,"turn")+" in the last hour",number(v.budget.reportedTokens)+" tokens reported",v.budget.unknownUsage&&v.budget.unknownUsage+" turns did not report tokens"].filter(Boolean).join(" · ")}</p>{v.observation.gpus.map(g=><p key={g.index} >GPU {g.index}: {g.freeMiB} / {g.totalMiB} MiB free; {g.utilization}% utilization</p>)}{Object.entries(v.profiles).filter(([,r])=>r.length).map(([id,r])=><p key={id}>{id}: {r.join('; ')}</p>)}</>}

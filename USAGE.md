@@ -363,7 +363,7 @@ InstallStartup waits up to 60 seconds for the endpoint and verifies the managed 
 
 Task Scheduler owns the native windowless supervisor. The supervisor waits for Node to exit and restarts an unexpected exit after three seconds. Stop terminates the owned monitor processes and preserves the sign-in task. The machine must be on and the user signed in. The installed interface is served to the desktop WebView, and the loopback API remains available for health checks and integrations.
 
-The server validates the loopback Host and allows read-only GET routes. Call metadata refreshes every2s; runtime observations are cached30s. Up to500 calls from a256KiB log tail are retained for display. Column filtering/pagination operate on that bounded recorded window, not all historical runs. Internal monitor health polls suppress only their own search-status run events; agent-invoked status calls are still instrumented.
+The server validates the loopback Host and allows read-only GET routes. Pages read again when `GET /changes` (a server-sent event stream) says something changed, and otherwise every 30 seconds; a hidden window reads nothing. runtime observations are cached30s. Up to500 calls from a256KiB log tail are retained for display. Column filtering/pagination operate on that bounded recorded window, not all historical runs. Internal monitor health polls suppress only their own search-status run events; agent-invoked status calls are still instrumented.
 
 | State | What it proves |
 |---|---|

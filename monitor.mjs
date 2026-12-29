@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { existsSync, watch } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import {readRunSnapshot} from './run-history.mjs';
 import { execFile } from 'node:child_process';
@@ -14,6 +14,7 @@ import { mailboxSummary } from './peers.mjs';
 import { accountFolder, peersFolder } from './data-folder.mjs';
 import { whenChanged } from './coordination-lock.mjs';
 import { notify, tellApp } from './notify.mjs';
+import { followChanges, sendChanges } from './changes.mjs';
 import {startOutbox,wakePairedOutbox} from './peers.mjs';
 import { startRelay } from './relay-client.mjs';
 import { startAutoUpdate } from './auto-update.mjs';
@@ -90,8 +91,9 @@ async function sendPeerInstaller(req,res,send){
     ...(offset?{'Content-Range':`bytes ${offset}-${found.size-1}/${found.size}`}:{})});
   Readable.fromWeb(found.response.body).on('error',()=>res.destroy()).pipe(res);
 }
-/** Which Nexus this is, and installer bytes for its updater. True when the request was one of these. */
-async function installationReads(req,res,send){
+/** What changed, which Nexus this is, and installer bytes for its updater. True when the request was one of these. */
+async function windowReads(req,res,send,cors){
+  if (req.url === '/changes') { sendChanges(import.meta.dirname, req, res, cors); return true; }
   if (req.url === '/version') {
     // The window asks this first. Load the slow lists now, so their pages do not wait for them later.
     if (req.headers.origin === 'https://app.nexus.local') { toolCatalog().catch(() => {}); runtimeInventory().catch(() => {}); }
@@ -106,11 +108,10 @@ async function startMacParts(root){
   const { startCuaService } = await import('./cua-service.mjs'), { takeNotice } = await import('./mac/notices.mjs');
   const [driver, socket] = await macDriver();
   if (driver) startCuaService({ driver, socket, log: console.error }).catch(e => console.error('Desktop control not started: ' + e.message));
-  let told, calls;
+  let told;
   // The window reads again when it hears of a change, so it does not have to ask all the time.
-  watch(peersFolder(root), { persistent: false }, (_, name) => { if (name === 'runs.jsonl') calls ??= setTimeout(() => { calls = undefined; tellApp('changed', { calls: true }); }, 1000); });
+  followChanges(root, what => tellApp('changed', what));
   whenChanged(async () => {
-    tellApp('changed', {});
     const unread = (await mailboxSummary(root)).reduce((sum, thread) => sum + thread.unread, 0);
     if (unread !== told) tellApp('state', { unread: told = unread });
     const notice = takeNotice();
@@ -162,7 +163,7 @@ createServer(async (req, res) => {
     return send(result.status, 'application/json', JSON.stringify(result.json));
   }
   if (req.method !== 'GET') return send(403, 'text/plain', 'Forbidden');
-  if (await installationReads(req,res,send)) return;
+  if (await windowReads(req,res,send,cors)) return;
   if (req.url === '/monitor-status') return send(200, 'application/json', JSON.stringify({ application: 'shared-computer-use-monitor', root: import.meta.dirname, pid: process.pid, managed }));
   if (req.url === '/runtime') {
     try {

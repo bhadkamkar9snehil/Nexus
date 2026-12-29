@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { apiUrl } from './data';
+import { follow } from './changes';
 import { cn } from './utils';
 
 export type Kind = 'chat' | 'mail';
@@ -41,14 +42,14 @@ export function usePoll(path:string,ms:number,onData:(value:any)=>void,onError:(
   const show=useRef(onData),failed=useRef(onError);show.current=onData;failed.current=onError;
   useLayoutEffect(()=>{if(lastAnswers.has(path))show.current(lastAnswers.get(path));},[path]);
   useEffect(()=>{
-    let stopped=false,timer:ReturnType<typeof setTimeout>;
+    let stopped=false;
     // While the monitor still asks other computers, the page shows what is known and looks again soon.
-    const poll=async()=>{let next=ms;try{const value=await api(path);if(value?.checking)next=Math.min(ms,700);if(!stopped)show.current(value);}catch(e){if(!stopped)failed.current(e);}finally{if(!stopped)timer=setTimeout(poll,next);}};
-    void poll();return()=>{stopped=true;clearTimeout(timer);};
+    const stop=follow(path,ms,async()=>{try{const value=await api(path);if(!stopped)show.current(value);if(value?.checking)return Math.min(ms,700);}catch(e){if(!stopped)failed.current(e);}});
+    return()=>{stopped=true;stop();};
   },[path,ms,revision]);
 }
 
-/** Computers known to this Nexus, refreshed every five seconds. */
+/** Computers known to this Nexus. */
 export function usePeerInfo<View extends 'devices' | 'inbox' = 'devices'>(view?: View) {
   const [info, setInfo] = useState<(View extends 'inbox' ? InboxPeerInfo : Info) | null>(null);
   const [error, setError] = useState('');

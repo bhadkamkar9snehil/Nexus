@@ -1,3 +1,4 @@
+import { follow } from './changes';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ArrowLeft, Bot, Code2, Compass, Diamond, ListFilter, SquareKanban, Sparkles, UserRound } from 'lucide-react';
 import { Button } from './upstream/button';
@@ -113,10 +114,10 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
   useEffect(() => {
     if (!activeName) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
+    const path = '/api/mail?peer=' + encodeURIComponent(activeName);
     async function poll() {
       try {
-        const { messages }: { messages: Msg[] } = await api('/api/mail?peer=' + encodeURIComponent(activeName));
+        const { messages }: { messages: Msg[] } = await api(path);
         if (stopped) return;
         setThread({ peer: activeName, messages });
         setMailError('');
@@ -125,10 +126,9 @@ export function InboxView({ peer, open,runs=[] }: { peer: string; open: (name: s
           if (ids.length) await api('/api/mail/read', { ids });
         }
       } catch (e) { if (!stopped) setMailError((e as Error).message); }
-      finally { if (!stopped) timer = setTimeout(poll, 2000); }
     }
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
+    const stop = follow(path, 2000, poll);
+    return () => { stopped = true; stop(); };
   }, [activeName, activeThread, mobileThread, revision,diagnostics,agent,scope,view,messageQuery,saved]);
 
   if (!info) return <p role="status" className="nx-empty">{error || 'Loading…'}</p>;

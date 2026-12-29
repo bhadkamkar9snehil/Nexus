@@ -15,10 +15,10 @@ const failed=(r:Run)=>r.status==='error'||r.status==='blocked';
 const moment=(at:number,now:number)=>now-at<minute?'Just now':now-at<60*minute?Math.floor((now-at)/minute)+' min ago':new Date(at).toLocaleString(undefined,{...(new Date(at).toDateString()===new Date(now).toDateString()?{}:{day:'numeric',month:'short'}),hour:'2-digit',minute:'2-digit'});
 const callsOf=(who:string)=>'#/activity/calls/'+encodeURIComponent(who);
 
-/** The time, renewed often enough for "just now" and the moving lines. */
-function useNow(){
- const [now,Now]=useState(Date.now);
- useEffect(()=>{const timer=setInterval(()=>Now(Date.now()),5000);return()=>clearInterval(timer);},[]);
+/** The time, renewed often while lines move, and otherwise often enough for "2 min ago". */
+function useNow(runs:Run[]){
+ const [now,Now]=useState(Date.now),moving=runs.some(r=>recent(r,now));
+ useEffect(()=>{Now(Date.now());const timer=setInterval(()=>Now(Date.now()),moving?5000:30000);return()=>clearInterval(timer);},[moving]);
  return now;
 }
 
@@ -111,7 +111,7 @@ function Rhythm({runs,now}:{runs:Run[];now:number}){
 }
 
 export function HomeView({runs,runtime,newer,loading}:{runs:Run[];runtime:Runtime|null;newer:string|null;loading:boolean}){
- const now=useNow(),work=useWorkspace(),[threads,Threads]=useState<Summary[]>([]);
+ const now=useNow(runs),work=useWorkspace(),[threads,Threads]=useState<Summary[]>([]);
  usePoll('/api/mail?summary',5000,x=>Threads(x.threads??[]));
  const tasks=useMemo(()=>items(work),[work.workflows,work.jobs]),calls=useMemo(()=>runs.filter(r=>r.source!=='peer'),[runs]);
  const needed=waiting(tasks,threads,runtime,newer,now),running=tasks.filter(x=>x.state==='running'||x.state==='working');
