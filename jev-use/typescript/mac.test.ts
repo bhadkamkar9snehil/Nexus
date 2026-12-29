@@ -63,3 +63,18 @@ test('GitLab gets the office address, not a VPN or virtual switch address', asyn
   assert.equal(receiverAddress({ 'Twingate Tunnel': at('100.64.0.8'), 'vEthernet (WSL)': at('172.16.0.1'), 'Ethernet 5': at('10.0.0.4') }), '10.0.0.4');
   assert.equal(receiverAddress({ Tailscale: at('100.64.0.9') }), '100.64.0.9');
 });
+test('a second update does not touch the download of the first', mac, async () => {
+  const { installArchive } = await import('../../mac/install.mjs'), home = process.env.HOME;
+  process.env.HOME = await mkdtemp(join(tmpdir(), 'nexus-home-'));
+  let downloads = 0, fail!: (error: Error) => void, begun!: () => void;
+  const started = new Promise<void>(resolve => { begun = resolve; });
+  const download = () => { downloads++; begun(); return new Promise<string>((_, reject) => { fail = reject; }); };
+  try {
+    const first = assert.rejects(installArchive(download, 'x', undefined), /network/);
+    await started;
+    await assert.rejects(installArchive(download, 'x', undefined), /already running/);
+    assert.equal(downloads, 1);
+    fail(new Error('network')); await first;
+    await assert.rejects(installArchive(async () => { throw new Error('again'); }, 'x', undefined), /again/, 'the lock is free after a failure');
+  } finally { await rm(process.env.HOME!, { recursive: true, force: true }); process.env.HOME = home; }
+});

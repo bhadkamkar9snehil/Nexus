@@ -41,7 +41,7 @@ async function install(tag, source) {
   const { releases } = await listReleases(), release = releases.find(item => item.tag === tag && (!source || item.source === source) && installable(item)) ?? releases.find(item => item.tag === tag && installable(item));
   if (!release) throw new Error('That release has no Mac package with a published checksum, so it is not installed.');
   const progress = step => process.stdout.write(JSON.stringify(step) + '\n');
-  await installArchive(await download(release, progress), release.sha256, progress);
+  await installArchive(() => download(release, progress), release.sha256, progress);
   return `Nexus ${version(tag)} is installed.`;
 }
 if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {

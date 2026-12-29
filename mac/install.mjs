@@ -138,9 +138,11 @@ export async function activate(folder, progress = () => {}) {
   await saveUpdateState({ previous: before?.split('/').at(-1) });
   await cleanUp([folder, before]);
 }
+/** `archive` is a path, or a function that downloads the package first: a second update must not write to the same download. */
 export const installArchive = (archive, sha256, progress) => locked(async () => {
+  const file = typeof archive === 'function' ? await archive() : archive;
   progress?.({ message: 'Checking the package' });
-  const folder = await unpack(archive, sha256);
+  const folder = await unpack(file, sha256);
   await activate(folder, progress);
   await finish();
   return folder.split('/').at(-1);
