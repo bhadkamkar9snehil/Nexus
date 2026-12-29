@@ -410,7 +410,9 @@ export function cancelOutbound(root,id,{now=Date.now()}={}){
 }
 /** Whether a message still waits for its computer to come back. */
 export function outboundWaiting(root){return use(root,db=>Boolean(db.prepare("SELECT 1 FROM outbox WHERE state='queued' LIMIT 1").get()))}
+export const resting=new Map(); // computers that did not take a report about their messages: when to try again
 export function wakeOutbound(root,peer,now=Date.now()){
+ resting.delete(peer);
  return use(root,db=>db.prepare("UPDATE outbox SET next_attempt=? WHERE peer=? AND state='queued' AND next_attempt>? AND (error IS NULL OR error IN ('Peer unreachable','Network response lost','Recovered interrupted delivery'))").run(now,peer,now).changes);
 }
 
@@ -573,9 +575,34 @@ function answer(root,fn){
  clearTimeout(asked.timer);asked.timer=setTimeout(closeAsked,QUIET_MS);asked.timer.unref();
  try{return fn(asked.db)}catch(e){closeAsked();throw e}
 }
+// A computer that supports it is told once when the state of one of its messages changes, so it never has to ask again.
+// The mark is the last receipt it has confirmed. It lives in the metadata, so a report that could not be sent is not lost.
+const reportsKey=principal=>'receipt_reports:'+principal;
+const principalOf=(db,peerKey)=>db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(peerKey)?.principal;
+/** From now on this computer hears about every change. An earlier mark stays, because reports may still wait behind it. */
+export function startReports(root,peerKey){
+ const known=answer(root,db=>{const principal=principalOf(db,peerKey);return !principal||Boolean(db.prepare('SELECT 1 FROM metadata WHERE key=?').get(reportsKey(principal)))});
+ if(!known)use(root,db=>db.prepare('INSERT OR IGNORE INTO metadata(key,value) SELECT ?,coalesce(max(seq),0) FROM consumption_receipts').run(reportsKey(principalOf(db,peerKey))));
+}
+/** What a computer has not heard yet: the full history of up to ten messages. That a message arrived is already in its delivery receipt. */
+export function pendingReports(root,peerKeys){
+ return use(root,db=>{
+  if(!db.prepare("SELECT 1 FROM metadata WHERE key>='receipt_reports:' AND key<'receipt_reports;' LIMIT 1").get())return [];
+  return peerKeys.flatMap(peerKey=>{
+   const principal=principalOf(db,peerKey),mark=principal&&db.prepare('SELECT value FROM metadata WHERE key=?').get(reportsKey(principal));
+   if(!mark)return [];
+   const rows=db.prepare("SELECT c.*,min(r.seq) AS first,max(r.seq) AS last FROM consumption_receipts r JOIN consumption c ON c.record_id=r.record_id WHERE r.seq>? AND c.principal=? AND r.state!='accepted' AND NOT (r.state='stored' AND r.generation=0) GROUP BY c.record_id ORDER BY first LIMIT 11").all(Number(mark.value),principal);
+   if(!rows.length)return [];
+   // Everything before the first message that did not fit has been told.
+   const more=rows.length>10?rows.pop():null,upTo=more?more.first-1:Math.max(...rows.map(r=>r.last));
+   return [{peerKey,upTo,reports:rows.map(r=>({recordId:r.record_id,messageId:r.message_id,taskId:r.task_id,agent:r.agent,kind:r.kind,history:receiptHistory(db,r.record_id)}))}];
+  });
+ });
+}
+export function reportsTold(root,peerKey,upTo){use(root,db=>db.prepare('UPDATE metadata SET value=? WHERE key=? AND CAST(value AS INTEGER)<?').run(String(upTo),reportsKey(principalOf(db,peerKey)),upTo))}
 export function receiptForPeer(root,{peerKey,recordId,messageId}){
  return answer(root,db=>{
-  const principal=db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(peerKey)?.principal,r=rowFor(db,recordId);
+  const principal=principalOf(db,peerKey),r=rowFor(db,recordId);
   if(!principal||!r||r.principal!==principal||r.message_id!==messageId)return null;
   return {recordId,messageId,taskId:r.task_id,agent:r.agent,kind:r.kind,history:receiptHistory(db,recordId)};
  });
@@ -591,7 +618,8 @@ const allowedTransitions={
  initial:['accepted'],accepted:['stored'],stored:['agent_notified','agent_claimed','gap','failed'],agent_notified:['agent_claimed','gap','failed'],
  agent_claimed:['stored','processed','failed','uncertain'],uncertain:['processed','failed'],processed:[],failed:[],gap:['processed','failed']
 };
-// Most mail is only stored and never processed, so an old message is asked about ever more rarely: after a tenth of its age, at most once in six hours.
+// Only for a computer with an older Nexus, which does not report changes by itself. Most mail is only stored and never processed, so an old message
+// is asked about ever more rarely: after a tenth of its age, at most once in six hours.
 const nextReceiptCheck=(created,now)=>now+Math.min(6*3600_000,Math.max(30_000,(now-created)/10));
 export function dueReceipts(root,now=Date.now()){
  return use(root,db=>transaction(db,()=>{
@@ -599,6 +627,16 @@ export function dueReceipts(root,now=Date.now()){
   for(const r of rows)db.prepare('INSERT INTO receipt_poll(message_id,next_at) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET next_at=excluded.next_at').run(r.messageId,Math.round(nextReceiptCheck(r.created,now)));
   return rows.map(({created,...r})=>({...r,recordId:JSON.parse(r.receipt).remoteRecordId}));
  }));
+}
+/** This message's computer reports changes by itself: never ask about it again. */
+export function stopAsking(root,messageId){use(root,db=>db.prepare('UPDATE receipt_poll SET next_at=? WHERE message_id=?').run(Number.MAX_SAFE_INTEGER,messageId))}
+/** The message of ours that a report is about, only when it went to the computer that reports. */
+export function reportedMessage(root,{recipientKey,recordId,messageId}){
+ if(!validMessageId(messageId))return null;
+ return use(root,db=>{
+  const r=db.prepare("SELECT o.message_id AS messageId,o.receipt_task AS taskId,o.receipt_agent AS expectedAgent,o.receipt_kind AS kind,json_extract(i.receipt,'$.remoteRecordId') AS recordId FROM outbox o JOIN message_identities i ON i.box='out' AND i.owner='self' AND i.message_id=o.message_id WHERE o.message_id=? AND o.recipient_key=? AND o.state='delivered' AND o.receipt_kind IS NOT NULL").get(messageId,recipientKey);
+  return r&&r.recordId===recordId?r:null;
+ });
 }
 export function importPeerReceipt(root,expected,report,now=Date.now()){
  if(!report||report.recordId!==expected.recordId||report.messageId!==expected.messageId||report.taskId!==(expected.taskId??null)||expected.expectedAgent&&report.agent!==expected.expectedAgent||!Array.isArray(report.history)||report.history.length<2||report.history.length>64)throw Error('Receipt identity mismatch');

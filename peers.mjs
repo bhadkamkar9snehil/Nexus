@@ -2,7 +2,7 @@
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {peersFolder} from './data-folder.mjs';
 import {whenChanged} from './coordination-lock.mjs';
-import {dueReceipts,receiptForPeer,importPeerReceipt,envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
+import {dueReceipts,receiptForPeer,importPeerReceipt,startReports,pendingReports,reportsTold,resting,stopAsking,reportedMessage,envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -228,10 +228,42 @@ const deliveryKey=peer=>createHash('sha256').update(JSON.stringify([pairingKey(p
 function checkGrant(peer,kind,fleet){
  if(!peer?.enabled||!peer.outbound||!peer.allow?.[kind]||fleet&&!fleetGranted(peer))throw Error('Peer missing, disabled, unpaired or not permitted');
 }
-export async function peerProcessingReceipt(root,authorization,payload){
+let reporting=false; // whether this process also sends reports, so it can promise them
+export async function peerProcessingReceipt(root,authorization,payload,{reports=reporting}={}){
  const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
  const result=receiptForPeer(root,{peerKey:pairingKey(p),recordId:payload.recordId,messageId:payload.messageId});
- if(!result)return {status:404};if(!p.allow?.[result.kind])return {status:403};return {status:200,json:result};
+ if(!result)return {status:404};if(!p.allow?.[result.kind])return {status:403};
+ if(payload.reports!==1||!reports||!p.outbound)return {status:200,json:result};
+ startReports(root,pairingKey(p));
+ // Read again: what changed before the mark was set is in this answer, everything later comes as a report.
+ return {status:200,json:{...receiptForPeer(root,{peerKey:pairingKey(p),recordId:payload.recordId,messageId:payload.messageId}),reports:true}};
+}
+/** Another computer tells what became of messages from here. Reports about messages it never got are ignored. */
+export async function takeReports(root,authorization,payload,log=()=>{}){
+ const p=await authenticatedPeer(root,authorization);if(!p)return {status:401};if(!p.enabled)return {status:403};
+ if(!Array.isArray(payload.reports)||payload.reports.length>20)return {status:400};
+ for(const report of payload.reports){
+  const message=reportedMessage(root,{recipientKey:deliveryKey(p),recordId:report?.recordId,messageId:report?.messageId});
+  if(message)try{importPeerReceipt(root,message,report)}catch(e){log('Processing report '+message.messageId+': '+e.message)} // for example older than what is known
+ }
+ return {status:200,json:{taken:true}};
+}
+/** Sends each change once. A computer that is away is tried after 30 seconds, then ever more rarely, at least every 15 minutes, and at once when it is back. */
+export async function tickReports(root,{fetcher=fetch,clock=Date.now}={}){
+ const peers=new Map((await load(root)).peers.filter(p=>p.enabled&&p.outbound).map(p=>[pairingKey(p),p]));
+ const ready=[...peers].filter(([,p])=>!(resting.get(p.name)?.until>clock())).map(([key])=>key);
+ if(!ready.length)return;
+ await Promise.all(pendingReports(root,ready).map(async({peerKey,upTo,reports})=>{
+  const p=peers.get(peerKey),allowed=reports.filter(r=>p.allow?.[r.kind]);
+  if(!allowed.length)return reportsTold(root,peerKey,upTo);
+  let old=false;
+  for(const url of candidates(p)){
+   let status;try{status=(await peerFetch(url+'/peer/message',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.outbound},body:JSON.stringify({processingReports:1,reports:allowed}),signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher)).status}catch{continue}
+   if(status===200){resting.delete(p.name);return reportsTold(root,peerKey,upTo)}
+   old||=status===400; // it runs an older Nexus again; the reports wait until it is updated
+  }
+  const tries=(resting.get(p.name)?.tries??0)+1;resting.set(p.name,{tries,until:clock()+(old?6*3600_000:Math.min(15*60_000,30_000*2**(tries-1)))});
+ }));
 }
 export async function deliveryCapability(root,authorization,payload,fleet){
  const peer=await authenticatedPeer(root,authorization);
@@ -312,7 +344,7 @@ export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={})
  await Promise.all(dueReceipts(root).map(async r=>{
   const p=peers.find(p=>p.name===r.peer);if(!p?.enabled||!p.outbound||deliveryKey(p)!==r.recipientKey)return;
   for(const url of candidates(p)){
-   try{const res=await peerFetch(url+(r.fleet?'/peer/agent-message':'/peer/message'),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.outbound},body:JSON.stringify({processingReceipt:1,recordId:r.recordId,messageId:r.messageId}),signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher);if(!res.ok)continue;importPeerReceipt(root,r,await res.json());break;}
+   try{const res=await peerFetch(url+(r.fleet?'/peer/agent-message':'/peer/message'),{method:'POST',redirect:'error',headers:{'Content-Type':'application/json',Authorization:'Bearer '+p.outbound},body:JSON.stringify({processingReceipt:1,reports:1,recordId:r.recordId,messageId:r.messageId}),signal:AbortSignal.timeout(timeoutFor(url,true))},fetcher);if(!res.ok)continue;const report=await res.json();if(report.reports===true)stopAsking(root,r.messageId);importPeerReceipt(root,r,report);break;}
    catch(e){log('Processing receipt '+r.messageId+': '+(e?.code??e?.name??'error'));}
   }
  }));
@@ -320,7 +352,8 @@ export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={})
 export function startOutbox(root,{log=()=>{}}={}){
  const folders=[peersFolder(root)];
  const stop=whenChanged(()=>tickOutbox(root),{folders,ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
- const receipts=whenChanged(()=>tickProcessingReceipts(root,{log}),{folders,ms:10000,onError:e=>log('Receipt poll: '+(e?.code??e?.name??'error'))});
+ reporting=true;
+ const receipts=whenChanged(()=>Promise.all([tickProcessingReceipts(root,{log}),tickReports(root)]),{folders,ms:10000,onError:e=>log('Receipt poll: '+(e?.code??e?.name??'error'))});
  return()=>{stop();receipts()};
 }
 

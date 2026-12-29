@@ -6,9 +6,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { whenChanged } from '../../coordination-lock.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { addPeer, listPeers, markRead, peerProcessingReceipt, readMailbox, receive, sendMessage, setPeer } from '../../peers.mjs';
+import { addPeer, listPeers, markRead, peerProcessingReceipt, readMailbox, receive, sendMessage, setPeer, tickProcessingReceipts, tickReports } from '../../peers.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
-import { advanceClaim, claimMessage, consumerConfig, consumptionView, dueReceipts, importPeerReceipt } from '../../peer-message-store.mjs';
+import { advanceClaim, claimMessage, consumerConfig, consumptionView, dueReceipts, importPeerReceipt, pendingReports, remoteHistory, wakeOutbound } from '../../peer-message-store.mjs';
 
 async function pair() {
   const a = await mkdtemp(join(tmpdir(), 'nexus-a-'));
@@ -65,7 +65,7 @@ test('unknown tokens are rejected and tokens are never listed', async () => {
   assert.ok(!JSON.stringify(await listPeers(b)).includes('inbound'));
 });
 
-test('a message that stays unprocessed is asked about ever more rarely', async () => {
+test('a computer with an older Nexus is asked about a message ever more rarely', async () => {
   const { a, fetcher } = await pair();
   await sendMessage(a, { to: 'mahesh', subject: 'Pipeline passed', body: 'Done' }, fetcher);
   const day = 24 * 3600_000;
@@ -116,4 +116,51 @@ test('an answer without news writes nothing, and a storm of changes wakes a serv
     for (let i = 0; i < 40; i++) { writeFileSync(join(folder, 'state.json'), String(i)); await new Promise(resolve => setTimeout(resolve, 50)); }
     assert.ok(runs - quiet <= 8, `${runs - quiet} runs for 41 changes`);
   } finally { stop(); }
+});
+
+test('a computer asks once about a message and is then told about each change once', async () => {
+  const { a, b, fetcher } = await pair();
+  let asked = 0, told = 0, away = false;
+  const toB = ((url: string, init: any) => { if (JSON.parse(init.body).processingReceipt) asked++; return fetcher(url, init); }) as unknown as typeof fetch;
+  const toA = ((_url: string, init: any) => { told++; if (away) throw new Error('away'); return peerDelivery(a, init); }) as unknown as typeof fetch;
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i++) ids.push((await sendMessage(a, { to: 'mahesh', subject: 'm' + i, body: 'x' }, toB)).messageId as string);
+  for (let i = 0; i < 5; i++) await tickProcessingReceipts(a, { fetcher: toB });
+  assert.equal(asked, 12);
+  assert.equal(dueReceipts(a, Date.now() + 365 * 24 * 3600_000).length, 0, 'never asked again');
+  await tickReports(b, { fetcher: toA });
+  assert.equal(told, 0, 'nothing changed, so nothing is sent');
+
+  const owner = 'o', agent = '@inbox', { token } = consumerConfig(b, { agent });
+  const process = () => { const claim = claimMessage(b, { agent, owner, token })!.claim!; advanceClaim(b, { agent, owner, token, recordId: claim.recordId, generation: claim.generation, action: 'processed', evidence: 'done' }); };
+  const states = () => ids.map(id => (remoteHistory(a, id).at(-1) as { state: string }).state).filter(state => state === 'processed').length;
+  process();
+  // The other computer is away: the change waits, and it is not tried at every tick.
+  away = true; const now = Date.now();
+  await tickReports(b, { fetcher: toA, clock: () => now }); const tries = told;
+  await tickReports(b, { fetcher: toA, clock: () => now + 20_000 });
+  assert.equal(told, tries); assert.equal(states(), 0);
+  away = false; wakeOutbound(b, 'snehil');
+  await tickReports(b, { fetcher: toA });
+  assert.equal(states(), 1);
+  // More changes than fit in one report.
+  for (let i = 0; i < 11; i++) process();
+  told = 0;
+  for (let i = 0; i < 5; i++) await tickReports(b, { fetcher: toA });
+  assert.equal(states(), 12); assert.equal(told, 2); assert.equal(asked, 12);
+});
+
+test('a report changes only a message that went to the computer that reports', async () => {
+  const { a, b, fetcher } = await pair();
+  const sent = await sendMessage(a, { to: 'mahesh', body: 'x' }, fetcher);
+  await tickProcessingReceipts(a, { fetcher });
+  const other = await addPeer(a, { name: 'other', url: 'http://c:8770', outbound: 'z'.repeat(24) });
+  const recordId = (await readMailbox(b, { box: 'in' }) as { id: string }[])[0].id;
+  const history = [['accepted', 0], ['stored', 0], ['gap', 0]].map(([state, generation], i) => ({ seq: i + 1, state, generation, at: 1 }));
+  const body = JSON.stringify({ processingReports: 1, reports: [{ recordId, messageId: sent.messageId, taskId: null, agent: '@inbox', kind: 'mail', history }] });
+  const send = (token: string) => peerDelivery(a, { headers: { Authorization: 'Bearer ' + token }, body });
+  assert.equal((await send(other.inbound)).status, 200);
+  assert.equal((remoteHistory(a, sent.messageId as string).at(-1) as { state: string }).state, 'stored');
+  assert.equal((await send('w'.repeat(24))).status, 401);
+  assert.equal(pendingReports(b, ['unknown']).length, 0);
 });
