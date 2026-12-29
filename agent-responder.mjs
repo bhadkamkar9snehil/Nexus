@@ -426,6 +426,6 @@ async function reconcileHandoffs(root){
 }
 export function startConsumption(root,{log=()=>{}}={}){
  const active=new Set(),owner=randomUUID();
- return whenChanged(async()=>{await reconcileHandoffs(root);await tickConsumption(root,{log,active,owner})},{folders:[peersFolder(root)],ms:2000,onError:e=>log('Consumption: '+(e?.code??e?.name??'error'))});
+ return whenChanged(async()=>{await reconcileHandoffs(root);await tickConsumption(root,{log,active,owner});return active.size>0},{folders:[peersFolder(root)],ms:2000,onError:e=>log('Consumption: '+(e?.code??e?.name??'error'))});
 }
 import { richReplyGuidance } from './fleet-wire.mjs';

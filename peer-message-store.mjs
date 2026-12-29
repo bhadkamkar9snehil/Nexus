@@ -1,6 +1,7 @@
 // Local coordination storage: #38 identities, #39 mailbox and event journal.
 import {peersFolder} from './data-folder.mjs';
 import {DatabaseSync,backup} from 'node:sqlite';
+import {withDatabase} from './database.mjs';
 import {createHash,randomBytes,randomUUID} from 'node:crypto';
 import {mkdirSync,readFileSync,statSync,writeFileSync,existsSync,appendFileSync,copyFileSync,readdirSync,openSync,readSync,closeSync,constants} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
@@ -96,8 +97,12 @@ function importLegacyBatch(db,root,skip){
 }
 
 function use(root,fn,{events=false}={}){
- const directory=events?eventDir(root):dir(root);let db;
- try{mkdirSync(directory,{recursive:true});db=new DatabaseSync(join(directory,'peer-messages.sqlite'));
+ const directory=events?eventDir(root):dir(root);
+ try{mkdirSync(directory,{recursive:true});return withDatabase(join(directory,'peer-messages.sqlite'),db=>prepareStore(root,db,directory,events),fn)}
+ catch(e){storageLog(directory,'storage_error',{code:String(e.code??e.name).slice(0,60)});throw e}
+}
+/** Creates or upgrades the tables. */
+function prepareStore(root,db,directory,events){
   db.exec('PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;');
   const version=db.prepare('PRAGMA user_version').get().user_version;
   if(![0,1,2,3,4].includes(version))throw Error('Unsupported coordination database version');
@@ -124,8 +129,6 @@ function use(root,fn,{events=false}={}){
    db.exec("CREATE TABLE outbox(message_id TEXT PRIMARY KEY,seq INTEGER NOT NULL,peer TEXT NOT NULL,recipient_key TEXT NOT NULL,fleet INTEGER NOT NULL,bytes INTEGER NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,next_attempt INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,last_attempt INTEGER,lease_until INTEGER NOT NULL DEFAULT 0,generation INTEGER NOT NULL DEFAULT 0,mode TEXT NOT NULL DEFAULT 'none',state TEXT NOT NULL DEFAULT 'queued',error TEXT,acknowledged_at INTEGER,task_id TEXT); CREATE INDEX outbox_due ON outbox(state,next_attempt,seq); CREATE INDEX outbox_peer ON outbox(peer,state,seq); CREATE INDEX outbox_task ON outbox(task_id,seq); UPDATE message_identities SET state='uncertain' WHERE box='out' AND state='pending'; PRAGMA user_version=3;");
   });
   if(db.prepare('PRAGMA user_version').get().user_version===3)transaction(db,()=>{if(db.prepare('PRAGMA user_version').get().user_version!==3)return;migrateConsumption(db);db.exec('PRAGMA user_version=4');});
-  return fn(db);
- }catch(e){storageLog(directory,'storage_error',{code:String(e.code??e.name).slice(0,60)});throw e}finally{db?.close()}
 }
 export function reserveOutbound(root,{to,recipientKey,deliveryKey=recipientKey,fleet,payload,requestKey,trace,parentSpanId,now=Date.now()}){
  const key=requestKey??randomBytes(16).toString('hex');if(!validRequestKey(key))throw Error('Invalid request key');
@@ -408,6 +411,11 @@ export function cancelOutbound(root,id,{now=Date.now()}={}){
   return transition(db,r,r.mode==='modern'?'uncertain':'cancelled',{now,error:r.mode==='modern'?'Retries cancelled; prior delivery not confirmed':'Cancelled before transmission',clear:r.mode!=='modern'});
  }));
 }
+/** Milliseconds until a message has to be sent again or an interrupted delivery is recovered. A message behind another one waits for that one. */
+export function nextOutbound(root,now=Date.now()){
+ const at=use(root,db=>db.prepare("SELECT min(CASE state WHEN 'sending' THEN lease_until ELSE min(next_attempt,expires_at) END) AS at FROM outbox o WHERE state IN "+OUTBOX_ACTIVE+" AND NOT EXISTS(SELECT 1 FROM outbox p WHERE p.peer=o.peer AND p.state IN "+OUTBOX_ACTIVE+" AND p.seq<o.seq)").get().at);
+ return at===null?undefined:Math.max(0,at-now);
+}
 /** Whether a message still waits for its computer to come back. */
 export function outboundWaiting(root){return use(root,db=>Boolean(db.prepare("SELECT 1 FROM outbox WHERE state='queued' LIMIT 1").get()))}
 export const resting=new Map(); // computers that did not take a report about their messages: when to try again
@@ -562,26 +570,13 @@ export function consumptionView(root,{agent,recordId,limit=100,before}={}){
   return {rows:rows.map(view),history,cursors,legacyHistoryBefore:Number(db.prepare("SELECT value FROM metadata WHERE key='consumption_start'").get().value),nextBefore:rows.at(-1)?.seq??null};
  });
 }
-// Another computer can ask about hundreds of messages in a row. Opening the database for each one costs far more than the answer,
-// so one connection stays open while questions come and closes after two quiet seconds.
-const QUIET_MS=2000;let asked;
-function closeAsked(){clearTimeout(asked?.timer);asked?.db.close();asked=undefined}
-function answer(root,fn){
- const file=path(root);
- if(asked?.file!==file){
-  closeAsked();use(root,()=>{}); // creates or upgrades the database first
-  asked={file,db:new DatabaseSync(file)};asked.db.exec('PRAGMA busy_timeout=5000; PRAGMA query_only=ON;');
- }
- clearTimeout(asked.timer);asked.timer=setTimeout(closeAsked,QUIET_MS);asked.timer.unref();
- try{return fn(asked.db)}catch(e){closeAsked();throw e}
-}
 // A computer that supports it is told once when the state of one of its messages changes, so it never has to ask again.
 // The mark is the last receipt it has confirmed. It lives in the metadata, so a report that could not be sent is not lost.
 const reportsKey=principal=>'receipt_reports:'+principal;
 const principalOf=(db,peerKey)=>db.prepare('SELECT principal FROM peer_principals WHERE peer=?').get(peerKey)?.principal;
 /** From now on this computer hears about every change. An earlier mark stays, because reports may still wait behind it. */
 export function startReports(root,peerKey){
- const known=answer(root,db=>{const principal=principalOf(db,peerKey);return !principal||Boolean(db.prepare('SELECT 1 FROM metadata WHERE key=?').get(reportsKey(principal)))});
+ const known=use(root,db=>{const principal=principalOf(db,peerKey);return !principal||Boolean(db.prepare('SELECT 1 FROM metadata WHERE key=?').get(reportsKey(principal)))});
  if(!known)use(root,db=>db.prepare('INSERT OR IGNORE INTO metadata(key,value) SELECT ?,coalesce(max(seq),0) FROM consumption_receipts').run(reportsKey(principalOf(db,peerKey))));
 }
 /** What a computer has not heard yet: the full history of up to ten messages. That a message arrived is already in its delivery receipt. */
@@ -601,7 +596,7 @@ export function pendingReports(root,peerKeys){
 }
 export function reportsTold(root,peerKey,upTo){use(root,db=>db.prepare('UPDATE metadata SET value=? WHERE key=? AND CAST(value AS INTEGER)<?').run(String(upTo),reportsKey(principalOf(db,peerKey)),upTo))}
 export function receiptForPeer(root,{peerKey,recordId,messageId}){
- return answer(root,db=>{
+ return use(root,db=>{
   const principal=principalOf(db,peerKey),r=rowFor(db,recordId);
   if(!principal||!r||r.principal!==principal||r.message_id!==messageId)return null;
   return {recordId,messageId,taskId:r.task_id,agent:r.agent,kind:r.kind,history:receiptHistory(db,recordId)};

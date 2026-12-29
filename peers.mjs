@@ -2,7 +2,7 @@
 // switch and permissions. Mail and chat travel over HTTP to the peer's receiver (the webhook port) and are kept in a local mailbox.
 import {peersFolder} from './data-folder.mjs';
 import {whenChanged} from './coordination-lock.mjs';
-import {dueReceipts,receiptForPeer,importPeerReceipt,startReports,pendingReports,reportsTold,resting,stopAsking,reportedMessage,envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
+import {dueReceipts,receiptForPeer,importPeerReceipt,startReports,pendingReports,reportsTold,resting,nextOutbound,stopAsking,reportedMessage,envelope,validRequestKey,pairingKey,reserveOutbound,claimOutbound,setDeliveryMode,settleOutbound,outboundStatus,wakeOutbound,lookupInbound,acceptInbound,readMessages,readFlags,pruneMessages,messageStats,fleetGranted} from './peer-message-store.mjs';
 import { randomBytes, timingSafeEqual, createHash } from 'node:crypto';
 import { beginPeerSpan, traceId, validTrace, validSpan, validMessage } from './peer-telemetry.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -351,7 +351,7 @@ export async function tickProcessingReceipts(root,{fetcher=fetch,log=()=>{}}={})
 }
 export function startOutbox(root,{log=()=>{}}={}){
  const folders=[peersFolder(root)];
- const stop=whenChanged(()=>tickOutbox(root),{folders,ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
+ const stop=whenChanged(async()=>{await tickOutbox(root);return nextOutbound(root)},{folders,ms:2000,onError:e=>log('Peer outbox: '+(e?.code??e?.name??'error'))});
  reporting=true;
  const receipts=whenChanged(()=>Promise.all([tickProcessingReceipts(root,{log}),tickReports(root)]),{folders,ms:10000,onError:e=>log('Receipt poll: '+(e?.code??e?.name??'error'))});
  return()=>{stop();receipts()};

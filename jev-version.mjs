@@ -78,5 +78,6 @@ export async function startVersionCheck(root, { log = () => {} } = {}) {
     if (now === modified) return;
     const busy = await checkNewVersion(root, { measure: measureApart, peers: async () => (await ownRoutes(root)).map(peer => peer.name), call: callPeerTools, notify });
     if (!busy) modified = statSync(versionFile(root), { throwIfNoEntry: false })?.mtimeMs;
+    return busy;
   }, { folders: [secretsFolder(root)], ms: 60_000, onError: error => log('Jev quality check: ' + error.message) });
 }

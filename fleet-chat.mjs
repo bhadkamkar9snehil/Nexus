@@ -114,9 +114,11 @@ export async function tickChat(root,{now=Date.now(),responder,execute,send=sendM
  }catch{finish(root,b,'uncertain',{answer,reason:'Reply not confirmed; no automatic replay'});}
  return b.id;
 }
+/** New messages are gathered for five seconds before they are answered together. */
+const gathering=(root,now=Date.now())=>existsSync(file(root))&&use(root,db=>Boolean(db.prepare("SELECT 1 FROM messages WHERE state='queued' AND at>? LIMIT 1").get(now-10_000)));
 export function startChat(root,{execute,loadResponder,log=()=>{}}={}){
  recoverChat(root);let outstanding=0;
- const tick=()=>{if(outstanding>=4)return;outstanding++;void loadResponder(root).then(responder=>tickChat(root,{responder,execute})).catch(e=>log('Fleet chat: '+e.message)).finally(()=>outstanding--)};
+ const tick=()=>{if(outstanding>=4)return;outstanding++;void loadResponder(root).then(responder=>tickChat(root,{responder,execute})).catch(e=>log('Fleet chat: '+e.message)).finally(()=>outstanding--);return gathering(root)};
  return whenChanged(tick,{folders:[dir(root)],ms:3000,onError:e=>log('Fleet chat: '+e.message)});
 }
 import { richReplyGuidance } from './fleet-wire.mjs';
