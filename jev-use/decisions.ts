@@ -39,7 +39,7 @@ async function rank(args: Record<string, unknown>, addUsage: Usage, client: JevC
 }
 
 async function select(name: string, args: Record<string, unknown>, addUsage: Usage, client: JevClient) {
-  const workflow = name === 'jev_select_workflow', policy = workflow ? WORKFLOWS : FAILURES;
+  const workflow = name === 'suggest_workflow', policy = workflow ? WORKFLOWS : FAILURES;
   const state = workflow ? { request: text(args.request, 'request'), ...(args.context === undefined ? {} : { context: text(args.context, 'context', 8000) }), options: Object.values(policy.options) }
     : { operation: text(args.operation, 'operation'), evidence: text(args.evidence, 'evidence', 16000) };
   const response = await client.systemOne({ state, questions: { selected: choice(policy.question, policy.options), fits: noul(policy.fits) } });
@@ -55,8 +55,8 @@ async function select(name: string, args: Record<string, unknown>, addUsage: Usa
 /** One bounded judgment request. These tools never execute a selected workflow or retry. */
 export async function decide(name: string, args: Record<string, unknown>, addUsage: Usage, client: JevClient = jevClient()) {
   const started = Date.now();
-  const kinds: Record<string, () => Promise<object>> = { jev_verify_result: () => verify(args, addUsage, client), jev_rank_results: () => rank(args, addUsage, client),
-    jev_select_workflow: () => select(name, args, addUsage, client), jev_classify_failure: () => select(name, args, addUsage, client) };
+  const kinds: Record<string, () => Promise<object>> = { judge_result: () => verify(args, addUsage, client), rank_results: () => rank(args, addUsage, client),
+    suggest_workflow: () => select(name, args, addUsage, client), diagnose_failure: () => select(name, args, addUsage, client) };
   const work = Object.hasOwn(kinds, name) ? kinds[name] : undefined;
   if (!work) throw new Error('Unknown decision tool');
   const result = await work();

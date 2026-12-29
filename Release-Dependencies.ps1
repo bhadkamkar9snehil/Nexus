@@ -71,7 +71,9 @@ function Send-ReleaseFiles([string]$Folder, [string[]]$Names, [string]$PackageBa
     $uploads = foreach ($name in $Names) {
         $file = Join-Path $Folder $name
         if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "The build made no $name." }
-        $process = Start-Process -FilePath curl.exe -NoNewWindow -PassThru -ArgumentList '-sS', '-f', '--retry', '3', '-H', ('"JOB-TOKEN: '+$env:CI_JOB_TOKEN+'"'), '-T', ('"'+$file+'"'), ('"'+"$PackageBase/$name"+'"'), '-o', 'NUL'
+        Write-Host ('Uploading {0} ({1:N1} MB)' -f $name, ((Get-Item -LiteralPath $file).Length / 1e6))
+        $timing = '"GitLab ' + $name + ' HTTP %{http_code}, %{size_upload} bytes in %{time_total}s, %{speed_upload} bytes/s\n"'
+        $process = Start-Process -FilePath curl.exe -NoNewWindow -PassThru -ArgumentList '-sS', '-f', '--retry', '3', '--write-out', $timing, '-H', ('"JOB-TOKEN: '+$env:CI_JOB_TOKEN+'"'), '-T', ('"'+$file+'"'), ('"'+"$PackageBase/$name"+'"'), '-o', 'NUL'
         $null = $process.Handle
         $process
     }

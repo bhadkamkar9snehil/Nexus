@@ -12,6 +12,7 @@ import { registerDesktopTools } from './desktop.js';
 import { registerVisualTools } from './visual.js';
 
 import { registerTimeTools } from './time.js';
+import {registerDataTools} from './data.js';
 import {registerHistoryTools} from './history.js';
 
 export function createCoreRegistry() {
@@ -27,6 +28,7 @@ export function createCoreRegistry() {
   registerVisualTools(registry);
   registerTimeTools(registry);
   registerHistoryTools(registry);
+  registerDataTools(registry);
   registry.assertReady();
   return registry;
 }

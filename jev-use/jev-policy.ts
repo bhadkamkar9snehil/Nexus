@@ -1,5 +1,5 @@
 // Every Jev question, option description, threshold and limit that Nexus uses. Review and change them here.
-// Thresholds come from jev-quality-cases.ts: run `node jev-use/cli.mjs jev_quality '{"action":"run"}'` after a change.
+// Thresholds come from jev-quality-cases.ts: run `node jev-use/cli.mjs judge_accuracy '{"action":"run"}'` after a change.
 
 /** The newest Jev. TypeSafe points this name at the preview while there is one and at the latest release otherwise. */
 export const JEV_MODEL = 'jev-preview';
@@ -41,9 +41,9 @@ export const WORKFLOWS = {
   question: 'Which way of working fits `request`?', fits: 'Can one of the ways of working in `options` carry out `request`?',
   options: {
     file_lookup: 'Locate files or folders by name, path, size or metadata through find_files.',
-    content_search: 'Find text inside a known local folder through jev_search_content.',
-    browser_task: 'Interact with a website through jev_browse.',
-    desktop_task: 'Interact with an installed application through jev_desktop.',
+    content_search: 'Find text inside a known local folder through search_files_by_meaning.',
+    browser_task: 'Interact with a website through browse_website.',
+    desktop_task: 'Interact with an installed application through operate_app.',
     direct_api: 'Use an already known API, command or calculation without opening an application.',
   } as Record<string, string>,
 };

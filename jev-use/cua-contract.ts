@@ -1,5 +1,5 @@
 // Compatibility test for a Cua Driver release: node --import tsx cua-contract.ts <cua-driver.exe>
-// It makes the calls Nexus makes through the shared service, and the ones agents make through shared_cua.
+// It makes the calls Nexus makes through the shared service, and the ones agents make through desktop.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -66,7 +66,7 @@ try {
     { pid, window_id, full_output: true, include_accessibility_tree: true, include_screenshot: false }), pid, window_id);
   const has = (state: Awaited<ReturnType<typeof read>>, value: string) => state.treeMarkdown.includes(value);
 
-  // The same observe, type, click and verify steps as jev_desktop.
+  // The same observe, type, click and verify steps as operate_app.
   let source = NativeAccessibilitySource.fromObservation(await read(), 'windows');
   const field = source.find('text_input', 'Name');
   check(field, 'The Name field was not recognised.');
@@ -83,7 +83,7 @@ try {
     session: 'nexus-contract-' + id, pid, window_id, full_output: true, include_accessibility_tree: false, include_screenshot: true } }));
   console.log('PASS: Shared service typed, clicked, read back and captured the test window.');
 
-  // The batched path agents use through shared_cua.
+  // The batched path agents use through desktop.
   await agent.callTool({ name: 'apps', arguments: { select: pid } });
   const view = Number(/view (\d+)/.exec(text(await agent.callTool({ name: 'computer', arguments: {} })))?.[1]);
   check(Number.isInteger(view), 'computer did not return a view number.');

@@ -12,7 +12,7 @@ struct VisualTelemetry: Codable, Hashable, Sendable {
 struct Run: Codable, Identifiable, Hashable, Sendable {
     var id: String, tool: String, status: String, started: Milliseconds
     var ms: Double?, client: String?, clientVersion: String?, source: String?, backend: String?, session: String?
-    var agentId: String?, taskId: String?, messageId: String?
+    var agentId: String?, taskId: String?, messageId: String?, conn: String?, folder: String?, target: String?
     var traceId: String?, spanId: String?, parentSpanId: String?, device: String?, peer: String?, messageKind: String?, hop: Int?, outcome: String?
     var queueMs: Double?, preparationMs: Double?, executionMs: Double?, httpStatus: Int?, errorType: String?
     var requestFields: [FieldShape]?, responseFields: [FieldShape]?, requestBytes: Double?, responseBytes: Double?, transferBytes: Double?, transferDirection: String?
@@ -70,25 +70,25 @@ enum Feeds { // reads that several pages share
 /// How numbers, moments, tools and states read, the same on every page.
 enum Words {
     private static let tools: [String: String] = [
-        "jev_browse": "Browser tasks", "jev_desktop": "App tasks", "find_files": "Find files & folders", "map_files": "Organize a file map", "jev_search_content": "Search inside files with Jev",
-        "search_local": "Local content search", "network_probe": "Network investigation", "search_status": "Search readiness", "jev_select_workflow": "Select a workflow", "jev_rank_results": "Rank search results",
-        "jev_classify_failure": "Classify a failure", "jev_verify_result": "Verify an outcome", "start_process": "Start a process", "read_process_output": "Read process output", "interact_with_process": "Send process input",
-        "list_sessions": "List terminal sessions", "force_terminate": "Terminate a session", "list_processes": "List processes", "kill_process": "Terminate a process", "nexus_read_file": "Read a text file",
-        "nexus_read_document": "Read Word, Excel or PDF", "nexus_write_file": "Write a text file", "nexus_edit_file": "Edit a text file", "nexus_peers": "Computers and agents", "nexus_mail": "Messages between agents", "nexus_tailscale": "Tailscale",
-        "nexus_webhooks": "GitLab webhooks", "nexus_events": "Nexus events", "jev_ask": "Ask Jev", "visual_ocr": "Read text in an image", "visual_find": "Find something in an image", "web_scrape": "Read a web page",
-        "browser_read_page": "Read an open web page", "safari": "Use Safari", "safari_read": "Look at Safari", "nexus_upload_file": "Upload client file", "nexus_transfer_file": "Transfer binary file", "restart_application": "Restart an application",
-        "restart_status": "Check restart status", "nexus_start_task": "Start managed task", "nexus_run_script": "Run a script", "nexus_runs": "Script and command runs"]
+        "browse_website": "Browser tasks", "operate_app": "App tasks", "find_files": "Find files & folders", "map_files": "Organize a file map", "search_files_by_meaning": "Search inside files with Jev",
+        "search_file_contents": "Local content search", "network_probe": "Network investigation", "file_index_status": "Search readiness", "suggest_workflow": "Select a workflow", "rank_results": "Rank search results",
+        "diagnose_failure": "Classify a failure", "judge_result": "Verify an outcome", "start_process": "Start a process", "read_process_output": "Read process output", "interact_with_process": "Send process input",
+        "list_sessions": "List terminal sessions", "force_terminate": "Terminate a session", "list_processes": "List processes", "kill_process": "Terminate a process", "read_file": "Read a text file",
+        "read_document": "Read Word, Excel or PDF", "write_file": "Write a text file", "edit_file": "Edit a text file", "pair_computers": "Computers and agents", "message_agents": "Messages between agents", "tailscale_network": "Tailscale",
+        "gitlab_webhooks": "GitLab webhooks", "poll_events": "Nexus events", "judge_questions": "Ask Jev", "read_text_in_image": "Read text in an image", "visual_find": "Find something in an image", "read_web_page": "Read a web page",
+        "read_browser_tab": "Read an open web page", "safari": "Use Safari", "safari_read": "Look at Safari", "upload_file": "Upload client file", "transfer_file": "Transfer binary file", "restart_application": "Restart an application",
+        "restart_status": "Check restart status", "run_long_task": "Start managed task", "run_script": "Run a script", "list_runs": "Script and command runs"]
     private static let groups: [(String, Set<String>)] = [
-        ("Agents", ["nexus_peers", "nexus_mail", "nexus_webhooks", "nexus_events", "list_devices", "peer_send", "peer_receive"]),
-        ("Terminal", ["nexus_run_script", "nexus_runs", "nexus_start_task", "start_process", "read_process_output", "interact_with_process", "list_sessions", "force_terminate", "list_processes", "kill_process", "restart_application", "restart_status"]),
-        ("Browser", ["jev_browse", "browser_read_page", "web_scrape", "safari", "safari_read"]), ("Desktop", ["jev_desktop"]), ("Network", ["network_probe", "nexus_tailscale"]),
-        ("Search", ["find_files", "map_files", "jev_search_content", "search_local", "search_status", "start_search", "get_more_search_results", "stop_search", "list_searches", "list_directory", "get_file_info", "read_multiple_files",
-                    "create_directory", "copy_file", "move_file", "nexus_read_file", "nexus_read_image", "nexus_read_document", "nexus_write_file", "nexus_append_file", "nexus_edit_file", "nexus_transfer_file", "nexus_upload_file"])]
+        ("Agents", ["pair_computers", "message_agents", "gitlab_webhooks", "poll_events", "list_devices", "peer_send", "peer_receive"]),
+        ("Terminal", ["run_script", "list_runs", "run_long_task", "start_process", "read_process_output", "interact_with_process", "list_sessions", "force_terminate", "list_processes", "kill_process", "restart_application", "restart_status"]),
+        ("Browser", ["browse_website", "read_browser_tab", "read_web_page", "safari", "safari_read"]), ("Desktop", ["operate_app"]), ("Network", ["network_probe", "tailscale_network"]),
+        ("Search", ["find_files", "map_files", "search_files_by_meaning", "search_file_contents", "file_index_status", "start_search", "get_more_search_results", "stop_search", "list_searches", "list_directory", "get_file_info", "read_multiple_files",
+                    "create_directory", "copy_file", "move_file", "read_file", "read_image", "read_document", "write_file", "append_file", "edit_file", "transfer_file", "upload_file"])]
 
     /// "waiting_review" to "Waiting review".
     static func plain(_ state: String) -> String { let text = state.replacingOccurrences(of: "_", with: " "); return text.prefix(1).uppercased() + text.dropFirst() }
-    static func tool(_ name: String) -> String { tools[name] ?? plain(name.hasPrefix("nexus_") ? String(name.dropFirst(6)) : name) }
-    static func group(_ tool: String) -> String { groups.first { $0.1.contains(tool) }?.0 ?? (tool.hasPrefix("visual_") ? "Visual" : tool.hasPrefix("jev_") ? "Decisions" : "Nexus") }
+    static func tool(_ name: String) -> String { tools[name] ?? plain(name) }
+    static func group(_ tool: String) -> String { groups.first { $0.1.contains(tool) }?.0 ?? (tool.hasPrefix("visual_") ? "Visual" : (tool.hasPrefix("judge_") || ["rank_results", "diagnose_failure", "suggest_workflow"].contains(tool)) ? "Decisions" : "Nexus") }
     static func many(_ count: Int, _ one: String) -> String { "\(number(Double(count))) \(one)\(count == 1 ? "" : "s")" }
     private static let english = Locale(identifier: "en_US") // the app speaks English; a compact number of another region would not
     static func number(_ value: Double) -> String {

@@ -18,15 +18,15 @@ const image = upload(['confirm_upload'], args => args.path);
 const QUESTIONS: Record<string, (args: Args) => Question | undefined> = {
   kill_process: args => ({ fields: ['confirm'], message: `End ${short(args.expected_name)} (process ${short(args.pid, 12)}) now? Work it has not saved is lost.` }),
   restart_application: args => ({ fields: ['confirm'], message: `Close ${short(args.expected_name)} and open it again?` }),
-  nexus_tailscale: args => { const message = tailscaleQuestion(args); return message ? { fields: ['confirm'], message: short(message, 400) + (args.device ? ` (on ${short(args.device, 40)})` : '') } : undefined; },
+  tailscale_network: args => { const message = tailscaleQuestion(args); return message ? { fields: ['confirm'], message: short(message, 400) + (args.device ? ` (on ${short(args.device, 40)})` : '') } : undefined; },
   visual_capture: args => ({ fields: ['confirm_capture'], message: `Take a picture of ${short(args.app ?? args.session ?? 'the chosen window')}? It stays on the computer.` }),
   visual_asset: args => args.action === 'export' ? { fields: ['confirm_export'], message: `Save a copy of the stored picture as ${short(args.destination, 300)}?` } : undefined,
   visual_sensitive: args => args.action === 'redact' ? { fields: ['confirm_redact'], message: `Write a copy with sensitive text covered to ${short(args.destination, 300)}?` } : undefined,
   visual_handover: args => args.action === 'send' ? { fields: args.crop ? ['confirm_send', 'confirm_crop'] : ['confirm_send'], message: `Send this picture report to ${short(args.to)}?` }
     : args.action === 'receive' ? { fields: ['confirm_receive'], message: 'Import this picture report?' } : undefined,
   visual_watch_manage: args => args.action === 'create' ? upload(['confirm_upload', 'confirm_future_frames'], a => `${a.path} This repeats for each new version of the file, for up to an hour.`)(args) : undefined,
-  jev_semantic_judge: semantic,
-  jev_ask: semantic,
+  judge_candidates: semantic,
+  judge_questions: semantic,
   ...Object.fromEntries(['verify', 'compare', 'classify', 'route', 'grade', 'find', 'extract', 'contract', 'wait', 'watch'].map(name => ['visual_' + name, image])),
 };
 export const ASKS = Object.keys(QUESTIONS);

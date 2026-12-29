@@ -10,7 +10,7 @@ import type { ToolInvocation } from '../tool-context.js';
 
 const FIXED_NOW = Date.parse('2026-11-27T09:00:00.000Z');
 
-test('nexus_time returns UTC now, same-process monotonic baseline, and requested IANA timezone', async () => {
+test('get_time returns UTC now, same-process monotonic baseline, and requested IANA timezone', async () => {
   const utcOnly = await getNexusTime({}, { nowMs: FIXED_NOW, monotonicMs: 421 });
   assert.equal(utcOnly.status, 'done');
   assert.equal(utcOnly.now.utc, '2026-11-27T09:00:00.000Z');
@@ -38,7 +38,7 @@ test('nexus_time returns UTC now, same-process monotonic baseline, and requested
   assert.equal(utcZone.now.timezone?.iso, '2026-11-27T09:00:00.000+00:00');
 });
 
-test('nexus_time computes elapsed and remaining for validated offset-bearing timestamps', async () => {
+test('get_time computes elapsed and remaining for validated offset-bearing timestamps', async () => {
   const result = await getNexusTime({
     since: '2026-11-27T14:00:00+05:30',
     deadline: '2026-11-27T10:00:00Z',
@@ -72,7 +72,7 @@ test('nexus_time computes elapsed and remaining for validated offset-bearing tim
   await assert.rejects(() => getNexusTime({ since: '0050-02-29T00:00:00Z' }), /Invalid since/);
 });
 
-test('nexus_time rejects invalid timezones, non-offset timestamps, and bad arguments', async () => {
+test('get_time rejects invalid timezones, non-offset timestamps, and bad arguments', async () => {
   for (const badTz of ['', '   ', 'Mars/Phobos', 'EST', 'UTC+5', 'Asia/Kolkata ', 123]) {
     await assert.rejects(() => getNexusTime({ timezone: badTz }), /Invalid timezone/);
   }
@@ -91,7 +91,7 @@ test('nexus_time rejects invalid timezones, non-offset timestamps, and bad argum
   await assert.rejects(() => getNexusTime({ quota_reset: 'yes' }), /Invalid quota_reset/);
 });
 
-test('nexus_time enforces local task storage access boundary and reports task timing', async () => {
+test('get_time enforces local task storage access boundary and reports task timing', async () => {
   const prevDir = process.env.NEXUS_TERMINAL_DIR;
   const dir = await mkdtemp(join(tmpdir(), 'nexus-time-'));
   process.env.NEXUS_TERMINAL_DIR = dir;
@@ -160,10 +160,10 @@ test('nexus_time enforces local task storage access boundary and reports task ti
   }
 });
 
-test('nexus_time is explicitly registered in the core registry', async () => {
+test('get_time is explicitly registered in the core registry', async () => {
   const registry = createCoreRegistry();
-  assert.equal(registry.has('nexus_time'), true);
-  const raw = await registry.execute('nexus_time', { args: { timezone: 'UTC' } } as unknown as ToolInvocation);
+  assert.equal(registry.has('get_time'), true);
+  const raw = await registry.execute('get_time', { args: { timezone: 'UTC' } } as unknown as ToolInvocation);
   const parsed = JSON.parse(raw);
   assert.equal(parsed.status, 'done');
   assert.equal(parsed.now.timezone.iana, 'UTC');

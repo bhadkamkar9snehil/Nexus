@@ -26,7 +26,7 @@ test('Tasks extension: reconnect, result, idempotency, cancellation and legacy f
  };
  const req=async(method:string,params:Record<string,unknown>)=>await c!.request(method,params);
  const poll=async(id:string)=>{for(let i=0;i<50;i++){const v=await req('tasks/get',{taskId:id});if(v.status!=='working')return v;await wait(250);}throw Error('Task timed out');};
- const start=(args:Record<string,unknown>)=>req('tools/call',{name:'nexus_start_task',arguments:args});
+ const start=(args:Record<string,unknown>)=>req('tools/call',{name:'run_long_task',arguments:args});
  try{
   c=await connect(true);
   assert.deepEqual(c.capabilities?.extensions?.[TASKS],{});

@@ -15,7 +15,7 @@ API.hostStandIn = { request in
     switch request["type"].string {
     case "updates.list": try! JSON(parsing: ###"{"ok":true,"current":"1.48.0","tokenSaved":true,"autoUpdate":true,"autoUpdateAvailable":true,"sources":{"github":{"ok":true},"gitlab":{"ok":true}},"releases":[{"tag":"v1.49.0","name":"1.49.0","date":"2026-12-28T10:00:00Z","notes":"## What's new\n- Faster search\n- Native Mac pages","source":"gitlab","installable":true,"isCurrent":false,"newer":true},{"tag":"v1.48.0","name":"1.48.0","date":"2026-12-20T10:00:00Z","notes":"## What's new\n- Five places","source":"github","installable":true,"isCurrent":true,"newer":false}]}"###)
     case "updates.webhook": ["ok": true, "url": "http://100.64.0.1:8770/gitlab-webhook", "secret": "made-up-secret"]
-    default: try! JSON(parsing: ###"{"ok":true,"info":{"root":"/Applications/Nexus","keySaved":true,"tools":["jev_browse","jev_desktop"],"keys":["second"],"mapping":{"jev_browse":"second"}}}"###)
+    default: try! JSON(parsing: ###"{"ok":true,"info":{"root":"/Applications/Nexus","keySaved":true,"tools":["browse_website","operate_app"],"keys":["second"],"mapping":{"browse_website":"second"}}}"###)
     }
 }
 let router = Router(), status = ServiceStatus()

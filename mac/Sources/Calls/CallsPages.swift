@@ -50,6 +50,7 @@ struct CallsPages: View {
 
     @ViewBuilder private var content: some View {
         switch tab {
+        case "sessions": SessionsPage(runs: scoped, loading: loading, failure: failure)
         case "commands": CommandsPage()
         case "review": ReviewPage(hours: period == "all" ? "168" : period, showing: showingReview)
         case "usage": UsagePage(showing: showingUsage, runs: scoped.filter { $0.source != "peer" }, loading: loading, failure: failure)
@@ -59,8 +60,8 @@ struct CallsPages: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            if tab == "calls" || tab == "review" || tab == "usage" {
-                ShowingPicker(showing: tab == "calls" ? $showingCalls : tab == "review" ? $showingReview : $showingUsage)
+            if tab != "commands" {
+                if tab != "sessions" { ShowingPicker(showing: tab == "calls" ? $showingCalls : tab == "review" ? $showingReview : $showingUsage) }
                 Picker("Period", selection: $period) { ForEach(periods, id: \.0) { Text($0.1).tag($0.0) } }.help("Period")
                 if tab == "calls" {
                     Toggle(isOn: Binding(get: { paused != nil }, set: { on in

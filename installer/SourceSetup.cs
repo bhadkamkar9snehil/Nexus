@@ -88,9 +88,9 @@ internal static partial class Program
         Console.WriteLine(await Require(powershell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", Path.Combine(root, "Test-Package.ps1")]));
         if (options.Contains("--register")) await RegisterAgentsAsync(root, node, driver, async (label, run) =>
         {
-            if (label != "Claude Code hooks") { await run(); return; }
+            if (label is not ("Claude Code hooks" or "New names of the servers and tools")) { await run(); return; }
             try { await run(); }
-            catch (Exception error) { Console.Error.WriteLine($"Claude Code hooks were not registered: {error.Message}"); }
+            catch (Exception error) { Console.Error.WriteLine($"{label} failed: {error.Message}"); }
         });
         Console.WriteLine("Installed. Enroll your TypeSafe key with the native key-save command, then reconnect agents.");
     }

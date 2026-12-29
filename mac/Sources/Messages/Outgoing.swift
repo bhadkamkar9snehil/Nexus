@@ -52,7 +52,7 @@ enum Outgoing {
         let text = trimmed(body)
         let parts = (text.isEmpty ? [] : [OutgoingPart(id: "text", body: text)]) + attachments.map { OutgoingPart(id: $0.id, body: $0.markdown) }
         for part in parts where part.body.utf16.count > bodyLimit {
-            throw NexusError((part.id == "text" ? "Text" : "An attachment") + " exceeds 128 KiB. Shorten it or send the file with nexus_transfer_file.")
+            throw NexusError((part.id == "text" ? "Text" : "An attachment") + " exceeds 128 KiB. Shorten it or send the file with transfer_file.")
         }
         return parts
     }

@@ -5,14 +5,14 @@ import type { ToolRegistry } from '../tool-registry.js';
 import type { ToolInvocation } from '../tool-context.js';
 
 export function registerBrowserTools(registry: ToolRegistry<ToolInvocation>) {
-  registry.bind('web_scrape', async ({ args }) => webScrape({
+  registry.bind('read_web_page', async ({ args }) => webScrape({
     url: args.url as string,
     format: args.format,
     max_chars: args.max_chars,
     browser_session: args.browser_session,
     browser: args.browser,
   }));
-  registry.bind('browser_read_page', async ({ args }) => browserReadPage({
+  registry.bind('read_browser_tab', async ({ args }) => browserReadPage({
     session: args.session as string,
     browser: args.browser,
     format: args.format,
@@ -20,7 +20,7 @@ export function registerBrowserTools(registry: ToolRegistry<ToolInvocation>) {
     offset_chars: args.offset_chars,
     expected_sha256: args.expected_sha256,
   }));
-  registry.bind('jev_browse', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
+  registry.bind('browse_website', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
     const url = new URL(required('url'));
           if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Use an HTTP(S) URL without credentials');

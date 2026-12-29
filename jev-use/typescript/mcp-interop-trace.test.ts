@@ -30,7 +30,7 @@ test('a Claude Code client on 2026-07-28 is offered events, not an undeliverable
   const caps=client.getServerCapabilities() as any;
   assert.equal(caps.experimental?.['claude/channel'],undefined);
   for(const name of ['events','tasks','skills','files'])assert.ok(caps.extensions['io.modelcontextprotocol/'+name],name);
-  assert.match(String(client.getInstructions()),/nexus_events/);
+  assert.match(String(client.getInstructions()),/poll_events/);
   assert.doesNotMatch(String(client.getInstructions()),/<channel/);
  }finally{await client.close();}
 });
@@ -54,7 +54,7 @@ test('the official Events client receives a Nexus event over push and over poll'
 test('the official Tasks client follows a Nexus task to its result',{timeout:60000,skip:process.platform!=='win32'},async()=>{
  const tasks=new TasksClientExtension(),client=await connect([tasks]);
  try{
-  const outcome:any=await tasks.callTool({name:'nexus_start_task',arguments:{command:'Write-Output INTEROP_OK',shell:'powershell',cwd:dir,idempotency_key:randomUUID()}});
+  const outcome:any=await tasks.callTool({name:'run_long_task',arguments:{command:'Write-Output INTEROP_OK',shell:'powershell',cwd:dir,idempotency_key:randomUUID()}});
   const taskId=outcome.taskId??outcome.task?.taskId;
   assert.ok(taskId,JSON.stringify(outcome));
   assert.match(JSON.stringify(await tasks.waitFor(taskId)),/INTEROP_OK/);
@@ -63,7 +63,7 @@ test('the official Tasks client follows a Nexus task to its result',{timeout:600
 
 test('a call joins the caller trace and records its request and model tool-call IDs',async()=>{
  const client=await connect(),root=join(import.meta.dirname,'..','..');
- try{await client.callTool({name:'nexus_events',arguments:{action:'list'},_meta:{traceparent,'claudecode/toolUseId':'toolu_interop'}} as any);}finally{await client.close();}
+ try{await client.callTool({name:'poll_events',arguments:{action:'list'},_meta:{traceparent,'claudecode/toolUseId':'toolu_interop'}} as any);}finally{await client.close();}
  const row=(await readFile(join(root,'runs.jsonl'),'utf8')).trim().split('\n').map(l=>JSON.parse(l)).filter(r=>r.traceId===trace).at(-1);
  assert.equal(row.parentSpanId,parent);assert.equal(row.toolCallId,'toolu_interop');assert.equal(row.era,'modern');assert.ok(row.requestId);
 });
@@ -84,12 +84,12 @@ test('trace context reaches the desktop driver; invalid or absent input starts a
 test('history pages through a log larger than one window without losing or repeating a call',async()=>{
  const root=await mkdtemp(join(tmpdir(),'nexus-history-')),entries:[number,string][]=[],total=12000,pad='x'.repeat(200);
  for(let i=0;i<total;i++){
-  const id=randomUUID(),base={id,tool:'search_status',source:'mcp',client:'codex',pad,traceId:i===3?trace:undefined};
+  const id=randomUUID(),base={id,tool:'file_index_status',source:'mcp',client:'codex',pad,traceId:i===3?trace:undefined};
   // Some completions land 900 rows later, so calls straddle a window boundary.
   entries.push([i*2,JSON.stringify({...base,at:1000+i,status:'running'})],[i%7===0?(i+900)*2+1.5:i*2+1,JSON.stringify({...base,at:1000+i,ms:0,status:'passed'})]);
  }
  await writeFile(join(root,'runs.jsonl'),entries.sort((a,b)=>a[0]-b[0]).map(e=>e[1]).join('\n')+'\n');
- const options={tools:['search_status']},seen=new Map<string,string>();
+ const options={tools:['file_index_status']},seen=new Map<string,string>();
  let cursor:string|null|undefined;
  do{
   const page:any=await queryRunHistory(root,{limit:100,...(cursor?{cursor}:{})},options);

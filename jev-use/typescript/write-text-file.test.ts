@@ -11,7 +11,7 @@ async function sandbox(run: (root: string) => Promise<void>) {
   try { await run(root); } finally { await rm(root, { recursive: true, force: true }); }
 }
 
-test('nexus_write_file creates a file, refuses silent overwrite, and honours the content guard', async () => {
+test('write_file creates a file, refuses silent overwrite, and honours the content guard', async () => {
   await sandbox(async root => {
     const path = join(root, 'a.txt');
     const made = await writeTextFile({ path, content: 'one\n', allowedRoots: [root] });
@@ -28,7 +28,7 @@ test('nexus_write_file creates a file, refuses silent overwrite, and honours the
   });
 });
 
-test('nexus_edit_file replaces exact text only when the match count is right', async () => {
+test('edit_file replaces exact text only when the match count is right', async () => {
   await sandbox(async root => {
     const path = join(root, 'b.txt');
     await writeFile(path, 'alpha beta alpha\n');

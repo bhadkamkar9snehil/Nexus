@@ -9,7 +9,7 @@ test('a call from another computer is refused, not run here, when it names a thi
   const root = await mkdtemp(join(tmpdir(), 'nexus-hop-')), before = process.env.NEXUS_REMOTE_CALL;
   process.env.NEXUS_REMOTE_CALL = '1';
   try {
-    const answer = await callDevice(root, 'third-computer', 'nexus_time', {});
+    const answer = await callDevice(root, 'third-computer', 'get_time', {});
     assert.equal(answer.isError, true);
     assert.match(answer.content[0].text, /does not pass it on to third-computer/);
   } finally {

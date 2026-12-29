@@ -68,6 +68,7 @@ internal static class RecoverySelfTest
         Require(RecoverySnapshot.Load(next, root).MatchesPayload(root), "damaged snapshot file is not reused");
         File.WriteAllText(old, original);
         Directory.Delete(next, true);
+        TestLinkWithoutReading(root, store);
         next = RecoverySnapshot.Capture(root, "1.18.4", store, null);
         File.WriteAllText(Path.Combine(root, "payload.mjs"), "changed by an update");
         RecoverySnapshot.Load(next, root);
@@ -75,6 +76,39 @@ internal static class RecoverySelfTest
         Directory.Delete(next, true);
         RecoverySnapshot.Load(snapshot, root).RestoreFiles(snapshot);
         Require(File.ReadAllText(Path.Combine(root, "payload.mjs")) == original, "reused snapshot restores the installed file");
+    }
+
+    private static void TestLinkWithoutReading(string root, string store)
+    {
+        var installed = Path.Combine(root, "payload.mjs");
+        var original = File.ReadAllText(installed);
+        var time = File.GetLastWriteTimeUtc(installed);
+        var first = RecoverySnapshot.Capture(root, "1.18.4", store, null);
+        string second;
+        // A file that nobody else may open proves that an unchanged file is not read.
+        using (new FileStream(installed, FileMode.Open, FileAccess.Read, FileShare.None))
+            second = RecoverySnapshot.Capture(root, "1.18.4", store, null);
+        RecoverySnapshot.Load(second, root);
+
+        // Same size and time, but the installed version lists another hash: the file is copied.
+        var changed = new string('y', original.Length);
+        File.WriteAllText(installed, changed);
+        File.SetLastWriteTimeUtc(installed, time);
+        var list = Path.Combine(root, PayloadManifest.FileName);
+        File.WriteAllText(list, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(installed))) + "  payload.mjs");
+        var third = RecoverySnapshot.Capture(root, "1.18.4", store, null);
+        Require(File.ReadAllText(Path.Combine(third, "payload", "payload.mjs")) == changed, "changed file with an old time is copied");
+
+        File.Delete(list);
+        File.WriteAllText(installed, original);
+        File.SetLastWriteTimeUtc(installed, time);
+        // Damage that keeps size and time is refused when the snapshot is loaded for a restore.
+        var saved = Path.Combine(second, "payload", "payload.mjs");
+        var savedTime = File.GetLastWriteTimeUtc(saved);
+        File.WriteAllText(saved, new string('x', original.Length));
+        File.SetLastWriteTimeUtc(saved, savedTime);
+        Reject(() => RecoverySnapshot.Load(second, root));
+        foreach (var folder in new[] { first, second, third }) Directory.Delete(folder, true);
     }
 
     private static void TestRecoveryOutcome(string snapshot, string root)

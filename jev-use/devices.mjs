@@ -6,16 +6,17 @@ import { createHash } from 'node:crypto';
 import { hostname } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { peersFolder } from '../data-folder.mjs';
+import { oldName } from '../tool-names.mjs';
 
 export const LIST_DEVICES = {
   name: 'list_devices',
-  description: 'List the owner\'s other computers that run Nexus, whether each is online, and whether it accepts remote tools. Any Nexus tool runs there when you pass its name as device.',
+  description: 'See the owner\'s other computers (Windows and Mac) and which are online. Every tool here also runs there: pass the computer\'s name as device.',
   inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false },
   annotations: { readOnlyHint: true },
 };
 const DEVICE = { type: 'string', description: 'Run on this computer of the owner instead of here; names come from list_devices.' };
 const LOCAL = { type: 'string', description: 'With device: the file on this computer to send, or the new file to save to. The bytes then do not pass through you.' };
-const TRANSFER = 'nexus_transfer_file';
+const TRANSFER = 'transfer_file';
 
 /** Paired computers of the same owner. Read synchronously: this runs while the server starts. A call from another computer never goes on to a third. */
 export function ownDevices(root) {
@@ -31,9 +32,13 @@ const text = (value, isError = false) => ({ isError, content: [{ type: 'text', t
 // Loaded on the first use: most connections only work on this computer.
 const network = async () => Object.assign({}, ...await Promise.all([import('../peers.mjs'), import('../peers-auto.mjs'), import('../peer-tools.mjs'), import('../peer-routes.mjs')]));
 
+const unknownTool = ({ status, json }) => status === 200 ? json?.isError === true && /\bUnknown tool\b/.test(json.content?.[0]?.text ?? '') && json.content[0].text.length < 400 : status === 502 && /\bUnknown tool\b/.test(json?.error ?? '');
 async function request(root, device, body) {
   const { callPeerTools, tailnet, listPeers, removePeer, discoverAndPair } = await network();
-  const result = await callPeerTools(root, device, body);
+  let result = await callPeerTools(root, device, body);
+  // A Nexus from before the new names did not run anything: it knows this tool by its old one.
+  const before = oldName(body.name);
+  if (before && unknownTool(result)) result = await callPeerTools(root, device, body = { ...body, name: before });
   if (result.status !== 401) return result;
   // The other side forgot this pairing, so nothing ran. Pairing again needs Tailscale; without it the pairing must be kept.
   const peer = (await listPeers(root)).find(p => p.name === device), net = await tailnet();
@@ -43,22 +48,14 @@ async function request(root, device, body) {
   return callPeerTools(root, device, body);
 }
 
-const LIST_PROBE_MS = 4000, LIST_FAIL_COOLDOWN_MS = 30_000;
-const probeCache = new Map();
-async function inspectDevice(root, peer, routes, callPeerTools, signal) {
-  const key = JSON.stringify([root, peer.name, routes]);
-  const cached = probeCache.get(key);
-  if (cached && Date.now() - cached.at < LIST_FAIL_COOLDOWN_MS) return cached.result;
+const LIST_PROBE_MS = 4000;
+async function inspectDevice(root, peer, callPeerTools, signal) {
   try {
     const { status, json, route } = await callPeerTools(root, peer.name, { action: 'list' }, undefined, undefined, { signal });
     if (status === 200 && Array.isArray(json.tools)) return { online: true, remote_tools: true, route, tool_count: json.tools.length };
     return { online: true, remote_tools: false, reason: status === 404 ? 'Nexus on that computer is too old for remote tools; update it.' : json?.error ?? (status === 200 ? 'Invalid tools list' : 'HTTP ' + status) };
   } catch (error) {
-    const result = { online: false, remote_tools: false, reason: signal.aborted ? 'Nexus did not answer within 4 seconds.' : error.message };
-    const record = { at: Date.now(), result };
-    probeCache.set(key, record);
-    setTimeout(() => { if (probeCache.get(key) === record) probeCache.delete(key); }, LIST_FAIL_COOLDOWN_MS).unref();
-    return result;
+    return { online: false, remote_tools: false, reason: signal.aborted ? 'Nexus did not answer within 4 seconds.' : error.message };
   }
 }
 
@@ -72,7 +69,7 @@ export async function listDevices(root) {
   });
   const devices = await Promise.all((await toolPeers(root)).map(async peer => {
     const routes = toolRoutes(peer);
-    const [net, result] = await Promise.all([presence, inspectDevice(root, peer, routes, callPeerTools, signal)]);
+    const [net, result] = await Promise.all([presence, inspectDevice(root, peer, callPeerTools, signal)]);
     const tailscale_online = net ? net.devices.some(d => d.mine && d.online && routes.some(url => new URL(url).hostname === d.ip)) : null;
     return { device: peer.name, tailscale_online, ...result };
   }));

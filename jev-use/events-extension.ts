@@ -22,16 +22,16 @@ const SUB = 'io.modelcontextprotocol/subscriptionId';
 const gitlabKinds = ['release', 'pipeline', 'merge_request', 'push', 'tag_push', 'note', 'issue'] as const;
 const eventTypes = {
   'gitlab.event': {
-    description: 'A GitLab webhook event accepted by this Nexus installation (configure with nexus_webhooks). The payload is a short summary only.',
+    description: 'A GitLab webhook event accepted by this Nexus installation (configure with gitlab_webhooks). The payload is a short summary only.',
     input: z.object({ kind: z.enum(gitlabKinds).optional(), project: z.string().max(200).optional() }).strict(),
     inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: [...gitlabKinds], description: 'Only this GitLab event kind' }, project: { type: 'string', description: 'Only this project path, for example ssm/shared-computer-use' } }, additionalProperties: false },
     payloadSchema: { type: 'object', properties: { kind: { type: 'string' }, project: { type: 'string' }, title: { type: 'string' } }, required: ['kind', 'title'] },
     match: (a: { kind?: string; project?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.project || d.project === a.project),
   },
   'peer.message': {
-    description: 'A message for an agent on this computer arrived. The payload names the sender, the agent it is for (null: any agent here) and the subject; read it with nexus_mail.',
+    description: 'A message for an agent on this computer arrived. The payload names the sender, the agent it is for (null: any agent here) and the subject; read it with message_agents.',
     input: z.object({ kind: z.enum(['mail', 'chat']).optional(), from: z.string().max(40).optional(), to: z.string().max(64).optional() }).strict(),
-    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['mail', 'chat'] }, from: { type: 'string', description: 'Only this computer' }, to: { type: 'string', description: 'Only messages for this agent (app or app-id, as in nexus_mail agents), its app, or any agent' } }, additionalProperties: false },
+    inputSchema: { type: 'object', properties: { kind: { type: 'string', enum: ['mail', 'chat'] }, from: { type: 'string', description: 'Only this computer' }, to: { type: 'string', description: 'Only messages for this agent (app or app-id, as in message_agents agents), its app, or any agent' } }, additionalProperties: false },
     payloadSchema: { type: 'object', properties: { messageId: { type: 'string' }, recordId:{type:'string'}, requestKey:{type:'string'}, from: { type: 'string' }, fromAgent: { type: ['string', 'null'] }, to: { type: ['string', 'null'] }, inReplyTo: { type: ['string', 'null'] }, kind: { type: 'string' }, subject: { type: 'string' } }, required: ['messageId', 'from', 'kind'] },
     match: (a: { kind?: string; from?: string; to?: string }) => (d: Record<string, unknown>) => (!a.kind || d.kind === a.kind) && (!a.from || d.from === a.from) && (!a.to || !d.to || d.to === a.to || d.to === appOf(a.to)),
   },
@@ -93,7 +93,7 @@ export const listEvents = () => ({
   events: Object.entries(eventTypes).map(([name, e]) => ({ name, description: e.description, delivery: ['poll', 'push', 'webhook'], inputSchema: e.inputSchema, payloadSchema: e.payloadSchema })),
 });
 
-/** One events/poll exchange (also behind the nexus_events tool, for agents whose host does not speak the extension yet). */
+/** One events/poll exchange (also behind the poll_events tool, for agents whose host does not speak the extension yet). */
 export async function pollEvents(root: string, params: z.infer<typeof PollParams>) {
   const { afterSeq, match } = prepare(params);
   const { head, first, rows } = await readEvents(root, { name: params.name, afterSeq: afterSeq ?? Number.MAX_SAFE_INTEGER, match });

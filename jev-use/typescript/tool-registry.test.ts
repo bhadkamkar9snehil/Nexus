@@ -16,20 +16,21 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   const registry = new ToolRegistry<object>(tools);
   assert.equal(registry.list().length, 0);
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.equal(tools.length, 84);
+  assert.equal(tools.length, 86);
+  // 3.1 gave the tools plain names and descriptions that start with their use.
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
-  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['safari','safari_read','nexus_build_diagram','jev_quality','jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_tailscale','nexus_get_recent_calls','nexus_get_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_append_file','start_search','get_more_search_results','stop_search','list_searches','nexus_read_image','jev_ask','nexus_run_script','nexus_runs','nexus_review'].includes(tool.name));
+  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['safari','safari_read','build_diagram','judge_accuracy','judge_candidates','read_browser_tab','read_web_page','transfer_file','upload_file','run_long_task','get_time','tailscale_network','list_recent_calls','get_call_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','append_file','start_search','get_more_search_results','stop_search','list_searches','read_image','judge_questions','run_script','list_runs','review_my_calls','query_data','replace_in_files'].includes(tool.name));
   // #38 adds one optional request key; every pre-existing field and tool order remains unchanged.
-  const mail = originalCatalog.find(tool => tool.name === 'nexus_mail')!;
+  const mail = originalCatalog.find(tool => tool.name === 'message_agents')!;
   assert.deepEqual(mail.inputSchema.properties.request_key,{type:'string',minLength:16,maxLength:128,description:'Stable idempotency key; reuse only for the same logical message'});
   assert.ok(!mail.inputSchema.required.includes('request_key'));
-  // #170 adds one optional key to jev_desktop: saving a document on a Mac.
-  const desktop = originalCatalog.find(tool => tool.name === 'jev_desktop')!;
+  // #170 adds one optional key to operate_app: saving a document on a Mac.
+  const desktop = originalCatalog.find(tool => tool.name === 'operate_app')!;
   assert.equal(desktop.inputSchema.properties.save.type, 'boolean');
   assert.ok(!desktop.inputSchema.required.includes('save'));
-  // Nexus 3 rewrote nexus_mail for agents and dropped allow_fleet from nexus_peers; every other tool is as it was.
-  const legacyCatalog=originalCatalog.filter(tool=>!['nexus_mail','nexus_peers'].includes(tool.name)).map(tool=>{
-    if(tool.name!=='jev_desktop')return tool;
+  // Nexus 3 rewrote message_agents for agents and dropped allow_fleet from pair_computers; every other tool is as it was.
+  const legacyCatalog=originalCatalog.filter(tool=>!['message_agents','pair_computers'].includes(tool.name)).map(tool=>{
+    if(tool.name!=='operate_app')return tool;
     const {save,...properties}=tool.inputSchema.properties;
     return {...tool,inputSchema:{...tool.inputSchema,properties}};
   }).map(tool=>{
@@ -40,7 +41,7 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   });
   // Owner-approved contract change of 2026-12-27: waits up to 50 s with until_exit, and file tools that reach any path.
   // Every argument accepted before is still accepted.
-  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '6e94448ed49a3f7976d9157952a415c6b49735990eb9dea0ec4bbfd02597f83d');
+  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '7bdc7861634f30b0e6da64f6bf34ea9f9b297edfa7ca369159965c40cfaa55a5');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);

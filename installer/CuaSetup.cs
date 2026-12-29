@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 
 namespace Nexus.Installation;
 
-/// <summary>Keeps the Cua service and the agents' shared_cua entry on the driver this Nexus version ships.</summary>
+/// <summary>Keeps the Cua service and the agents' desktop entry on the driver this Nexus version ships.</summary>
 internal static class CuaSetup
 {
     private const string TaskName = "cua-driver-serve";
@@ -71,8 +71,8 @@ internal static class CuaSetup
 
     internal static void SelfTest()
     {
-        const string claude = "shared_cua:\n  Scope: User config\n  Command: C:\\Cua\\cua-driver.exe\n  Args: mcp --socket \\\\.\\pipe\\cua-driver\r\n  Environment:";
-        if (!IsPipeRegistration(claude) || !IsPipeRegistration("shared_cua\n  args: mcp --socket \\\\.\\pipe\\cua-driver\n")
+        const string claude = "desktop:\n  Scope: User config\n  Command: C:\\Cua\\cua-driver.exe\n  Args: mcp --socket \\\\.\\pipe\\cua-driver\r\n  Environment:";
+        if (!IsPipeRegistration(claude) || !IsPipeRegistration("desktop\n  args: mcp --socket \\\\.\\pipe\\cua-driver\n")
             || IsPipeRegistration("  Args: mcp --socket \\\\.\\pipe\\my-own-driver") || IsPipeRegistration("  Args: mcp --grant existing-profile"))
             throw new Exception("Cua registration migration would miss an old Nexus entry or replace a user's own entry.");
         TestAppCodex();

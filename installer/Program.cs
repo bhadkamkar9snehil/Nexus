@@ -274,6 +274,7 @@ internal static partial class Program
 
     private static async Task RegisterAgentsAsync(string root, string node, string driver, Func<string, Func<Task>, Task> optional)
     {
+        await optional("New names of the servers and tools", async () => { await Require(node, [Path.Combine(root, "apps.mjs"), "rename"]); });
         await Task.WhenAll(new[] { "codex", "claude" }.Select(async agent =>
         {
             var tool = FindAgent(agent) ?? (agent == "codex" ? FindAppCodex(Local) : null);
@@ -282,18 +283,18 @@ internal static partial class Program
                 if (agent == "claude") await optional("Claude Code hooks", async () =>
                     { await Require(node, [Path.Combine(root, "nexus-hook.mjs"), "install"]); });
                 // Reading is safe at the same time. Changes to an agent's settings file stay one after another.
-                var reads = new[] { "shared_jev", "shared_cua" }.ToDictionary(name => name, name =>
+                var reads = new[] { "computer", "desktop" }.ToDictionary(name => name, name =>
                     agent == "claude" && ReadClaudeRegistration(name) is { } saved ? Task.FromResult((ExitCode: 0, Output: saved)) : Run(tool, ["mcp", "get", name]));
                 await Task.WhenAll(reads.Values);
                 foreach (var (name, command) in new (string Name, string[] Command)[] {
-                    ("shared_jev", [node, Path.Combine(root, "jev-use", "start.mjs")]),
-                    ("shared_cua", [driver, .. CuaSetup.AgentArguments])
+                    ("computer", [node, Path.Combine(root, "jev-use", "start.mjs")]),
+                    ("desktop", [driver, .. CuaSetup.AgentArguments])
                 })
                 {
                     var existing = await reads[name];
                     if (existing.ExitCode == 0)
                     {
-                        if (name != "shared_cua" || !CuaSetup.IsPipeRegistration(existing.Output)) continue;
+                        if (name != "desktop" || !CuaSetup.IsPipeRegistration(existing.Output)) continue;
                         await Require(tool, agent == "claude" ? ["mcp", "remove", name, "-s", "user"] : ["mcp", "remove", name]);
                     }
                     string[] prefix = agent == "claude" ? ["mcp", "add", "-s", "user", name, "--"] : ["mcp", "add", name, "--"];
@@ -328,16 +329,18 @@ internal static partial class Program
     internal static void InstallSkill(string root, string agent, bool update, bool explicitRequest = false, string? profile = null)
     {
         var agentHome = Path.Combine(profile ?? Profile, "." + agent);
-        var destination = Path.Combine(agentHome, "skills", "shared-harness");
+        var destination = Path.Combine(agentHome, "skills", "use-computer");
         if (!Directory.Exists(agentHome))
         {
             if (explicitRequest) Console.WriteLine($"{agent} not detected; skill installation skipped.");
             return;
         }
+        var former = Path.Combine(agentHome, "skills", "shared-harness"); // its name up to 3.0
+        if (File.Exists(Path.Combine(former, ".harness-managed")) && !Directory.Exists(destination)) Directory.Move(former, destination);
         var exists = Directory.Exists(destination);
         if (exists && !update)
         {
-            Console.WriteLine($"{agent} shared-harness skill already exists; preserved. Use -Update for a deliberate refresh.");
+            Console.WriteLine($"{agent} use-computer skill already exists; preserved. Use -Update for a deliberate refresh.");
             return;
         }
         var marker = Path.Combine(destination, ".harness-managed");
@@ -347,7 +350,7 @@ internal static partial class Program
             if (explicitRequest) throw new InvalidOperationException("Existing skill was not managed by this installation; preserved.");
             return;
         }
-        var source = Path.Combine(root, "skills", "shared-harness");
+        var source = Path.Combine(root, "skills", "use-computer");
         var staging = destination + "." + Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(Path.Combine(staging, "references"));
         try
@@ -364,7 +367,7 @@ internal static partial class Program
             else Directory.Move(staging, destination);
         }
         finally { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); }
-        if (explicitRequest) Console.WriteLine($"Installed shared-harness skill for {agent}.");
+        if (explicitRequest) Console.WriteLine($"Installed use-computer skill for {agent}.");
     }
 
     private static string? GetInstalledLocation(string destination) => UpdateState.Installed()

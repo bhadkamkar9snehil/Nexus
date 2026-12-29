@@ -24,10 +24,10 @@ async function reviewCalls({root,args,client,connection}:ToolInvocation){
   return JSON.stringify(await reviewRuns(root,{hours,limit,scope,client:args.client?String(args.client):scope==='client'?client:undefined,connection}));
 }
 export function registerHistoryTools(registry:ToolRegistry<ToolInvocation>){
-  registry.bind('nexus_review',reviewCalls);
-  registry.bind('nexus_get_recent_calls',async({root,args})=>
+  registry.bind('review_my_calls',reviewCalls);
+  registry.bind('list_recent_calls',async({root,args})=>
     JSON.stringify(await queryRunHistory(root,{source:'mcp',...args},{tools:knownTools})));
-  registry.bind('nexus_get_trace',async({root,args,required})=>{
+  registry.bind('get_call_trace',async({root,args,required})=>{
     const traceId=required('trace_id',32);
     const result=await queryRunHistory(root,{...args,trace_id:traceId},{tools:knownTools});
     const tasks=await traceTasks(traceId);

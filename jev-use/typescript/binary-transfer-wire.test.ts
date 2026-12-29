@@ -19,17 +19,17 @@ test('MCP binary compatibility and negotiated inline file upload', {timeout:3000
  let c:Client|undefined;
  try{
   c=await open(false);
-  assert.equal((await c.listTools()).tools.some(t=>t.name==='nexus_upload_file'),false);
-  const up=await c.callTool({name:'nexus_transfer_file',arguments:{action:'upload',path,data:bytes.toString('base64'),size:bytes.length,sha256:digest.toString('hex')}});
+  assert.equal((await c.listTools()).tools.some(t=>t.name==='upload_file'),false);
+  const up=await c.callTool({name:'transfer_file',arguments:{action:'upload',path,data:bytes.toString('base64'),size:bytes.length,sha256:digest.toString('hex')}});
   assert.notEqual(up.isError,true);assert.deepEqual(await readFile(path),bytes);
-  const down=await c.callTool({name:'nexus_transfer_file',arguments:{action:'download',path}});
+  const down=await c.callTool({name:'transfer_file',arguments:{action:'download',path}});
   assert.notEqual(down.isError,true);
   const item=down.content?.find(x=>x.type==='resource');
   assert.equal(item?.type,'resource');
   assert.ok(item&&'blob' in item.resource);assert.deepEqual(Buffer.from(item.resource.blob as string,'base64'),bytes);
   await c.close();c=await open(true);
   assert.equal(c.getServerCapabilities()?.extensions?.[FILES]?.maxInlineBytes,10*1024*1024);
-  const native=(await c.listTools()).tools.find(t=>t.name==='nexus_upload_file');
+  const native=(await c.listTools()).tools.find(t=>t.name==='upload_file');
   assert.ok(native,'native tool should be offered to extension-aware host');
   const result=await c.callTool({name:native.name,arguments:{path:path2,file:{id:'fixture',name:'wire.bin',mimeType:'application/octet-stream',size:bytes.length,digest:{algorithm:'sha-256',value:digest.toString('base64url')},data:bytes.toString('base64')}}});
   assert.notEqual(result.isError,true,JSON.stringify(result));assert.deepEqual(await readFile(path2),bytes);

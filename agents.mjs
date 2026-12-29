@@ -69,8 +69,9 @@ export const withPictures = body => body.replace(/data:image\/(png|jpe?g|gif|web
 });
 const shown = (m, summary = false) => {
   const base = { ...heading(m), at: new Date(m.at).toISOString(), ...(m.inReplyTo ? { in_reply_to: m.inReplyTo } : {}), ...(m.readBy ? { read_by: m.readBy } : {}) };
-  if (!summary) return { ...base, body: withPictures(m.body) };
-  const text = String(m.body ?? ''), bytes = Buffer.byteLength(text);
+  const text = withPictures(String(m.body ?? ''));
+  if (!summary) return { ...base, body: text };
+  const bytes = Buffer.byteLength(text);
   const preview = text.length > SUMMARY_PREVIEW ? text.slice(0, SUMMARY_PREVIEW) + '...' : text;
   return { ...base, body_preview: preview, body_bytes: bytes, truncated: text.length > SUMMARY_PREVIEW };
 };

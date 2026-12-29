@@ -43,28 +43,28 @@ async function map({args,required,addUsage}:ToolInvocation){
 }
 const searchArgs=({args,required}:ToolInvocation)=>({root:required('root'),pattern:required('pattern'),glob:args.glob===undefined?undefined:required('glob'),regex:args.regex,limit:args.limit,kind:args.kind});
 export function registerSearchTools(r:ToolRegistry<ToolInvocation>){
-  r.bind('nexus_build_diagram',({args,required})=>json(buildDrawioDiagram(required('title'),args.nodes,args.edges)));
-  r.bind('search_status',()=>searchStatus());
+  r.bind('build_diagram',({args,required})=>json(buildDrawioDiagram(required('title'),args.nodes,args.edges)));
+  r.bind('file_index_status',()=>searchStatus());
   r.bind('find_files',find);
   r.bind('map_files',map);
-  r.bind('jev_search_content',({required,addUsage})=>searchContent(required('root'),required('pattern'),required('query'),addUsage));
-  r.bind('search_local',c=>json(searchLocal(searchArgs(c))));
-  r.bind('nexus_read_file',({args,required})=>json(readTextFile({path:required('path'),offset:args.offset,length:args.length})));
-  r.bind('nexus_read_document',({args,required})=>json(readDocument({path:required('path'),offset:args.offset,length:args.length,sheet:args.sheet===undefined?undefined:required('sheet')})));
-  r.bind('nexus_write_file',({args,required})=>json(writeTextFile({path:required('path'),content:args.content,overwrite:args.overwrite,expected_sha256:args.expected_sha256})));
-  r.bind('nexus_edit_file',({args,required})=>json(editTextFile({path:required('path'),old_text:args.old_text,new_text:args.new_text,expected_replacements:args.expected_replacements})));
-  r.bind('nexus_transfer_file',({args,required})=>json(Number.isSafeInteger(args.offset)&&args.offset>=0?transferPart(required('action'),required('path'),args):binaryTransfer({action:required('action'),path:required('path'),data:args.data,size:args.size,sha256:args.sha256})));
-  r.bind('nexus_upload_file',({args,required})=>{const f=fileInput(args.file);return json(binaryTransfer({action:'upload',path:required('path'),...f,data:f.size===0&&f.data===undefined?'':f.data}));});
+  r.bind('search_files_by_meaning',({required,addUsage})=>searchContent(required('root'),required('pattern'),required('query'),addUsage));
+  r.bind('search_file_contents',c=>json(searchLocal(searchArgs(c))));
+  r.bind('read_file',({args,required})=>json(readTextFile({path:required('path'),offset:args.offset,length:args.length})));
+  r.bind('read_document',({args,required})=>json(readDocument({path:required('path'),offset:args.offset,length:args.length,sheet:args.sheet===undefined?undefined:required('sheet')})));
+  r.bind('write_file',({args,required})=>json(writeTextFile({path:required('path'),content:args.content,overwrite:args.overwrite,expected_sha256:args.expected_sha256})));
+  r.bind('edit_file',({args,required})=>json(editTextFile({path:required('path'),old_text:args.old_text,new_text:args.new_text,expected_replacements:args.expected_replacements})));
+  r.bind('transfer_file',({args,required})=>json(Number.isSafeInteger(args.offset)&&args.offset>=0?transferPart(required('action'),required('path'),args):binaryTransfer({action:required('action'),path:required('path'),data:args.data,size:args.size,sha256:args.sha256})));
+  r.bind('upload_file',({args,required})=>{const f=fileInput(args.file);return json(binaryTransfer({action:'upload',path:required('path'),...f,data:f.size===0&&f.data===undefined?'':f.data}));});
   r.bind('list_directory',({args,required})=>json(listDirectory({path:required('path'),offset:args.offset,limit:args.limit,expected_snapshot:args.expected_snapshot})));
   r.bind('get_file_info',({args,required})=>json(getFileInfo({path:required('path'),hash:args.hash})));
   r.bind('read_multiple_files',({args})=>json(readMultipleFiles({paths:args.paths,offset:args.offset,length:args.length})));
   r.bind('create_directory',({required})=>json(createDirectory({path:required('path')})));
   r.bind('copy_file',({args,required})=>json(copyOrMoveFile({source:required('source'),destination:required('destination'),expected_sha256:args.expected_sha256})));
   r.bind('move_file',({args,required})=>json(copyOrMoveFile({source:required('source'),destination:required('destination'),expected_sha256:args.expected_sha256},true)));
-  r.bind('nexus_append_file',({args,required})=>json(appendTextFile({path:required('path'),content:args.content,expected_sha256:required('expected_sha256')})));
+  r.bind('append_file',({args,required})=>json(appendTextFile({path:required('path'),content:args.content,expected_sha256:required('expected_sha256')})));
   r.bind('start_search',c=>json(startSearch(searchArgs(c))));
   r.bind('get_more_search_results',({args,required})=>json(searchResults(required('search_id'),args.offset,args.limit)));
   r.bind('stop_search',({args,required})=>json(stopSearch(required('search_id'),args.release===true)));
   r.bind('list_searches',()=>json(listSearches()));
-  r.bind('nexus_read_image',({required})=>json(readImage({path:required('path')})));
+  r.bind('read_image',({required})=>json(readImage({path:required('path')})));
 }

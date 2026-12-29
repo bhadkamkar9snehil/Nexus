@@ -22,7 +22,7 @@ async function connect(name: string) {
   after(() => client.close());
   await client.listTools();
   const text = async (tool: string, args: object) => ((await client.callTool({ name: tool, arguments: args as Record<string, unknown> })).content as { text: string }[]).map(part => part.text);
-  return { client, text, mail: async (args: object) => JSON.parse((await text('nexus_mail', args))[0]) };
+  return { client, text, mail: async (args: object) => JSON.parse((await text('message_agents', args))[0]) };
 }
 const hook = (event: string, session = 's1') => {
   const run = spawnSync(process.execPath, [join(home, '..', 'nexus-hook.mjs')], { input: JSON.stringify({ hook_event_name: event, session_id: session, cwd: folder }), encoding: 'utf8', env: process.env });
@@ -52,9 +52,9 @@ test('one agent writes to another here, is answered, and each message is announc
   const sent = await claude.mail({ action: 'send', to: self + '/codex', subject: 'Port', body: 'Which port does the API use?' });
   assert.equal(sent.delivered, true);
   // The other agent hears of it with its next Nexus answer, once.
-  assert.match((await codex.text('nexus_time', {})).join('\n'), /a message for you from .*claude-code-/);
-  assert.doesNotMatch((await codex.text('nexus_time', {})).join('\n'), /message for you/);
-  assert.doesNotMatch((await claude.text('nexus_time', {})).join('\n'), /message for you/, 'not its own message');
+  assert.match((await codex.text('get_time', {})).join('\n'), /a message for you from .*claude-code-/);
+  assert.doesNotMatch((await codex.text('get_time', {})).join('\n'), /message for you/);
+  assert.doesNotMatch((await claude.text('get_time', {})).join('\n'), /message for you/, 'not its own message');
 
   const [question] = (await codex.mail({ action: 'inbox' })).messages;
   assert.equal(question.body, 'Which port does the API use?');
@@ -75,10 +75,12 @@ test('one agent writes to another here, is answered, and each message is announc
   assert.equal(answer.messages[0].in_reply_to, sent.messageId);
   assert.deepEqual((await claude.mail({ action: 'status', message_id: sent.messageId })).answers.map((a: { body: string }) => a.body), ['8769']);
   // The same arrival is an event with the agent it is for.
-  const events = JSON.parse((await codex.text('nexus_events', { action: 'poll', name: 'peer.message', cursor: 's0', arguments: { to: 'codex' } }))[0]).events;
+  const events = JSON.parse((await codex.text('poll_events', { action: 'poll', name: 'peer.message', cursor: 's0', arguments: { to: 'codex' } }))[0]).events;
   assert.deepEqual(events.map((e: { data: { to: string } }) => e.data.to), ['codex']);
   assert.ok(!JSON.stringify(events).includes('Which port'));
 
+  await claude.mail({ action: 'send', to: self + '/codex', body: 'data:image/png;base64,' + Buffer.alloc(900).toString('base64') });
+  assert.match((await codex.mail({ action: 'inbox', summary: true })).messages[0].body_preview, /\.png$/, 'the short form names the picture file too');
   // A message for an agent that has ended goes to the same app; one for an app that is not connected waits.
   const gone = here.agents.find((a: { app: string }) => a.app === 'codex').address;
   await codex.client.close();

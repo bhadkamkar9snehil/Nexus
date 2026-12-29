@@ -97,7 +97,7 @@ async function there(root, device, name, args, call = callDevice) {
 const ABOUT = "import{homedir,networkInterfaces,userInfo}from'node:os';console.log(JSON.stringify({home:homedir(),user:userInfo().username,cards:Object.values(networkInterfaces()).flat().filter(i=>!i.internal&&i.family==='IPv4'&&!i.address.startsWith('100.')).map(({mac,address,netmask})=>({mac,address,netmask}))}))";
 /** The home folder, the user and the network cards of a computer. The cards are kept for waking it. */
 async function about(root, device, call) {
-  const { output } = await there(root, device, 'nexus_run_script', { language: 'node', script: ABOUT, label: 'Devices page' }, call);
+  const { output } = await there(root, device, 'run_script', { language: 'node', script: ABOUT, label: 'Devices page' }, call);
   const { home = null, user = '', cards: found = [] } = (() => { try { return JSON.parse(output); } catch { return {}; } })();
   await keepCards(root, device.name, found);
   return { home, user };
@@ -109,7 +109,7 @@ function inDownloads(name) {
 }
 const REMOTE = {
   async details(root, device, _, call) {
-    const [apps, { home }] = await Promise.all([there(root, device, 'nexus_tailscale', { action: 'status' }, call).catch(() => null), about(root, device, call)]);
+    const [apps, { home }] = await Promise.all([there(root, device, 'tailscale_network', { action: 'status' }, call).catch(() => null), about(root, device, call)]);
     return { home, shared: apps?.shared ?? [] };
   },
   async files(root, device, { path, offset }, call) {
@@ -118,12 +118,12 @@ const REMOTE = {
   },
   async get_file(root, device, { path }, call) {
     const name = String(path ?? '').split(/[\\/]/).at(-1), local = inDownloads(name.replace(/[<>:"|?*\x00-\x1f]/g, '_') || 'file');
-    await there(root, device, 'nexus_transfer_file', { action: 'download', path, local_path: local }, call);
+    await there(root, device, 'transfer_file', { action: 'download', path, local_path: local }, call);
     return { saved: local, folder: dirname(local) };
   },
   async command(root, device, { text }, call) {
     if (!String(text ?? '').trim()) throw new Error('Type a command.');
-    const result = await there(root, device, 'nexus_run_script', { language: SCRIPTS[device.os].lock[0], script: String(text), wait_ms: 45_000, label: 'Devices page' }, call);
+    const result = await there(root, device, 'run_script', { language: SCRIPTS[device.os].lock[0], script: String(text), wait_ms: 45_000, label: 'Devices page' }, call);
     return { output: result.output ?? '', outcome: result.outcome, exit_code: result.exit_code ?? null };
   },
 };
@@ -141,7 +141,7 @@ const HERE = {
     await open.ssh((/^\w[\w.-]*$/.test(user ?? '') ? user + '@' : '') + device.address);
   },
   async settings(root, device, { open, call }) {
-    await there(root, device, 'nexus_tailscale', { action: 'set', settings: { web_settings: true }, confirm: true }, call);
+    await there(root, device, 'tailscale_network', { action: 'set', settings: { web_settings: true }, confirm: true }, call);
     await open.link(`http://${device.address}:5252`);
   },
 };
@@ -152,7 +152,7 @@ async function runThere(root, device, action, { call, read }) {
   if (action === 'clipboard' && !stdin) throw new Error('The clipboard holds no text.');
   // The card is needed to wake it later, and can only be asked for now.
   if (rests) await about(root, device, call).catch(() => {});
-  const result = await there(root, device, 'nexus_run_script', { language, script, ...(stdin && { stdin }), label: 'Devices page' }, call);
+  const result = await there(root, device, 'run_script', { language, script, ...(stdin && { stdin }), label: 'Devices page' }, call);
   if (result.outcome !== 'succeeded') throw new Error(`${device.name}: ${String(result.output ?? result.outcome).trim().slice(0, 300)}`);
   if (rests) resting.set(device.name, Date.now());
 }

@@ -28,7 +28,7 @@ async function connect(name: string) {
 test('Claude Code receives GitLab releases, but raw peer events and other GitLab kinds stay quiet', async () => {
   const { client, seen } = await connect('claude-code');
   assert.ok((client.getServerCapabilities() as any).experimental?.['claude/channel']);
-  assert.match(String(client.getInstructions()), /nexus_mail/);
+  assert.match(String(client.getInstructions()), /message_agents/);
   await sleep(1500); // the channel starts at the current end of the log
   await emit('', { name: 'peer.message', eventId: 'm1', data: { messageId: 'm1', from: 'pc', kind: 'chat', subject: 'build done' } });
   await emit('', { name: 'gitlab.event', eventId: 'g1', data: { kind: 'push', project: 'ssm/shared-computer-use', title: 'push noise' } });

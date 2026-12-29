@@ -1,8 +1,8 @@
-// nexus_review: what agents did through Nexus, what it cost and what to do differently. Reads the run log only: no arguments, paths or output are in it.
+// review_my_calls: what agents did through Nexus, what it cost and what to do differently. Reads the run log only: no arguments, paths or output are in it.
 import {recentRuns} from './run-history.mjs';
 import {createPatternWatch,ERROR_FIX,PATTERNS,tokens} from './agent-advice.mjs';
 const HOUR=3600_000,STALE_MS=150_000,LARGE_BYTES=40_000,MIN_COMPARE=20;
-const FILE_BYTES=new Set(['nexus_transfer_file','nexus_upload_file','nexus_read_image']); // their size is the file's, not text for the model
+const FILE_BYTES=new Set(['transfer_file','upload_file','read_image']); // their size is the file's, not text for the model
 const FAILED_RUN=new Set(['failed','timed_out','lost']);
 const percentile=(sorted,p)=>sorted.length?sorted[Math.min(sorted.length-1,Math.floor(sorted.length*p))]:null;
 const rate=(n,all)=>all?Math.round(n/all*1000)/10:null;
@@ -38,7 +38,7 @@ function outcomes(rows,findings,now){
    const code=row.errorType??'unknown';
    findings.add('error:'+row.tool+':'+code,row,{calls:1,ms:row.ms??0},{title:row.tool+' failed'+(/^[a-z_]+$/.test(code)&&code!=='unknown'?': '+code.replaceAll('_',' '):''),fix:ERROR_FIX[code]??'The failed answer named the reason. Change the call to match it before repeating it.'});
   }
-  if(row.tool==='nexus_run_script'&&FAILED_RUN.has(row.outcome))findings.add('failed_scripts',row,{calls:1,ms:row.ms??0});
+  if(row.tool==='run_script'&&FAILED_RUN.has(row.outcome))findings.add('failed_scripts',row,{calls:1,ms:row.ms??0});
   if(row.responseBytes>LARGE_BYTES&&!FILE_BYTES.has(row.tool))findings.add('large_answers',row,{bytes:row.responseBytes-LARGE_BYTES});
   if(row.status==='running'&&now-row.started>STALE_MS)findings.add('unfinished',row,{calls:1});
  }
@@ -79,9 +79,9 @@ export async function reviewRuns(root,{hours=24,limit=8,scope='all',client,conne
  const mine=rows.filter(r=>r.source!=='peer'&&(scope==='all'?!client||r.client===client:scope==='session'?r.conn===connection:r.client===client));
  return {status:'done',scope,...(client&&scope!=='session'?{client}:{}),...review(mine,{now,hours,limit}),
   coverage:{complete,oldest_at:rows[0]?.started??null},
-  next:'Apply the first fixes, then call nexus_review again later: trend shows whether it helped. nexus_get_trace opens an example.',decisions:0};
+  next:'Apply the first fixes, then call review_my_calls again later: trend shows whether it helped. get_call_trace opens an example.',decisions:0};
 }
-const UNUSED='Nexus is installed here but this client hardly used it in the last 7 days. It is quicker than a shell for: finding any file on the PC (find_files), running a script and waiting for its result (nexus_run_script), Office and PDF text (nexus_read_document), other computers (nexus_peers).';
+const UNUSED='Nexus is installed here but this client hardly used it in the last 7 days. It is quicker than a shell for: finding any file on the PC (find_files), running a script and waiting for its result (run_script), Office and PDF text (read_document), other computers (pair_computers).';
 /** What a session of an agent host should hear when it starts, as zero or one paragraphs. */
 export async function startLessons(root,event,env=process.env){
  if(event!=='SessionStart')return [];
@@ -94,5 +94,5 @@ export function sessionLessons(result){
  if(result.summary.calls<5)return UNUSED;
  if(!top.length)return '';
  return `Nexus self-review of the last ${Math.round(result.hours/24)} days for this client (${result.summary.calls} calls, ${result.summary.error_percent}% failed):\n`+
-  top.map(f=>`- ${f.title} (${f.count} times). ${f.fix}`).join('\n')+'\nnexus_review shows the details.';
+  top.map(f=>`- ${f.title} (${f.count} times). ${f.fix}`).join('\n')+'\nreview_my_calls shows the details.';
 }

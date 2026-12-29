@@ -25,9 +25,9 @@ test('ChatGPT bridge defaults to metadata-only and rejects command execution', {
   try {
     const tools = await client.listTools();
     const names = tools.tools.map(item => item.name).sort();
-    assert.deepEqual(names, ['list_processes', 'list_sessions', 'search_status']);
+    assert.deepEqual(names, ['file_index_status', 'list_processes', 'list_sessions']);
     assert.equal(names.includes('start_process'), false);
-    assert.equal(names.includes('nexus_read_file'), false);
+    assert.equal(names.includes('read_file'), false);
     const reply = await client.callTool({ name: 'list_sessions', arguments: {} });
     assert.equal(reply.isError, false);
     assert.equal(reply.content?.[0]?.type, 'text');
@@ -43,10 +43,10 @@ test('ChatGPT bridge exposes file-read tools only after explicit local opt-in', 
   const { client, transport } = await connectBridge(true);
   try {
     const names = (await client.listTools()).tools.map(tool => tool.name);
-    for (const name of ['find_files', 'search_local', 'nexus_read_file', 'nexus_read_document']) {
+    for (const name of ['find_files', 'search_file_contents', 'read_file', 'read_document']) {
       assert.ok(names.includes(name), name + ' not exposed');
     }
-    assert.equal(names.includes('nexus_write_file'), false);
+    assert.equal(names.includes('write_file'), false);
     assert.equal(names.includes('kill_process'), false);
     assert.equal(names.includes('start_process'), false);
   } finally {

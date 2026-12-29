@@ -107,7 +107,7 @@ export const hasDraftContent = (body: string, attachments: MediaAttachment[]) =>
 /** Text and each file travel as separate messages so a failing file never blocks the text. */
 export function buildOutgoingParts(body: string, attachments: MediaAttachment[]): {id: string; body: string}[] {
   const parts = [...(body.trim() ? [{id: 'text', body: body.trim()}] : []), ...attachments.map(a => ({id: a.id, body: formatAttachmentMarkdown(a)}))];
-  for (const p of parts) if (p.body.length > 128 * 1024) throw Error((p.id === 'text' ? 'Text' : 'An attachment') + ' exceeds 128 KiB. Shorten it or send the file with nexus_transfer_file.');
+  for (const p of parts) if (p.body.length > 128 * 1024) throw Error((p.id === 'text' ? 'Text' : 'An attachment') + ' exceeds 128 KiB. Shorten it or send the file with transfer_file.');
   return parts;
 }
 

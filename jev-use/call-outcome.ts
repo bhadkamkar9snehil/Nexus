@@ -19,10 +19,10 @@ export function errorCode(error:unknown) {
 }
 type Metrics={status?:unknown;error?:unknown;outcome?:unknown};
 export function callStatus(tool:string,{status,error}:Metrics) {
-  if(status==='done'||status==='verified'||tool==='search_status'&&status==='idle')return 'passed';
+  if(status==='done'||status==='verified'||tool==='file_index_status'&&status==='idle')return 'passed';
   // Several tools answer without a status field; those answers were once logged as errors.
   if(status===undefined)return error?'error':'passed';
   return status==='error'?'error':'blocked';
 }
 const RESULTS=['running','succeeded','failed','timed_out','stopped','lost'];
-export const runOutcome=(metrics:Metrics)=>RESULTS.includes(metrics.outcome as string)?metrics.outcome as string:undefined;
+export const runOutcome=(metrics:Metrics)=>metrics.status==='preview'?'preview':RESULTS.includes(metrics.outcome as string)?metrics.outcome as string:undefined;

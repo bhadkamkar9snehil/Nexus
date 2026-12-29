@@ -139,8 +139,8 @@ export function createFiles(){
  }
  return {capabilities:{maxInlineBytes:INLINE_BYTES,upload:{}},
   async call(name:string,args:any,cap:any,state:unknown){
-   if(name==='nexus_upload_file')return upload(args,cap,state);
-   if(state!==undefined&&(name==='nexus_transfer_file'||(typeof state==='string'&&state.startsWith('nexus-files:'))))throw invalid();
-   if(name==='nexus_transfer_file'&&args.action==='download'&&record(cap?.download))return download(args.path);
+   if(name==='upload_file')return upload(args,cap,state);
+   if(state!==undefined&&(name==='transfer_file'||(typeof state==='string'&&state.startsWith('nexus-files:'))))throw invalid();
+   if(name==='transfer_file'&&args.action==='download'&&record(cap?.download))return download(args.path);
   }};
 }

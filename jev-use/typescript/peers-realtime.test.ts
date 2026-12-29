@@ -35,12 +35,12 @@ const tool = async (name: string, args: Record<string, unknown>) => JSON.parse((
 test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting agent in real time', async () => {
   // Pairing: each side adds the other, hands over the returned token, then sets the token it received.
   const a = await addPeer(rootA, { name: 'laptop-b', url });
-  const b = await tool('nexus_peers', { action: 'add', name: 'laptop-a', url: 'http://127.0.0.1:1', outbound_token: a.inbound });
+  const b = await tool('pair_computers', { action: 'add', name: 'laptop-a', url: 'http://127.0.0.1:1', outbound_token: a.inbound });
   await assert.rejects(sendMessage(rootA, { to: 'laptop-b', body: 'too early' }), /unpaired/);
   await setPeer(rootA, 'laptop-b', { outbound: b.peer.inbound });
 
   const started = Date.now();
-  const waiting = tool('nexus_mail', { action: 'wait', timeout_ms: 20000 });
+  const waiting = tool('message_agents', { action: 'wait', timeout_ms: 20000 });
   await sleep(700);
   await sendMessage(rootA, { to: 'laptop-b', kind: 'chat', subject: 'sync', body: 'ping from laptop A' });
   const got = await waiting;
@@ -49,13 +49,13 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
   assert.equal(got.messages[0].from, 'laptop-a');
   assert.ok(Date.now() - started < 5000, 'delivered within seconds, not on a poll interval');
 
-  // The same arrival is an event: agents on laptop B can also follow it through nexus_events / MCP events.
-  const events = await tool('nexus_events', { action: 'poll', name: 'peer.message', cursor: 's0' });
+  // The same arrival is an event: agents on laptop B can also follow it through poll_events / MCP events.
+  const events = await tool('poll_events', { action: 'poll', name: 'peer.message', cursor: 's0' });
   assert.equal(events.events.at(-1).data.from, 'laptop-a');
   assert.equal(events.events.at(-1).data.kind, 'chat');
 
   // A reply travels the other way once B knows A's token and url.
-  assert.equal((await tool('nexus_mail', { action: 'wait', timeout_ms: 1000 })).result, 'timeout');
+  assert.equal((await tool('message_agents', { action: 'wait', timeout_ms: 1000 })).result, 'timeout');
 
   const receiverA = await startWebhook(rootA, { host: '127.0.0.1', port: 0 });
   await once(receiverA, 'listening');
@@ -65,13 +65,13 @@ test('two-step pairing, then a message from laptop A reaches laptop B\'s waiting
     await addPeer(rootB, { name: 'laptop-a', url: `http://127.0.0.1:${addressA.port}` });
     const fileLink = '\n\n[Media: notes.txt](data:application/octet-stream;base64,aGVsbG8=)';
     const body = 'x'.repeat(65536 - fileLink.length) + fileLink;
-    const queued = await tool('nexus_mail', { action: 'send', to: 'laptop-a', body });
+    const queued = await tool('message_agents', { action: 'send', to: 'laptop-a', body });
     assert.equal(queued.state, 'queued');
     const [claim] = claimOutbound(rootB, { id: queued.messageId });
     assert.ok(claim);
     assert.equal((await deliverClaim(rootB, claim)).delivered, true);
     assert.equal((await readMailbox(rootA))[0].body, body);
-    const rejected = await client.callTool({ name: 'nexus_mail', arguments: { action: 'send', to: 'laptop-a', body: body + 'x' } });
+    const rejected = await client.callTool({ name: 'message_agents', arguments: { action: 'send', to: 'laptop-a', body: body + 'x' } });
     assert.equal(rejected.isError, true);
   } finally { receiverA.close(); }
 });

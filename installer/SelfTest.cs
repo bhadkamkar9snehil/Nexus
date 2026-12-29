@@ -87,11 +87,11 @@ internal static class SelfTest
         try
         {
             Directory.CreateDirectory(Path.Combine(root, ".codex"));
-            var source = Path.Combine(root, "skills", "shared-harness");
+            var source = Path.Combine(root, "skills", "use-computer");
             Directory.CreateDirectory(Path.Combine(source, "references"));
             File.WriteAllText(Path.Combine(source, "SKILL.md"), "initial");
             File.WriteAllText(Path.Combine(source, "references", "tools.md"), "reference");
-            var destination = Path.Combine(root, ".codex", "skills", "shared-harness");
+            var destination = Path.Combine(root, ".codex", "skills", "use-computer");
             var installed = Path.Combine(destination, "SKILL.md");
             Program.InstallSkill(root, "codex", update: false, profile: root);
             File.WriteAllText(Path.Combine(source, "SKILL.md"), "updated");

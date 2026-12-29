@@ -42,7 +42,7 @@ try {
     });
     await new Promise(resolve => fixture.listen(0, '127.0.0.1', resolve));
     try {
-      await check('jev_browse', {
+      await check('browse_website', {
         url: 'http://127.0.0.1:' + fixture.address().port + (process.argv[4] === 'playwright' ? '?text=1' : ''),
         goal: process.argv[4] === 'playwright' ? 'Fill Name using the supplied value, check both Blue and Green, then click Confirm and verify the result' : 'Check both Blue and Green, then click Confirm and verify the result',
         ...(process.argv[4] === 'playwright' ? { backend: 'playwright', session: 'smoke', fields: { Name: 'Harness test' } } : {}),
@@ -55,7 +55,7 @@ try {
       fixture.close();
     }
   } else if (files) {
-    await check('search_status', {}, x => {
+    await check('file_index_status', {}, x => {
       const result = JSON.parse(x[0].text);
       if (!result.running || !result.drives?.length) throw new Error('Search index not ready');
       return { status: result.status, records: result.records, workingSetBytes: result.workingSetBytes, readingViaBroker: result.readingViaBroker };
@@ -71,7 +71,7 @@ try {
       return { status: result.status, best: result.best.path, search_ms: result.search_ms, decisions: result.decisions };
     });
   } else if (search) {
-    await check('jev_search_content', { root: join(import.meta.dirname, '..'), pattern: 'DPAPI', query: 'How does the harness store a teammate API key?' }, x => {
+    await check('search_files_by_meaning', { root: join(import.meta.dirname, '..'), pattern: 'DPAPI', query: 'How does the harness store a teammate API key?' }, x => {
       const result = JSON.parse(x[0].text);
       if (result.status !== 'done' || !result.best) throw new Error('Search did not identify evidence');
       return { status: result.status, bestPath: result.best.path, line: result.best.line, decisions: result.decisions, truncated: result.truncated };
@@ -79,7 +79,7 @@ try {
   } else if (desktop) {
     const target = process.argv[3] === 'launch' ? { launch_aumid: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' }
       : process.argv[3] ? { window_id: Number(process.argv[3]) } : {};
-    await check('jev_desktop', { app: 'Calculator', ...target, goal: 'Click the Seven button to enter seven. If the display already has a digit, click Clear first.', expect: 'Display is 7', max_steps: 5 }, x => x);
+    await check('operate_app', { app: 'Calculator', ...target, goal: 'Click the Seven button to enter seven. If the display already has a digit, click Clear first.', expect: 'Display is 7', max_steps: 5 }, x => x);
   } else {
     await check('list_apps', {}, x => ({ count: x.apps?.length }));
     const { structuredContent } = await client.callTool({ name: 'list_windows', arguments: {} });

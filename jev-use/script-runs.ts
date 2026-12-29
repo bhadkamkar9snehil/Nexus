@@ -1,4 +1,4 @@
-// nexus_run_script: one call that writes, runs and reports a script. nexus_runs: what ran, how it ended and why.
+// run_script: one call that writes, runs and reports a script. list_runs: what ran, how it ended and why.
 // Runs use the managed terminal worker, so they survive client restarts and appear on the desktop Tasks page.
 import {createHash} from 'node:crypto';
 import {existsSync} from 'node:fs';

@@ -25,7 +25,7 @@ test('Nexus serves the 2026-07-28 revision and the 2025-era handshake from one s
   const client = await modern();
   try {
     assert.equal(client.getProtocolEra(), 'modern');
-    assert.ok((await client.listTools()).tools.some(t => t.name === 'search_status'));
+    assert.ok((await client.listTools()).tools.some(t => t.name === 'file_index_status'));
     assert.ok(client.getServerCapabilities()?.extensions?.['io.modelcontextprotocol/events'], 'events extension advertised');
   } finally { await client.close(); }
   const legacy = await connect();
@@ -98,12 +98,12 @@ test('events/poll follows the cursor, filters, pages, bounds by age and reports 
   } finally { await client.close(); }
 });
 
-test('2025-era clients can call the extension methods and the nexus_events tool', async () => {
+test('2025-era clients can call the extension methods and the poll_events tool', async () => {
   const client = await connect();
   try {
     const list = await client.request({ method: 'events/list', params: {} }, Any) as any;
     assert.deepEqual(list.events.map((e: any) => e.name).sort(), eventNames);
-    const call = async (args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name: 'nexus_events', arguments: args })).content as { text: string }[])[0].text);
+    const call = async (args: Record<string, unknown>) => JSON.parse(((await client.callTool({ name: 'poll_events', arguments: args })).content as { text: string }[])[0].text);
     const begin = await call({ action: 'poll', name: 'peer.message', cursor: null });
     await emit('', { name: 'peer.message', eventId: 'm-tool', data: { messageId: 'm-tool', from: 'mahesh', kind: 'chat', subject: '' } });
     const next = await call({ action: 'poll', name: 'peer.message', cursor: begin.cursor });

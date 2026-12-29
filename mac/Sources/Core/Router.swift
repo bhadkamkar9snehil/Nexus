@@ -11,7 +11,7 @@ enum Place: String, CaseIterable, Identifiable {
         switch self {
         case .home, .messages, .tools: []
         case .devices: [("all", "All"), ("sharing", "Sharing"), ("network", "Network"), ("access", "Access")]
-        case .calls: [("calls", "Calls"), ("commands", "Commands"), ("review", "Review"), ("usage", "Usage")]
+        case .calls: [("sessions", "Sessions"), ("calls", "Calls"), ("commands", "Commands"), ("review", "Review"), ("usage", "Usage")]
         case .settings: [("general", "General"), ("apps", "Apps"), ("keys", "Keys"), ("updates", "Updates"), ("health", "Health")]
         }
     }

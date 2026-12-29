@@ -4,11 +4,11 @@ import { join } from 'node:path';
 const transport = new StdioClientTransport({ command: process.execPath, args: [join(import.meta.dirname, 'start.mjs')], stderr: 'ignore' });
 const client = new Client({ name: 'decision-smoke', version: '1' });
 const cases = [
-  ['jev_select_workflow', { request: 'Find the local folder named invoices by filename on C drive.' }, r => r.selected === 'file_lookup'],
-  ['jev_rank_results', { query: 'invoice total', candidates: [{ id: 'photo', text: 'Family holiday photograph' }, { id: 'invoice', text: 'Invoice INV-42 total INR 1250' }] }, r => r.best_id === 'invoice'],
-  ['jev_classify_failure', { operation: 'connect to website', evidence: 'HTTP 401 Unauthorized: your sign-in session has expired.' }, r => r.selected === 'authentication'],
-  ['jev_verify_result', { request: 'Calculate two plus two.', evidence: 'Calculator accessibility display reads 4.' }, r => r.verdict === 'satisfied'],
-  ['jev_verify_result', { request: 'Save a PDF invoice.', evidence: 'The browser still shows the login page. No PDF has been saved.' }, r => r.verdict === 'not_satisfied'],
+  ['suggest_workflow', { request: 'Find the local folder named invoices by filename on C drive.' }, r => r.selected === 'file_lookup'],
+  ['rank_results', { query: 'invoice total', candidates: [{ id: 'photo', text: 'Family holiday photograph' }, { id: 'invoice', text: 'Invoice INV-42 total INR 1250' }] }, r => r.best_id === 'invoice'],
+  ['diagnose_failure', { operation: 'connect to website', evidence: 'HTTP 401 Unauthorized: your sign-in session has expired.' }, r => r.selected === 'authentication'],
+  ['judge_result', { request: 'Calculate two plus two.', evidence: 'Calculator accessibility display reads 4.' }, r => r.verdict === 'satisfied'],
+  ['judge_result', { request: 'Save a PDF invoice.', evidence: 'The browser still shows the login page. No PDF has been saved.' }, r => r.verdict === 'not_satisfied'],
 ];
 try {
   await client.connect(transport);

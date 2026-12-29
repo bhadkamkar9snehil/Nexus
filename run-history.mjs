@@ -1,5 +1,6 @@
 // Shared bounded reader for the Desktop inspector and read-only MCP history.
 import {runsFile} from './data-folder.mjs';
+import {currentName} from './tool-names.mjs';
 import {appendFileSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -37,6 +38,7 @@ function parseRuns(bytes,offset){
   try{
    const row=JSON.parse(line);
    if(typeof row?.id!=='string'||!finite(row.at)){invalid++;continue}
+   if(row.tool)row.tool=currentName(row.tool);
    const first=rows.get(row.id);
    rows.set(row.id,{...first,...row,started:first?.started??(finite(row.started)?row.started:row.at-(finite(row.ms)?row.ms:0)),startEstimated:first?.startEstimated??(!finite(row.started)&&row.status!=='running')});
   }catch{invalid++}
@@ -134,7 +136,7 @@ function queryFilters(args){
 }
 function matches(row,q){
  return (q.since===undefined||row.started>=q.since)&&(q.until===undefined||row.started<=q.until)
-  &&(!q.tool||row.tool===q.tool)&&(!q.status||row.status===q.status)&&(!q.client||row.client===q.client||row.clientId===q.client||row.clientId===clientKey(q.client))
+  &&(!q.tool||row.tool===currentName(q.tool))&&(!q.status||row.status===q.status)&&(!q.client||row.client===q.client||row.clientId===q.client||row.clientId===clientKey(q.client))
   &&(!q.task_id||row.taskId===q.task_id)&&(!q.trace_id||row.traceId===q.trace_id)&&(q.source==='all'||row.source===q.source);
 }
 // `top` marks a cursor into an older window: the end of the newer window that follows it.

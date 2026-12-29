@@ -28,7 +28,7 @@ enum AttachmentReader {
             name = url.lastPathComponent
             mime = Self.mime(for: name)
             let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isDirectoryKey])
-            guard values?.isDirectory != true else { throw NexusError("\(name) is a folder. Attach files, or send a folder with nexus_transfer_file.") }
+            guard values?.isDirectory != true else { throw NexusError("\(name) is a folder. Attach files, or send a folder with transfer_file.") }
             size = values?.fileSize ?? 0
             // Only pictures can be made smaller; anything else this large is refused before it is read.
             if size > (MediaAttachment.kind(of: mime) == .image ? 80_000_000 : MediaAttachment.limit) { throw tooLarge(name) }

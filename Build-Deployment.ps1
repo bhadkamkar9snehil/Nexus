@@ -38,7 +38,7 @@ function Build-Installer([string]$stage, [string]$outputDir, [string]$Version) {
 
 $phase = [Diagnostics.Stopwatch]::StartNew()
 $total = [Diagnostics.Stopwatch]::StartNew()
-$native = @(); $assets = @()
+$native = @(); $assets = @(); $macBuild = @()
 if ($Version -notmatch '^[A-Za-z0-9.-]+$') { throw 'Invalid version label.' }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -118,17 +118,18 @@ if (-not $InstallerOnly) {
     Get-FileHash -LiteralPath $output -Algorithm SHA256
     Write-Host ('Deployment ZIP: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
 }
-if ($Installer) { Build-Installer $stage $outputDir $Version }
+# Both packagers read the validated stage and write separate archives.
 if ($Mac) {
-    $phase.Restart()
-    & node (Join-Path $PSScriptRoot 'tools\build-mac.mjs') $Version --ref $SourceRef --stage $stage --out $outputDir
-    if ($LASTEXITCODE -ne 0) { throw 'Mac package build failed.' }
-    Write-Host ('Mac package: {0:N1}s' -f $phase.Elapsed.TotalSeconds)
+    $macBuild = @(Start-BuildStep 'Mac package' 'node.exe' @(
+        (Join-Path $PSScriptRoot 'tools\build-mac.mjs'), $Version, '--ref', $SourceRef, '--stage', $stage, '--out', $outputDir
+    ))
 }
+if ($Installer) { Build-Installer $stage $outputDir $Version }
+if ($Mac) { Wait-BuildStep $macBuild }
 Write-Host ('Build total: {0:N1}s' -f $total.Elapsed.TotalSeconds)
 } finally {
     # Unlink the shared packages first, so that deleting the stage cannot reach them.
-    foreach ($step in $native + $assets) { if ($step -and -not $step.Process.HasExited) { & taskkill.exe /PID $step.Process.Id /T /F | Out-Null } }
+    foreach ($step in $native + $assets + $macBuild) { if ($step -and -not $step.Process.HasExited) { & taskkill.exe /PID $step.Process.Id /T /F | Out-Null } }
     Remove-NodeModules (Join-Path $stage 'jev-use')
     Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

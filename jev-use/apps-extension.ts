@@ -5,7 +5,7 @@ import type { McpServer } from '@modelcontextprotocol/server';
 
 export const APPS = 'io.modelcontextprotocol/ui', APP_TYPE = 'text/html;profile=mcp-app';
 const ACTIVITY = 'ui://nexus/activity.html';
-const VIEWS: Record<string, string> = { nexus_review: ACTIVITY, nexus_get_recent_calls: ACTIVITY };
+const VIEWS: Record<string, string> = { review_my_calls: ACTIVITY, list_recent_calls: ACTIVITY };
 
 export const showsApps = (capabilities: Record<string, any>) => capabilities.extensions?.[APPS]?.mimeTypes?.includes?.(APP_TYPE) === true;
 export const viewOf = (tool: string) => VIEWS[tool] && { ui: { resourceUri: VIEWS[tool] } };

@@ -5,7 +5,7 @@ export const places:{id:Place;label:string;views:[string,string][]}[]=[
  {id:'home',label:'Home',views:[]},
  {id:'devices',label:'Devices',views:[['all','All'],['sharing','Sharing'],['network','Network'],['access','Access']]},
  {id:'messages',label:'Messages',views:[]},
- {id:'calls',label:'Calls',views:[['calls','Calls'],['commands','Commands'],['review','Review'],['usage','Usage']]},
+ {id:'calls',label:'Calls',views:[['sessions','Sessions'],['calls','Calls'],['commands','Commands'],['review','Review'],['usage','Usage']]},
  {id:'tools',label:'Tools',views:[]},
  {id:'settings',label:'Settings',views:[]},
 ];

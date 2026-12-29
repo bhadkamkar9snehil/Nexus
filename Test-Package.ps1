@@ -4,7 +4,7 @@ $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot 'jev-use')
 try {
     $tsc = Join-Path $PWD 'node_modules\typescript\bin\tsc'
-    $modules = @('monitor.mjs','run-history.mjs','agent-advice.mjs','agent-review.mjs','peer-install.mjs','peer-tools.mjs','coordination-lock.mjs','database.mjs','changes.mjs','peers-api.mjs','agents.mjs','apps.mjs','tailscale.mjs','tailscale-admin.mjs','device-actions.mjs','peer-message-store.mjs','events.mjs','peers.mjs','webhook.mjs','relay-client.mjs','runtime-status.mjs' |
+    $modules = @('monitor.mjs','run-history.mjs','agent-advice.mjs','agent-review.mjs','peer-install.mjs','peer-tools.mjs','coordination-lock.mjs','database.mjs','changes.mjs','peers-api.mjs','agents.mjs','apps.mjs','tool-names.mjs','tailscale.mjs','tailscale-admin.mjs','device-actions.mjs','peer-message-store.mjs','events.mjs','peers.mjs','webhook.mjs','relay-client.mjs','runtime-status.mjs' |
         ForEach-Object { Join-Path $PSScriptRoot $_ }) + @('terminal-worker.mjs','chatgpt-bridge.mjs','remote-host.mjs','start.mjs' | ForEach-Object { Join-Path $PWD $_ })
     $steps = @(
         Start-BuildStep 'TypeScript validation' 'node.exe' @($tsc, '--noEmit', '--target', 'es2022', '--module', 'nodenext', '--strict', '--skipLibCheck', '--types', 'node', '--ignoreConfig', 'shared.ts')

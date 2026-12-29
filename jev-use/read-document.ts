@@ -15,7 +15,7 @@ export async function readDocument(options: Options) {
   if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10_000_000) throw new Error('Invalid offset');
   const resolved = await guardPath(path, options.allowedRoots, 'NEXUS_READ_ROOTS');
   const format = extname(resolved).toLowerCase().slice(1);
-  if (!['docx', 'xlsx', 'pdf'].includes(format)) throw new Error('Supported formats: .docx, .xlsx, .pdf (use nexus_read_file for text)');
+  if (!['docx', 'xlsx', 'pdf'].includes(format)) throw new Error('Supported formats: .docx, .xlsx, .pdf (use read_file for text)');
   const buffer = await readBounded(resolved,MAX_FILE_BYTES,'File exceeds 25 MiB');
 
   if (format === 'docx') {

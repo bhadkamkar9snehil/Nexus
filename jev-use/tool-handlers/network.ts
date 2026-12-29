@@ -4,7 +4,7 @@ import type { ToolRegistry } from '../tool-registry.js';
 import type { ToolInvocation } from '../tool-context.js';
 
 export function registerNetworkTools(registry: ToolRegistry<ToolInvocation>) {
-  registry.bind('nexus_tailscale', async ({ args }) => JSON.stringify(await tailscale(args, { confirmed: args.confirm === true })));
+  registry.bind('tailscale_network', async ({ args }) => JSON.stringify(await tailscale(args, { confirmed: args.confirm === true })));
   registry.bind('network_probe', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
     if (args.ports !== undefined && !Array.isArray(args.ports)) throw new Error('Invalid ports');

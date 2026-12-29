@@ -31,24 +31,22 @@ internal sealed record RecoverySnapshot(string Root, string Version, DateTimeOff
             throw new InvalidDataException("The registered and installed Nexus versions do not match.");
         var snapshot = Path.Combine(store, $"snapshot-{version}-{DateTime.UtcNow:yyyyMMddTHHmmss}-{Guid.NewGuid():N}");
         var partial = snapshot + ".partial";
-        var files = PayloadFiles(root).ToArray();
-        if (new DriveInfo(Path.GetPathRoot(store)!).AvailableFreeSpace < files.Sum(f => new FileInfo(f).Length) + 128L * 1024 * 1024)
+        Resolve(root, "VERSION"); // Refuses an installation behind a directory link; the scan below skips links.
+        var files = PayloadFiles(new DirectoryInfo(root)).ToArray();
+        if (new DriveInfo(Path.GetPathRoot(store)!).AvailableFreeSpace < files.Sum(f => f.Length) + 128L * 1024 * 1024)
             throw new IOException("Not enough free space for the previous Nexus installation.");
         try
         {
             var previous = Latest(store, root);
+            var installed = InstalledHashes(root);
             var copied = new ConcurrentDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             Each(files, file =>
             {
-                var relative = Path.GetRelativePath(root, file);
+                var relative = Path.GetRelativePath(root, file.FullName);
                 var destination = Path.Combine(partial, "payload", relative);
-                var source = Resolve(root, relative);
-                if (previous is null || !Reuse(previous.Value, relative, source, destination, out var hash))
-                {
-                    Copy(source, destination);
-                    hash = Hash(destination);
-                }
-                copied[relative] = hash;
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                copied[relative] = previous is { } last && Reuse(last, installed, relative, file, destination)
+                    ? last.Hashes[relative] : CopyAndHash(file, destination);
             });
             var hashes = new Dictionary<string, string>(copied, StringComparer.OrdinalIgnoreCase);
             var receipt = new RecoverySnapshot(root, version, DateTimeOffset.UtcNow, hashes, hive, hive is null ? null : ReadRegistry(hive));
@@ -77,19 +75,42 @@ internal sealed record RecoverySnapshot(string Root, string Version, DateTimeOff
         return null;
     }
 
-    // Most files do not change between versions. Snapshots are never edited, so an equal file of the last one is linked, not copied.
-    // The linked file is read back like a copied one, so a damaged snapshot is never carried forward.
-    private static bool Reuse((string Payload, Dictionary<string, string> Hashes) previous, string relative, string source, string destination, out string hash)
+    // Most files do not change between versions. Snapshots are never edited, so an equal file of the last one is linked without reading it.
+    // Copies keep the write time, so equal size and time mean an unchanged file. The hash list of the installed version catches builds that
+    // repeat a time. Damage inside a snapshot is found by Load, before anything is restored.
+    private static bool Reuse((string Payload, Dictionary<string, string> Hashes) previous, Dictionary<string, string> installed,
+        string relative, FileInfo source, string destination)
     {
-        hash = "";
-        if (!previous.Hashes.TryGetValue(relative, out var expected)) return false;
-        var saved = new FileInfo(Path.Combine(previous.Payload, relative));
-        if (!saved.Exists || saved.Length != new FileInfo(source).Length || Hash(source) != expected) return false;
-        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-        if (!CreateHardLinkW(destination, saved.FullName, IntPtr.Zero)) return false;
-        if ((hash = Hash(destination)) == expected) return true;
-        File.Delete(destination);
-        return false;
+        if (!previous.Hashes.TryGetValue(relative, out var saved)) return false;
+        if (installed.TryGetValue(relative, out var current) && !current.Equals(saved, StringComparison.OrdinalIgnoreCase)) return false;
+        var file = new FileInfo(Path.Combine(previous.Payload, relative));
+        return file.Exists && file.Length == source.Length && file.LastWriteTimeUtc == source.LastWriteTimeUtc
+            && CreateHardLinkW(destination, file.FullName, IntPtr.Zero);
+    }
+
+    private static Dictionary<string, string> InstalledHashes(string root)
+    {
+        var file = Path.Combine(root, PayloadManifest.FileName);
+        try { if (File.Exists(file)) return PayloadManifest.Read(file); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { }
+        return [];
+    }
+
+    private static string CopyAndHash(FileInfo source, string destination)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using (var input = new FileStream(source.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 1, FileOptions.SequentialScan))
+        using (var output = new FileStream(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1))
+        {
+            var buffer = new byte[128 * 1024];
+            for (int count; (count = input.Read(buffer)) > 0;)
+            {
+                hash.AppendData(buffer, 0, count);
+                output.Write(buffer, 0, count);
+            }
+        }
+        File.SetLastWriteTimeUtc(destination, source.LastWriteTimeUtc);
+        return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -186,13 +207,14 @@ internal sealed record RecoverySnapshot(string Root, string Version, DateTimeOff
             Directory.Delete(directory, true);
     }
 
-    private static IEnumerable<string> PayloadFiles(string directory)
+    // One scan gives the names, sizes and write times.
+    private static IEnumerable<FileInfo> PayloadFiles(DirectoryInfo directory)
     {
-        foreach (var file in Directory.EnumerateFiles(directory, "*", Entries))
-            if (IsPayloadFile(Path.GetFileName(file)))
+        foreach (var file in directory.EnumerateFiles("*", Entries))
+            if (IsPayloadFile(file.Name))
                 yield return file;
-        foreach (var child in Directory.EnumerateDirectories(directory, "*", Entries))
-            if (IsPayloadDirectory(Path.GetFileName(child)))
+        foreach (var child in directory.EnumerateDirectories("*", Entries))
+            if (IsPayloadDirectory(child.Name))
                 foreach (var file in PayloadFiles(child)) yield return file;
     }
 

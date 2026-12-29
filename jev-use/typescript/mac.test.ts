@@ -50,7 +50,7 @@ test('tools take a device only when there are other computers, and a call from o
     assert.deepEqual(ownDevices(registry), []);
     await writeFile(join(registry, 'peers.json'), JSON.stringify({ self: 'here', peers: [{ name: 'desk', own: true, enabled: true, outbound: 'x' }, { name: 'mate', enabled: true, outbound: 'x' }] }));
     assert.deepEqual(ownDevices(registry), ['desk']);
-    assert.equal(await callDevice(registry, 'HERE', 'nexus_time', {}), undefined);
+    assert.equal(await callDevice(registry, 'HERE', 'get_time', {}), undefined);
     process.env.NEXUS_REMOTE_CALL = '1';
     assert.deepEqual(ownDevices(registry), []);
     assert.ok(withDevice({ name: 'x', description: 'x', inputSchema: { type: 'object', properties: {}, required: [], additionalProperties: false } }).inputSchema.properties.device);

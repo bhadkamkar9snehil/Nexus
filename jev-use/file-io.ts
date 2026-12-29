@@ -21,7 +21,7 @@ export const markOf=(bytes:Buffer)=>Object.keys(BOM).find(name=>bytes.subarray(0
 export function decodeText(buffer:Buffer):{text:string;encoding:TextEncoding} {
   const mark=markOf(buffer);
   if(mark)return {text:new TextDecoder(mark==='utf-8-bom'?'utf-8':mark,{fatal:true}).decode(buffer),encoding:mark};
-  if(buffer.includes(0))throw new Error('Binary file; use nexus_read_document, nexus_read_image, nexus_transfer_file or nexus_run_script');
+  if(buffer.includes(0))throw new Error('Binary file; use read_document, read_image, transfer_file or run_script');
   try{return {text:new TextDecoder('utf-8',{fatal:true}).decode(buffer),encoding:'utf-8'};}
   catch{return {text:buffer.toString('latin1').replace(/[\x80-\x9f]/g,char=>ANSI[char.charCodeAt(0)-128]!),encoding:'windows-1252'};}
 }
@@ -31,7 +31,7 @@ export function encodeText(text:string,encoding:TextEncoding='utf-8'):Buffer {
   if(encoding==='windows-1252'){
     const bytes=Array.from(text,ansiByte);
     const lost=bytes.indexOf(-1);
-    if(lost>=0)throw new Error('The file is windows-1252 and cannot hold '+JSON.stringify(Array.from(text)[lost])+'; rewrite it with nexus_write_file to make it UTF-8');
+    if(lost>=0)throw new Error('The file is windows-1252 and cannot hold '+JSON.stringify(Array.from(text)[lost])+'; rewrite it with write_file to make it UTF-8');
     return Buffer.from(bytes);
   }
   const body=Buffer.from(text,'utf16le');
@@ -49,7 +49,7 @@ export async function readLargeLines(path:string,offset:number,length:number,max
   const add=(part:string)=>{if(line.length+part.length>maxChars)cut=true;line=(line+part).slice(0,maxChars);};
   for await(const chunk of createReadStream(path,{highWaterMark:1024*1024})){
     const parts=decoder.decode(chunk,{stream:true}).split('\n');
-    if(parts[0]!.includes('\0'))throw new Error('Binary file; use nexus_transfer_file or nexus_run_script');
+    if(parts[0]!.includes('\0'))throw new Error('Binary file; use transfer_file or run_script');
     for(let i=0;i<parts.length;i++){if(i)keep();add(parts[i]!);}
   }
   if(line)keep();
@@ -59,7 +59,7 @@ export async function readLargeLines(path:string,offset:number,length:number,max
   return {start_line:first+1,total_lines:total,lines_read:units_read,sha256:null,encoding:decoder.encoding,...page,
     next_offset:next<total?next:null,truncated:next<total||unit_truncated,line_truncated:unit_truncated||cut};
 }
-async function markOfFile(path:string) {
+export async function markOfFile(path:string) {
   const file=await open(path,'r');
   try{const head=Buffer.alloc(3);await file.read(head,0,3,0);return (markOf(head)??'utf-8').replace('-bom','');}finally{await file.close();}
 }

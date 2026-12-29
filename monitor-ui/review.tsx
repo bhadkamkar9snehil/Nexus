@@ -10,7 +10,7 @@ type Group=Pick<Totals,'calls'|'errors'|'error_percent'|'p50_ms'|'answer_tokens'
 type Review={hours:number;summary:Totals;trend:{verdict:string;previous:Totals};findings:Finding[];findings_total:number;clients:Group[]};
 const percent=(n:number|null)=>n==null?'—':Math.round(n*10)/10+'%';
 
-/** The same review agents get from nexus_review. */
+/** The same review agents get from review_my_calls. */
 // Findings start with the technical tool name when a tool failed.
 const plainTitle=(title:string)=>title.replace(/^[a-z]+(?:_[a-z]+)+/,toolName);
 export function ReviewView({age}:{age:string}){

@@ -50,7 +50,7 @@ internal static class MonitorSupervisor
         return 1;
     }
 
-    // shared_cua connects to the Cua daemon's named pipe, and the sign-in task starts that daemon only once. Restart it if it exits (#167).
+    // desktop connects to the Cua daemon's named pipe, and the sign-in task starts that daemon only once. Restart it if it exits (#167).
     private static async Task KeepCuaDaemonAsync(string root)
     {
         var driver = Path.Combine(root, "runtime", "cua-driver.exe");

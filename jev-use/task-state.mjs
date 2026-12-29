@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {userInfo,hostname} from 'node:os';
 import {accountFolder} from '../data-folder.mjs';
 export const taskBase=()=>process.env.NEXUS_TERMINAL_DIR??join(accountFolder(),'terminal-sessions');
-/** One line per finished managed run. Workers append to it; nexus_runs reads it. */
+/** One line per finished managed run. Workers append to it; list_runs reads it. */
 export const ledgerPath=()=>join(taskBase(),'runs-ledger.jsonl');
 export const principal=()=>userInfo().username.toLowerCase();
 export const HEARTBEAT_STALE_MS=10000;

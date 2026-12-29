@@ -9,7 +9,7 @@ import type { ToolInvocation } from '../tool-context.js';
 test('Nexus registers deterministic diagram XML generation', () => {
   const registry = new ToolRegistry<ToolInvocation>(tools);
   registerSearchTools(registry);
-  assert.equal(registry.has('nexus_build_diagram'), true);
+  assert.equal(registry.has('build_diagram'), true);
   const nodes = [{ id: 'b', label: 'End', column: 1 }, { id: 'a', label: 'A & B' }];
   const links = [{ source: 'a', target: 'b' }];
   const result = buildDrawioDiagram('A < B', nodes, links);

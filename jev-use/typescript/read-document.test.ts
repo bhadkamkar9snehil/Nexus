@@ -12,7 +12,7 @@ async function sandbox(run: (root: string) => Promise<void>) {
   try { await run(root); } finally { await rm(root, { recursive: true, force: true }); }
 }
 
-test('nexus_read_document reads sheets, pages rows and rejects unknown sheets', async () => {
+test('read_document reads sheets, pages rows and rejects unknown sheets', async () => {
   await sandbox(async root => {
     const workbook = new ExcelJS.Workbook();
     const plan = workbook.addWorksheet('Plan');
@@ -35,7 +35,7 @@ test('nexus_read_document reads sheets, pages rows and rejects unknown sheets', 
   });
 });
 
-test('nexus_read_document extracts docx paragraphs', async () => {
+test('read_document extracts docx paragraphs', async () => {
   await sandbox(async root => {
     const zip = new JSZip();
     zip.file('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
@@ -48,7 +48,7 @@ test('nexus_read_document extracts docx paragraphs', async () => {
   });
 });
 
-test('nexus_read_document extracts pdf text by page and refuses other formats and outside paths', async () => {
+test('read_document extracts pdf text by page and refuses other formats and outside paths', async () => {
   await sandbox(async root => {
     const stream = 'BT /F1 18 Tf 20 100 Td (Billet schedule page one) Tj ET';
     const objects = [

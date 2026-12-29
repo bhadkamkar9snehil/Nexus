@@ -60,7 +60,7 @@ try {
         try {
             Push-Location (Join-Path $root 'jev-use')
             try {
-                $raw = & node (Join-Path $root 'jev-use\cli.mjs') browser_read_page ('@' + $requestFile)
+                $raw = & node (Join-Path $root 'jev-use\cli.mjs') read_browser_tab ('@' + $requestFile)
                 $exit = $LASTEXITCODE
             } finally { Pop-Location }
             if ($exit -ne 2) { throw 'MCP read-only smoke returned an unexpected exit code' }

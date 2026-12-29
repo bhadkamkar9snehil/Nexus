@@ -4,8 +4,8 @@ import { Server } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { join } from 'node:path';
 
-const metadataTools = new Set(['list_processes', 'list_sessions', 'search_status']);
-const fileTools = new Set(['find_files', 'search_local', 'nexus_read_file', 'nexus_read_document']);
+const metadataTools = new Set(['list_processes', 'list_sessions', 'file_index_status']);
+const fileTools = new Set(['find_files', 'search_file_contents', 'read_file', 'read_document']);
 const allowFiles = process.env.NEXUS_CHATGPT_ALLOW_FILES === '1';
 const permitted = new Set([...metadataTools, ...(allowFiles ? [...fileTools] : [])]);
 

@@ -12,7 +12,7 @@ public sealed class SettingsHost(string root)
 {
     private readonly string _root = Path.GetFullPath(root);
     private static readonly Regex Name = new("^[a-zA-Z0-9_-]{1,40}$");
-    private static readonly string[] JevTools = ["jev_browse", "jev_desktop", "find_files", "jev_search_content", "map_files", "jev_select_workflow", "jev_rank_results", "jev_classify_failure", "jev_verify_result"];
+    private static readonly string[] JevTools = ["browse_website", "operate_app", "find_files", "search_files_by_meaning", "map_files", "suggest_workflow", "rank_results", "diagnose_failure", "judge_result"];
     private string Secrets => Path.Combine(_root, "secrets");
     private string MappingPath => Path.Combine(Secrets, "tool-keys.json");
 

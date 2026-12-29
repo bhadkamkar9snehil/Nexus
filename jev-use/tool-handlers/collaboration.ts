@@ -16,7 +16,7 @@ export function receiverAddress(adapters: ReturnType<typeof networkInterfaces>) 
   return found.find(address => !vpn(address)) ?? found[0];
 }
 export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation>) {
-  registry.bind('nexus_peers', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
+  registry.bind('pair_computers', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
     const action = (args.action as string | undefined) ?? 'list';
           if (action === 'list') output = JSON.stringify({ status: 'done', peers: await listPeers(root) });
@@ -26,7 +26,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
           else throw new Error('Invalid action');
     return output;
   });
-  registry.bind('nexus_webhooks', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
+  registry.bind('gitlab_webhooks', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
     const action = (args.action as string | undefined) ?? 'status';
           if (action === 'configure') {
@@ -40,7 +40,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
           } else throw new Error('Invalid action');
     return output;
   });
-  registry.bind('nexus_events', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
+  registry.bind('poll_events', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
     const action = (args.action as string | undefined) ?? 'list';
           if (action === 'list') output = JSON.stringify({ status: 'done', ...listEvents() });
@@ -48,7 +48,7 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
           else throw new Error('Invalid action');
     return output;
   });
-  registry.bind('nexus_mail', async ({ args, required, root, traceId, spanId }) => {
+  registry.bind('message_agents', async ({ args, required, root, traceId, spanId }) => {
     const action = (args.action as string | undefined) ?? 'inbox', done = (answer: object) => JSON.stringify({ status: 'done', ...answer });
     const write = async (to: string, more: object = {}) => done(await sendMessage(root, { to, kind: 'conversation', subject: args.subject as string | undefined, body: required('body', 64 * 1024),
       requestKey: args.request_key as string | undefined, queueOnly: true, trace: traceId, parentSpanId: spanId, fromAgent: myAddress(), ...more }));

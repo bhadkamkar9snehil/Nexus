@@ -62,7 +62,7 @@ export async function readTextFile(options:{path:string;offset?:number;length?:n
   const resolved=await guardPath(path,options.allowedRoots,'NEXUS_READ_ROOTS');
   if((await stat(resolved)).size>8*1024*1024)return {status:'done',path:resolved,...await readLargeLines(resolved,offset,length,options.maxChars),decisions:0};
   const buffer=await readBounded(resolved,8*1024*1024,'File grew past 8 MiB while opening; read it again');
-  if(/\.(?:docx|xlsx|pdf)$/i.test(resolved))throw new Error('Binary file; use nexus_read_document for .docx, .xlsx and .pdf');
+  if(/\.(?:docx|xlsx|pdf)$/i.test(resolved))throw new Error('Binary file; use read_document for .docx, .xlsx and .pdf');
   const {text,encoding}=decodeText(buffer),lines=text.length?text.split(/\r\n|\n|\r/):[];
   if(lines.length&&/(?:\r\n|\r|\n)$/.test(text))lines.pop();
   const first=offset<0?Math.max(0,lines.length+offset):offset;

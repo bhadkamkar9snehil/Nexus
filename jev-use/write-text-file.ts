@@ -4,7 +4,7 @@ const MAX_BYTES=16*1024*1024;
 type Target={path:string;allowedRoots?:string[]};
 
 async function existing(path:string) {
-  try { return await readBounded(path,MAX_BYTES,'File exceeds 16 MiB; use nexus_run_script'); }
+  try { return await readBounded(path,MAX_BYTES,'File exceeds 16 MiB; use run_script'); }
   catch(error) { if(missing(error))return null;throw error; }
 }
 function checkedContent(content:string) {

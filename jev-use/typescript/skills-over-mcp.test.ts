@@ -9,12 +9,12 @@ import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-// Skills over MCP (io.modelcontextprotocol/skills, SEP-2640): the packaged skills/ folder served by the shared_jev server.
+// Skills over MCP (io.modelcontextprotocol/skills, SEP-2640): the packaged skills/ folder served by the computer server.
 const start = join(import.meta.dirname, '..', 'start.mjs');
 const skillsRoot = join(import.meta.dirname, '..', '..', 'skills');
 const Any = z.object({}).passthrough();
 const ID = 'io.modelcontextprotocol/skills';
-const URI = 'skill://shared-harness/SKILL.md';
+const URI = 'skill://use-computer/SKILL.md';
 
 const modern = async () => {
   const client = new Client({ name: 'nexus-skills-test', version: '1.0.0' }, { versionNegotiation: { mode: { pin: '2026-07-28' } } });
@@ -30,7 +30,7 @@ test('declares the skills extension, resources and directoryRead, and points to 
     const capabilities = client.getServerCapabilities();
     assert.ok(capabilities?.resources, 'resources capability');
     assert.equal(capabilities?.extensions?.[ID]?.directoryRead, true);
-    assert.match(client.getInstructions() ?? '', /skill:\/\/shared-harness\/SKILL\.md/);
+    assert.match(client.getInstructions() ?? '', /skill:\/\/use-computer\/SKILL\.md/);
   } finally { await client.close(); }
 });
 
@@ -40,11 +40,11 @@ test('skills/list and skills/get return complete manifests whose digests match t
     const list = await call(client, 'skills/list');
     assert.ok(Number.isInteger(list.ttlMs) && ['public', 'private'].includes(list.cacheScope));
     const entry = list.skills.find((s: any) => s.uri === URI);
-    assert.ok(entry, 'shared-harness is listed');
-    assert.equal(entry.frontmatter.name, 'shared-harness');
+    assert.ok(entry, 'use-computer is listed');
+    assert.equal(entry.frontmatter.name, 'use-computer');
     assert.ok(entry.frontmatter.description);
     const uris = entry.resources.map((r: any) => r.uri).sort();
-    assert.deepEqual(uris, ['skill://shared-harness/SKILL.md', 'skill://shared-harness/references/tools.md']);
+    assert.deepEqual(uris, ['skill://use-computer/SKILL.md', 'skill://use-computer/references/tools.md']);
     for (const resource of entry.resources) {
       const file = await readFile(join(skillsRoot, resource.uri.slice('skill://'.length)));
       assert.equal(resource.size, file.byteLength);
@@ -68,20 +68,20 @@ test('resources/read serves every skill file with the published size and digest'
       assert.equal(read.contents[0].mimeType, 'text/markdown');
     }
     const text = (await call(client, 'resources/read', { uri: URI })).contents[0].text as string;
-    assert.match(text, /^---\r?\nname: shared-harness\r?\n/);
+    assert.match(text, /^---\r?\nname: use-computer\r?\n/);
   } finally { await client.close(); }
 });
 
 test('resources/directory/read lists direct children and rejects files and unknown URIs with -32602', async () => {
   const client = await modern();
   try {
-    const root = await call(client, 'resources/directory/read', { uri: 'skill://shared-harness' });
+    const root = await call(client, 'resources/directory/read', { uri: 'skill://use-computer' });
     const byName = Object.fromEntries(root.resources.map((r: any) => [r.name, r]));
     assert.equal(byName['SKILL.md'].mimeType, 'text/markdown');
     assert.equal(byName.references.mimeType, 'inode/directory');
-    const refs = await call(client, 'resources/directory/read', { uri: 'skill://shared-harness/references' });
-    assert.deepEqual(refs.resources.map((r: any) => r.uri), ['skill://shared-harness/references/tools.md']);
-    for (const uri of [URI, 'skill://shared-harness/nothing']) {
+    const refs = await call(client, 'resources/directory/read', { uri: 'skill://use-computer/references' });
+    assert.deepEqual(refs.resources.map((r: any) => r.uri), ['skill://use-computer/references/tools.md']);
+    for (const uri of [URI, 'skill://use-computer/nothing']) {
       await assert.rejects(call(client, 'resources/directory/read', { uri }), (e: any) => e.code === -32602);
     }
   } finally { await client.close(); }
@@ -91,7 +91,7 @@ test('an unknown skill is -32602 for skills/get and for resources/read', async (
   const client = await modern();
   try {
     await assert.rejects(call(client, 'skills/get', { uri: 'skill://no-such-skill/SKILL.md' }), (e: any) => e.code === -32602);
-    await assert.rejects(call(client, 'resources/read', { uri: 'skill://shared-harness/missing.md' }), (e: any) => e.code === -32602);
+    await assert.rejects(call(client, 'resources/read', { uri: 'skill://use-computer/missing.md' }), (e: any) => e.code === -32602);
   } finally { await client.close(); }
 });
 
@@ -111,7 +111,7 @@ test('on the wire every skills result carries resultType complete, ttlMs and cac
     const list = await ask(1, 'skills/list', {});
     const got = await ask(2, 'skills/get', { uri: URI });
     const read = await ask(3, 'resources/read', { uri: URI });
-    const dir = await ask(4, 'resources/directory/read', { uri: 'skill://shared-harness' });
+    const dir = await ask(4, 'resources/directory/read', { uri: 'skill://use-computer' });
     for (const result of [list, got, read, dir]) {
       assert.equal(result.resultType, 'complete');
       assert.ok(Number.isInteger(result.ttlMs) && result.ttlMs >= 0);

@@ -21,19 +21,19 @@ const connect = async (modern: boolean, capabilities: object, answer?: (params: 
 
 test('every tool says what it may change, and only known tools are described', () => {
   for (const { name } of tools) assert.ok(annotationsOf(name), name + ' has no annotations');
-  assert.deepEqual(annotationsOf('nexus_read_file'), { readOnlyHint: true, openWorldHint: false });
-  assert.equal(annotationsOf('nexus_write_file')?.destructiveHint, true);
-  assert.equal(annotationsOf('nexus_run_script')?.openWorldHint, true);
+  assert.deepEqual(annotationsOf('read_file'), { readOnlyHint: true, openWorldHint: false });
+  assert.equal(annotationsOf('write_file')?.destructiveHint, true);
+  assert.equal(annotationsOf('run_script')?.openWorldHint, true);
   const names = new Set(tools.map(tool => tool.name));
   for (const name of [...Object.keys(OUTPUTS), ...ASKS]) assert.ok(names.has(name), name);
 });
 
 test('structured answers keep the tips and accept plain text of an older Nexus', () => {
   const tip = { type: 'text', text: 'Nexus tip: wait once.' };
-  assert.deepEqual(structured('nexus_runs', { content: [{ type: 'text', text: '{"status":"done","total":1}' }, tip] }).structuredContent, { status: 'done', total: 1, tips: [tip.text] });
-  assert.deepEqual(structured('nexus_runs', { content: [{ type: 'text', text: 'old' }] }).structuredContent, { status: 'done', text: 'old' });
-  assert.equal(structured('nexus_read_file', { content: [{ type: 'text', text: '{}' }] }).structuredContent, undefined);
-  assert.equal(structured('nexus_runs', { isError: true, content: [{ type: 'text', text: 'Error' }] }).structuredContent, undefined);
+  assert.deepEqual(structured('list_runs', { content: [{ type: 'text', text: '{"status":"done","total":1}' }, tip] }).structuredContent, { status: 'done', total: 1, tips: [tip.text] });
+  assert.deepEqual(structured('list_runs', { content: [{ type: 'text', text: 'old' }] }).structuredContent, { status: 'done', text: 'old' });
+  assert.equal(structured('read_file', { content: [{ type: 'text', text: '{}' }] }).structuredContent, undefined);
+  assert.equal(structured('list_runs', { isError: true, content: [{ type: 'text', text: 'Error' }] }).structuredContent, undefined);
 });
 
 test('an approval counts only for the call it was given for', () => {
@@ -56,7 +56,7 @@ for (const modern of [true, false]) test(`a ${modern ? '2026-07-28' : '2025-era'
   const client = await connect(modern, { elicitation: { form: {} }, extensions: { [APPS]: { mimeTypes: [APP_TYPE] } } }, params => { asked.push(params.message); return action === 'accept' ? { action, content: {} } : { action }; });
   const victim = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
   try {
-    const listed = (await client.listTools()).tools as any[], review = listed.find(tool => tool.name === 'nexus_review');
+    const listed = (await client.listTools()).tools as any[], review = listed.find(tool => tool.name === 'review_my_calls');
     assert.equal(review.annotations.readOnlyHint, true);
     assert.equal(review.outputSchema.required[0], 'status');
     const view = (await client.readResource({ uri: review._meta.ui.resourceUri })).contents[0] as any;
@@ -87,7 +87,7 @@ for (const modern of [true, false]) test(`a ${modern ? '2026-07-28' : '2025-era'
 test('a client that cannot ask gets the refusal, and no view it cannot show', async () => {
   const client = await connect(true, {});
   try {
-    assert.equal(((await client.listTools()).tools as any[]).find(tool => tool.name === 'nexus_review')._meta.ui, undefined);
+    assert.equal(((await client.listTools()).tools as any[]).find(tool => tool.name === 'review_my_calls')._meta?.ui, undefined);
     const answer = await client.callTool({ name: 'kill_process', arguments: { pid: 999999, expected_name: 'none', expected_start_time: '1' } }) as any;
     assert.match(answer.content[0].text, /confirm=true required/);
   } finally { await client.close(); }

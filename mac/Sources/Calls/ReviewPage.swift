@@ -15,7 +15,7 @@ private struct ReviewReport: Decodable, Sendable {
     var summary: Totals?, trend: Trend?, findings: [Finding]?, clients: [Client]?
 }
 
-/// The same review agents get from nexus_review.
+/// The same review agents get from review_my_calls.
 struct ReviewPage: View {
     let hours: String, showing: Showing
     @Local private var client = ""

@@ -1,6 +1,6 @@
 // Computers, calls, messages and checks that several pages show. All names are made up.
 const now = Date.now(), minute = 60_000, hour = 60 * minute;
-const tools = ['find_files', 'nexus_run_script', 'nexus_read_file', 'visual_ocr', 'jev_browse', 'search_local', 'nexus_mail', 'jev_ask'], clients = ['claude-code', 'codex-mcp-client', 'claude-ai', 'nexus-remote:studio-pc'];
+const tools = ['find_files', 'run_script', 'read_file', 'read_text_in_image', 'browse_website', 'search_file_contents', 'message_agents', 'judge_questions'], clients = ['claude-code', 'codex-mcp-client', 'claude-ai', 'nexus-remote:studio-pc'];
 export const runs = Array.from({ length: 220 }, (_, i) => {
   const tool = tools[(i * 5 + (i >> 3)) % tools.length], status = i === 0 ? 'running' : i % 17 === 0 ? 'error' : i % 29 === 0 ? 'blocked' : 'passed', trace = (i >> 2).toString(16).padStart(32, 'a');
   return { id: 'run-' + i, tool, status, started: now - Math.round(i * i * 1.6 * 1000) - 20_000, ...(status === 'running' ? {} : { ms: 40 + (i * 7919) % 9000 }), client: clients[(i >> 4) % clients.length], source: 'mcp', traceId: trace, spanId: 's' + i,

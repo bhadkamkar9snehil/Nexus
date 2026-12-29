@@ -4,7 +4,7 @@ Status: investigation required; no fixes are included. The tested installation c
 
 ## UFFS drive coverage
 
-On a Windows laptop with fixed NTFS C: and D: volumes, search_status reported only C: indexed. A find_files search for Harness.ps1 on D: returned status done with no matches, although the harness checkout contained that file on D:. A search of a synthetic file on C: succeeded. Confirm index coverage and freshness, investigate why D: was missing, and ensure callers cannot mistake an uncovered drive for a verified absence. HDD media can affect indexing time; it does not establish the cause.
+On a Windows laptop with fixed NTFS C: and D: volumes, file_index_status reported only C: indexed. A find_files search for Harness.ps1 on D: returned status done with no matches, although the harness checkout contained that file on D:. A search of a synthetic file on C: succeeded. Confirm index coverage and freshness, investigate why D: was missing, and ensure callers cannot mistake an uncovered drive for a verified absence. HDD media can affect indexing time; it does not establish the cause.
 
 ## Browser completion
 
@@ -12,7 +12,7 @@ Playwright tasks against a public example page and the local monitor abstained b
 
 ## Direct Cua accessibility
 
-The bundled direct Cua diagnostic captured the Calculator window but reported an empty accessibility tree; run_steps stopped at the first Clear action. A separate jev_desktop test reported a verified Seven action. Investigate the window/hosting and UIA conditions; do not infer a general driver failure from this single window.
+The bundled direct Cua diagnostic captured the Calculator window but reported an empty accessibility tree; run_steps stopped at the first Clear action. A separate operate_app test reported a verified Seven action. Investigate the window/hosting and UIA conditions; do not infer a general driver failure from this single window.
 
 ## Setup and runtime observations
 

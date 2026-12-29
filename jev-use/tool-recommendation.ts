@@ -23,7 +23,7 @@ export async function recommendTools(args:Record<string,unknown>,addUsage:(usage
   if(args.confirm_semantic_upload!==true||process.env.NEXUS_SEMANTIC_OUTBOUND!=='1')semantic={status:'fallback',reason:'Semantic inference not authorized'};
   else if(!ranked.length)semantic={status:'fallback',reason:'No lexical candidates'};
   else try{
-   const result=await withToolKey('jev_semantic_judge',()=>judge({mode:'tool_selection',query:hint,candidates:ranked.map(({id,text})=>({id,text})),threshold:0.8,confirm_upload:true},addUsage));
+   const result=await withToolKey('judge_candidates',()=>judge({mode:'tool_selection',query:hint,candidates:ranked.map(({id,text})=>({id,text})),threshold:0.8,confirm_upload:true},addUsage));
    if(!Array.isArray(result.judgments)||result.judgments.length!==ranked.length||new Set(result.judgments.map(j=>j.id)).size!==ranked.length||result.judgments.some(j=>!ranked.some(t=>t.id===j.id)||!Number.isFinite(j.probability)||j.probability<0||j.probability>1))throw Error('Invalid result');
    const recommended=result.judgments.filter(j=>j.probability>=0.8).sort((a,b)=>b.probability-a.probability).slice(0,5).map(j=>j.id);
    if(recommended.length){selected=recommended;semantic={status:'selected',reason:'Supported by semantic judgment'};}else semantic={status:'fallback',reason:'Jev abstained; retaining lexical recommendations'};

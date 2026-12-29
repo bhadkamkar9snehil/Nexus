@@ -35,16 +35,16 @@ function itemAt(screen: Screen, box: { left: number; top: number; width: number;
 }
 async function rank(item: Extract<Case, { kind: 'files' | 'content' }>, usage: Usage, reversed: boolean): Promise<Outcome> {
   const options = Object.entries(item.options).map(([id, text]) => ({ id, text }));
-  const reply = await parsed('jev_rank_results', { query: item.query, candidates: reversed ? options.reverse() : options }, usage);
+  const reply = await parsed('rank_results', { query: item.query, candidates: reversed ? options.reverse() : options }, usage);
   return { model: reply.model, answer: reply.best_id };
 }
 /** What the tool would tell an agent. `undefined` means uncertain. */
 async function run(item: Case, usage: Usage, reversed = false): Promise<Outcome> {
   switch (item.kind) {
     case 'files': case 'content': return rank(item, usage, reversed);
-    case 'failure': { const reply = await parsed('jev_classify_failure', { operation: item.operation, evidence: item.evidence }, usage); return { model: reply.model, answer: reply.selected }; }
-    case 'tool': { const reply = await parsed('jev_select_workflow', { request: item.request }, usage); return { model: reply.model, answer: reply.selected }; }
-    case 'result': { const reply = await parsed('jev_verify_result', { request: item.request, evidence: item.evidence }, usage); return { model: reply.model, answer: reply.verdict === 'uncertain' ? undefined : reply.verdict }; }
+    case 'failure': { const reply = await parsed('diagnose_failure', { operation: item.operation, evidence: item.evidence }, usage); return { model: reply.model, answer: reply.selected }; }
+    case 'tool': { const reply = await parsed('suggest_workflow', { request: item.request }, usage); return { model: reply.model, answer: reply.selected }; }
+    case 'result': { const reply = await parsed('judge_result', { request: item.request, evidence: item.evidence }, usage); return { model: reply.model, answer: reply.verdict === 'uncertain' ? undefined : reply.verdict }; }
     case 'visible': { const reply = await look(item.screen, { type: 'noul', instructions: `Does \`image_0\` show this? ${item.question}` }, usage); return { model: reply.model, answer: { yes: true, no: false }[reply.answer.verdict as string] }; }
     case 'locate': { const reply = await look(item.screen, { type: 'box', instructions: item.target, image_index: 0 }, usage); return { model: reply.model, answer: reply.answer.verdict === 'uncertain' ? undefined : itemAt(item.screen, reply.answer.box) }; }
   }

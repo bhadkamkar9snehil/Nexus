@@ -4,8 +4,10 @@ import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { copyFile, cp, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
-import { accountFolder } from './data-folder.mjs';
+import { basename, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { accountFolder, secretsFolder } from './data-folder.mjs';
+import { currentName, currentRules, SERVERS } from './tool-names.mjs';
 
 const mac = process.platform === 'darwin';
 const REPLACED = 'nexus-remote'; // up to 1.40 the source checkout had a server of its own for other computers
@@ -18,12 +20,12 @@ const claudeCode = () => join(homedir(), '.claude.json'), claudeHome = () => joi
 export function servers(root) {
   if (mac) {
     const program = '/Applications/Nexus.app/Contents/MacOS/Nexus';
-    return { shared_jev: { command: program, args: ['mcp'] }, shared_cua: { command: program, args: ['cua'] } };
+    return { computer: { command: program, args: ['mcp'] }, desktop: { command: program, args: ['cua'] } };
   }
   const own = (path, other) => existsSync(join(root, path)) ? join(root, path) : other;
   return {
-    shared_jev: { command: own('runtime/node.exe', process.execPath), args: [join(root, 'jev-use', 'start.mjs')] },
-    shared_cua: { command: own('runtime/cua-driver.exe', join(process.env.LOCALAPPDATA ?? '', 'Programs/Cua/cua-driver/bin/cua-driver.exe')), args: ['mcp', '--grant', 'existing-profile'] },
+    computer: { command: own('runtime/node.exe', process.execPath), args: [join(root, 'jev-use', 'start.mjs')] },
+    desktop: { command: own('runtime/cua-driver.exe', join(process.env.LOCALAPPDATA ?? '', 'Programs/Cua/cua-driver/bin/cua-driver.exe')), args: ['mcp', '--grant', 'existing-profile'] },
   };
 }
 
@@ -43,12 +45,25 @@ async function change(path, edit) {
 export function claudeSettings(text, wanted) {
   const settings = JSON.parse(text), list = settings.mcpServers ??= {}, before = JSON.stringify(settings);
   delete list[REPLACED];
+  for (const [old, now] of Object.entries(SERVERS)) if (list[old]) { list[now] ??= list[old]; delete list[old]; }
   for (const [name, { command, args }] of Object.entries(wanted)) list[name] = { ...list[name], command, args };
   return JSON.stringify(settings) === before ? text : JSON.stringify(settings, null, 2);
 }
 const tableOf = line => /^\s*\[\[?\s*([^\]]+?)\s*\]/.exec(line)?.[1].replaceAll('"', '');
+/** The servers and their approved tools under today's names. An old entry beside a new one goes. */
+function codexNames(text) {
+  const both = Object.entries(SERVERS).filter(([, now]) => new RegExp('^\\s*\\[mcp_servers\\."?' + now + '"?\\]', 'm').test(text)).map(([old]) => old);
+  let drop = false;
+  return text.split('\n').flatMap(line => {
+    const [, old, tool] = /^mcp_servers\.(shared_jev|shared_cua)(?:\.tools\.([^.]+))?/.exec(tableOf(line) ?? '') ?? [];
+    if (tableOf(line) !== undefined) drop = both.includes(old);
+    if (drop) return [];
+    return !old ? [line] : [line.replace(old, SERVERS[old]).replace(tool ?? '\0', () => currentName(tool))];
+  }).join('\n');
+}
 /** Codex keeps comments, order and approvals in this file, so only a server that starts something else is replaced. */
 export function codexSettings(text, wanted) {
+  text = codexNames(text);
   const blocks = [[]];
   for (const line of text.split('\n')) {
     if (tableOf(line) !== undefined) blocks.push([]);
@@ -67,10 +82,12 @@ export function codexSettings(text, wanted) {
 }
 /** The skill says when to use which tool. A copy somebody else put there stays as it is. */
 async function installSkill(root, home) {
-  const place = join(home, 'skills/shared-harness'), marker = join(place, '.harness-managed'), own = mac ? 'Nexus.app' : root;
+  const former = join(home, 'skills/shared-harness'), place = join(home, 'skills/use-computer');
+  if (existsSync(join(former, '.harness-managed')) && !existsSync(place)) await rename(former, place);
+  const marker = join(place, '.harness-managed'), own = mac ? 'Nexus.app' : root;
   if (!existsSync(home) || existsSync(place) && (await readFile(marker, 'utf8').catch(() => '')).trim().toLowerCase() !== own.toLowerCase()) return;
   await rm(place, { recursive: true, force: true });
-  await cp(join(root, 'skills/shared-harness'), place, { recursive: true });
+  await cp(join(root, 'skills/use-computer'), place, { recursive: true });
   await writeFile(marker, own + '\n');
 }
 
@@ -111,19 +128,19 @@ async function connectHermes(wanted) {
 }
 
 // ---- Apps ------------------------------------------------------------------------------------------------------------------
-const listed = async path => { try { return Boolean(JSON.parse(await readFile(path, 'utf8')).mcpServers?.shared_jev); } catch { return false; } };
+const listed = async path => { try { return Boolean(JSON.parse(await readFile(path, 'utf8')).mcpServers?.computer); } catch { return false; } };
 const APPS = [
   { id: 'claude-code', name: 'Claude Code', installed: () => existsSync(claudeCode()), connected: () => listed(claudeCode()),
     connect: async (root, wanted) => {
       await change(claudeCode(), text => claudeSettings(text, wanted));
       await installSkill(root, claudeHome());
       // The hook brings messages from other agents into a running session.
-      if (!mac) await run(wanted.shared_jev.command, [join(root, 'nexus-hook.mjs'), 'install']);
+      if (!mac) await run(wanted.computer.command, [join(root, 'nexus-hook.mjs'), 'install']);
     } },
   ...mac ? [{ id: 'claude', name: 'Claude', installed: () => existsSync(claudeApp()), connected: () => listed(claudeApp()), connect: (root, wanted) => change(claudeApp(), text => claudeSettings(text, wanted)) }] : [],
-  { id: 'codex', name: 'Codex', installed: () => existsSync(codex()), connected: async () => /^\s*\[mcp_servers\."?shared_jev"?\]/m.test(await readFile(codex(), 'utf8').catch(() => '')),
+  { id: 'codex', name: 'Codex', installed: () => existsSync(codex()), connected: async () => /^\s*\[mcp_servers\."?computer"?\]/m.test(await readFile(codex(), 'utf8').catch(() => '')),
     connect: async (root, wanted) => { await change(codex(), text => codexSettings(text, wanted)); await installSkill(root, codexHome()); } },
-  { id: 'hermes', name: 'Hermes', installed: () => Boolean(hermesProgram()), connected: async () => Boolean(hermesEntry(await hermesConfig(), 'shared_jev')), connect: (_root, wanted) => connectHermes(wanted) },
+  { id: 'hermes', name: 'Hermes', installed: () => Boolean(hermesProgram()), connected: async () => Boolean(hermesEntry(await hermesConfig(), 'computer')), connect: (_root, wanted) => connectHermes(wanted) },
   // T3 Code runs the agents of Claude Code and Codex with the servers they are registered with.
   { id: 't3-code', name: 'T3 Code', installed: async () => mac ? (await readdir('/Applications')).some(name => /^T3 Code.*\.app$/.test(name)) : existsSync(join(process.env.LOCALAPPDATA ?? '', 'Programs/t3code')),
     connected: async () => (await Promise.all(agentsOfT3().map(async app => !app.installed() || await app.connected()))).every(Boolean) && agentsOfT3().some(app => app.installed()),
@@ -153,7 +170,21 @@ export function connectApp(root, id) {
   last = work.catch(() => {});
   return work;
 }
+const oldHermes = async () => { const yaml = await hermesConfig(); return Object.keys(SERVERS).filter(name => hermesEntry(yaml, name)); };
+/** An update from 3.0 or older: apps that are connected stay connected, and permissions and keys stay with their tools. */
+export async function moveToNewNames(root) {
+  const wanted = servers(root), moved = text => Object.keys(SERVERS).some(old => text.includes(old));
+  for (const path of [claudeCode(), ...mac ? [claudeApp()] : []]) await change(path, text => moved(text) ? claudeSettings(text, wanted) : text);
+  await change(join(claudeHome(), 'settings.json'), currentRules);
+  await change(codex(), text => moved(text) ? codexSettings(currentRules(text), wanted) : text);
+  await change(join(secretsFolder(root), 'tool-keys.json'), text => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(text)).map(([tool, key]) => [currentName(tool), key])), null, 2));
+  const old = hermesProgram() ? await oldHermes() : [];
+  if (old.length) { await connectHermes(wanted); for (const name of old) await run(hermesProgram(), ['mcp', 'remove', name], 'y\n'); }
+}
 /** After an installation or update on a Mac. On Windows, Setup does this. */
 export async function connectAgents(root) {
+  await moveToNewNames(root);
   for (const app of APPS) if (['claude', 'claude-code', 'codex'].includes(app.id) && await app.installed()) await app.connect(root, servers(root));
 }
+// `node apps.mjs rename`: Setup on Windows runs this before it registers the servers.
+if (process.argv[2] === 'rename' && resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) await moveToNewNames(import.meta.dirname);

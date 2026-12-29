@@ -60,13 +60,13 @@ test('MCP exposes local search and network probe to both agents', async () => {
   try {
     await client.connect(transport);
     const catalog = await client.listTools();
-    assert.ok(catalog.tools.some(t => t.name === 'search_local'));
+    assert.ok(catalog.tools.some(t => t.name === 'search_file_contents'));
     assert.ok(catalog.tools.some(t => t.name === 'network_probe'));
     const result = await client.callTool({ name: 'network_probe', arguments: {} });
     assert.equal(result.isError, undefined);
     const content = result.content as { type: string; text: string }[];
     assert.equal(JSON.parse(content[0].text).status, 'done');
-    const local = await client.callTool({ name: 'search_local', arguments: { root: import.meta.dirname, pattern: 'subnet discovery requires', glob: 'generic-tools.test.ts' } });
+    const local = await client.callTool({ name: 'search_file_contents', arguments: { root: import.meta.dirname, pattern: 'subnet discovery requires', glob: 'generic-tools.test.ts' } });
     const search = JSON.parse((local.content as { text: string }[])[0].text);
     assert.ok(search.matches.length > 0);
     assert.equal(search.decisions, 0);

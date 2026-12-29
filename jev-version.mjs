@@ -34,7 +34,7 @@ const isRunning = entry => Date.now() - Date.parse(entry?.running ?? 0) < RUNNIN
 /** Another of the owner's computers may have measured this version already, or be doing it now. */
 async function elsewhere(root, version, peers, call) {
   const replies = await Promise.all(peers.map(async peer => {
-    try { return JSON.parse((await call(root, peer, { action: 'call', name: 'jev_quality', arguments: {} })).json.content[0].text).versions?.[version]; } catch { return undefined; }
+    try { return JSON.parse((await call(root, peer, { action: 'call', name: 'judge_accuracy', arguments: {} })).json.content[0].text).versions?.[version]; } catch { return undefined; }
   }));
   return replies.find(entry => entry?.quality) ?? replies.find(isRunning);
 }
@@ -66,7 +66,7 @@ export async function checkNewVersion(root, { measure, peers, call, notify }) {
 /** Runs the quality set in a program of its own, so the service never loads the Jev library. */
 async function measureApart() {
   const { execFile } = await import('node:child_process'), { promisify } = await import('node:util');
-  const { stdout } = await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'jev-use/cli.mjs'), 'jev_quality', '{"action":"run"}'], { windowsHide: true, timeout: RUN_MS, maxBuffer: 1024 * 1024 });
+  const { stdout } = await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'jev-use/cli.mjs'), 'judge_accuracy', '{"action":"run"}'], { windowsHide: true, timeout: RUN_MS, maxBuffer: 1024 * 1024 });
   const { status, ...quality } = JSON.parse(stdout);
   return quality;
 }

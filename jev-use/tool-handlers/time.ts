@@ -3,7 +3,7 @@ import type { ToolRegistry } from '../tool-registry.js';
 import type { ToolInvocation } from '../tool-context.js';
 
 export function registerTimeTools(registry: ToolRegistry<ToolInvocation>) {
-  registry.bind('nexus_time', async ({ args }) => {
+  registry.bind('get_time', async ({ args }) => {
     return JSON.stringify(await getNexusTime({
       timezone: args.timezone,
       since: args.since,

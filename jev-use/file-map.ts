@@ -78,7 +78,7 @@ async function listIndexed(root: string): Promise<Row[]> {
         rows.push({ path: r.path, size: r.size ?? 0, modified: Math.round((r.modified / 10000 - 11644473600000)) });
       } catch { /* not a data row */ }
     });
-    child.on('error', () => reject(new Error('File index unavailable. Check search_status. No recursive fallback was run.')));
+    child.on('error', () => reject(new Error('File index unavailable. Check file_index_status. No recursive fallback was run.')));
     child.on('close', code => (code === 0 || rows.length ? resolve(rows) : reject(new Error('File index search failed'))));
   });
 }

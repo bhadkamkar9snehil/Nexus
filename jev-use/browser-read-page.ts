@@ -167,7 +167,7 @@ export async function browserReadPage(input: BrowserReadInput): Promise<string> 
   try {
     const browsers = (await call('list')).browsers ?? [];
     if (!browsers.some((b: any) => b.name === session && b.status === 'open')) {
-      return JSON.stringify({ status: 'blocked', reason: 'session_not_open', session, next: "Open it first with jev_browse, backend='playwright' and this session name; a cdp session cannot be read here. For a public page use web_scrape." });
+      return JSON.stringify({ status: 'blocked', reason: 'session_not_open', session, next: "Open it first with browse_website, backend='playwright' and this session name; a cdp session cannot be read here. For a public page use read_web_page." });
     }
     const result = await call('eval', EXTRACT_PAGE);
     if (typeof result.result !== 'string') throw new Error('Invalid browser extract response');

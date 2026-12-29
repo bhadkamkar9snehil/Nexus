@@ -12,7 +12,7 @@ UFFS 0.6.47 was installed and tried on the owner's laptop on 12 November 2026, u
 | Largest folders/files | WizTree CLI CSV export | Explain and prioritize observed disk usage |
 | Alternative metadata backend | Benchmark UFFS against Everything and WizTree | Same candidate-ranking interface |
 
-The first content-search adapter is implemented as jev_search_content. It accepts an explicit folder root, literal pattern and natural-language query. ripgrep reads local files and emits JSON. At most 24 excerpts of 600 characters are offered to Jev. The tool reports truncation, file paths and line numbers. No match requires no Jev call. A timeout or result cap must not be presented as an exhaustive result. Candidate excerpts leave the machine for TypeSafe ranking.
+The first content-search adapter is implemented as search_files_by_meaning. It accepts an explicit folder root, literal pattern and natural-language query. ripgrep reads local files and emits JSON. At most 24 excerpts of 600 characters are offered to Jev. The tool reports truncation, file paths and line numbers. No match requires no Jev call. A timeout or result cap must not be presented as an exhaustive result. Candidate excerpts leave the machine for TypeSafe ranking.
 
 Everything searches indexed file metadata quickly, but its documented content search reads files on demand and can be slow. Start with name/path/date/size filters before content scanning. ES has a database-ready timeout: an empty answer before the database loads must not be interpreted as no files.
 

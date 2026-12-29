@@ -1,5 +1,5 @@
 // What Tailscale offers on this computer: its devices, shared apps, folders and files, the route to the internet and its settings.
-// The window (tailscale-api.mjs) and the nexus_tailscale tool both use this; with `device` the tool runs on another computer.
+// The window (tailscale-api.mjs) and the tailscale_network tool both use this; with `device` the tool runs on another computer.
 import { spawn } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';

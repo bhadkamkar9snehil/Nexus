@@ -9,7 +9,7 @@ A local MCP client can launch the following command with arguments:
 - Arguments: <Nexus install>\jev-use\chatgpt-bridge.mjs
 - Environment: NEXUS_CHATGPT_ALLOW_FILES=0 (default)
 
-The adapter exposes list_processes, list_sessions and search_status by default. Explicit local NEXUS_CHATGPT_ALLOW_FILES=1 adds find_files, search_local, nexus_read_file and nexus_read_document. Existing Nexus read-root and protected-path checks still apply.
+The adapter exposes list_processes, list_sessions and file_index_status by default. Explicit local NEXUS_CHATGPT_ALLOW_FILES=1 adds find_files, search_file_contents, read_file and read_document. Existing Nexus read-root and protected-path checks still apply.
 
 Remote shell execution, file writes, process termination, remote browser actions and desktop control remain disabled. Requests for excluded tools return an explicit policy error even when clients invoke a hidden tool directly. Nexus must never treat a chat conversation or a tool description as permission to bypass local controls.
 

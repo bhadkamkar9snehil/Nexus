@@ -76,7 +76,7 @@ test('publishing never replaces a file, also where hard links are missing',async
 });
 
 test('call outcomes: answers without a status are not errors; failures carry a reason without content',()=>{
-  assert.equal(callStatus('nexus_mail',{}),'passed');assert.equal(callStatus('x',{error:'no'}),'error');
+  assert.equal(callStatus('message_agents',{}),'passed');assert.equal(callStatus('x',{error:'no'}),'error');
   assert.equal(callStatus('x',{status:'error'}),'error');assert.equal(callStatus('x',{status:'partial'}),'blocked');
   assert.equal(errorCode(Object.assign(new Error('ENOENT: C:\\private\\name'),{code:'ENOENT'})),'not_found');
   assert.equal(errorCode(new Error('Path outside allowed roots: C:\\x')),'path_not_allowed');

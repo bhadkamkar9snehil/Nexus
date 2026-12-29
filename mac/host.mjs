@@ -16,7 +16,7 @@ import { installable, listReleases } from './releases.mjs';
 import { installedVersion, startInstallation } from './updates.mjs';
 
 const root = join(import.meta.dirname, '..'), DEFAULT = 'computeruse_1', NAME = /^[a-zA-Z0-9_-]{1,40}$/, OWN = [DEFAULT, 'gitlab', 'signing'];
-const TOOLS = ['jev_browse', 'jev_desktop', 'find_files', 'jev_search_content', 'jev_select_workflow', 'jev_rank_results', 'jev_classify_failure', 'jev_verify_result'];
+const TOOLS = ['browse_website', 'operate_app', 'find_files', 'search_files_by_meaning', 'suggest_workflow', 'rank_results', 'diagnose_failure', 'judge_result'];
 const read = (name, fallback) => { try { return JSON.parse(readFileSync(join(secretsFolder(root), name), 'utf8')); } catch { return fallback; } };
 function write(name, value) {
   const path = join(secretsFolder(root), name);

@@ -1,27 +1,29 @@
 export type FieldShape={name:string;type:string;bytes?:number;count?:number};
 export type VisualTelemetry={model?:string;cacheHit?:boolean;verdict?:string;assetHashes?:string[];contractHash?:string;deduplicated?:boolean;observations?:number};
-export type Run = {agentId?:string;visual?:VisualTelemetry;source?:string;taskId?:string;traceId?:string;spanId?:string;parentSpanId?:string;messageId?:string;device?:string;peer?:string;messageKind?:string;hop?:number;outcome?:string;queueMs?:number;httpStatus?:number;requestFields?:FieldShape[];responseFields?:FieldShape[];client?:string;clientVersion?:string;requestBytes?:number;responseBytes?:number;preparationMs?:number;executionMs?:number;errorType?:string;transferBytes?:number;transferDirection?:string;usageSamples?:{atMs:number;inputTokens:number;outputTokens:number}[];id:string;tool:string;status:string;started:number;ms?:number;decisions?:number;steps?:number;inputTokens?:number;outputTokens?:number;estimatedJevUsd?:number;usagePartial?:boolean;backend?:string;session?:string};
+export type Run = {agentId?:string;conn?:string;folder?:string;target?:string;visual?:VisualTelemetry;source?:string;taskId?:string;traceId?:string;spanId?:string;parentSpanId?:string;messageId?:string;device?:string;peer?:string;messageKind?:string;hop?:number;outcome?:string;queueMs?:number;httpStatus?:number;requestFields?:FieldShape[];responseFields?:FieldShape[];client?:string;clientVersion?:string;requestBytes?:number;responseBytes?:number;preparationMs?:number;executionMs?:number;errorType?:string;transferBytes?:number;transferDirection?:string;usageSamples?:{atMs:number;inputTokens:number;outputTokens:number}[];id:string;tool:string;status:string;started:number;ms?:number;decisions?:number;steps?:number;inputTokens?:number;outputTokens?:number;estimatedJevUsd?:number;usagePartial?:boolean;backend?:string;session?:string};
 export type Check = {id:string;name:string;state:string;summary:string;detail:string;metrics:{label:string;value:string|number|null;unit?:string}[]};
 export type Runtime = {checkedAt:number;checks:Check[];agents:{name:string;registered:boolean}[];scope:string};
 export type Tool = {name:string;description:string;inputSchema:{properties:Record<string,{type?:string;description?:string;enum?:string[];default?:unknown}>;required?:string[]}};
-export const names:Record<string,string>={jev_browse:'Browser tasks',jev_desktop:'App tasks',find_files:'Find files & folders',map_files:'Organize a file map',jev_search_content:'Search inside files with Jev',search_local:'Local content search',network_probe:'Network investigation',search_status:'Search readiness',jev_select_workflow:'Select a workflow',jev_rank_results:'Rank search results',jev_classify_failure:'Classify a failure',jev_verify_result:'Verify an outcome',start_process:'Start a process',read_process_output:'Read process output',interact_with_process:'Send process input',list_sessions:'List terminal sessions',force_terminate:'Terminate a session',list_processes:'List processes',kill_process:'Terminate a process',nexus_read_file:'Read a text file',nexus_read_document:'Read Word, Excel or PDF',nexus_write_file:'Write a text file',nexus_edit_file:'Edit a text file',nexus_peers:'Computers and agents',nexus_mail:'Messages between agents',nexus_tailscale:'Tailscale',nexus_webhooks:'GitLab webhooks',nexus_events:'Nexus events',jev_ask:'Ask Jev',visual_ocr:'Read text in an image',visual_find:'Find something in an image',web_scrape:'Read a web page',browser_read_page:'Read an open web page'};
-names.nexus_upload_file='Upload client file';
-names.nexus_transfer_file='Transfer binary file';
+export const names:Record<string,string>={browse_website:'Browser tasks',operate_app:'App tasks',find_files:'Find files & folders',map_files:'Organize a file map',search_files_by_meaning:'Search inside files with Jev',search_file_contents:'Local content search',network_probe:'Network investigation',file_index_status:'Search readiness',suggest_workflow:'Select a workflow',rank_results:'Rank search results',diagnose_failure:'Classify a failure',judge_result:'Verify an outcome',start_process:'Start a process',read_process_output:'Read process output',interact_with_process:'Send process input',list_sessions:'List terminal sessions',force_terminate:'Terminate a session',list_processes:'List processes',kill_process:'Terminate a process',read_file:'Read a text file',read_document:'Read Word, Excel or PDF',write_file:'Write a text file',edit_file:'Edit a text file',pair_computers:'Computers and agents',message_agents:'Messages between agents',tailscale_network:'Tailscale',gitlab_webhooks:'GitLab webhooks',poll_events:'Nexus events',judge_questions:'Ask Jev',read_text_in_image:'Read text in an image',visual_find:'Find something in an image',read_web_page:'Read a web page',read_browser_tab:'Read an open web page'};
+names.upload_file='Upload client file';
+names.transfer_file='Transfer binary file';
 names.restart_application='Restart an application';
 names.restart_status='Check restart status';
-names.nexus_start_task='Start managed task';
-names.nexus_run_script='Run a script';
-names.nexus_runs='Script and command runs';
+names.run_long_task='Start managed task';
+names.run_script='Run a script';
+names.query_data='Query a data file';
+names.replace_in_files='Replace in many files';
+names.list_runs='Script and command runs';
 names.safari='Use Safari';
 names.safari_read='Look at Safari';
-const terminalTools=['nexus_run_script','nexus_runs','nexus_start_task','start_process','read_process_output','interact_with_process','list_sessions','force_terminate','list_processes','kill_process','restart_application','restart_status'];
+const terminalTools=['run_script','list_runs','run_long_task','start_process','read_process_output','interact_with_process','list_sessions','force_terminate','list_processes','kill_process','restart_application','restart_status'];
 const groups:[string,string[]][]=[
- ['Agents',['nexus_peers','nexus_mail','nexus_webhooks','nexus_events','list_devices','peer_send','peer_receive']],
- ['Terminal',terminalTools],['Browser',['jev_browse','browser_read_page','web_scrape','safari','safari_read']],['Desktop',['jev_desktop']],['Network',['network_probe','nexus_tailscale']],
- ['Search',['find_files','map_files','jev_search_content','search_local','search_status','start_search','get_more_search_results','stop_search','list_searches','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_read_file','nexus_read_image','nexus_read_document','nexus_write_file','nexus_append_file','nexus_edit_file','nexus_transfer_file','nexus_upload_file']],
+ ['Agents',['pair_computers','message_agents','gitlab_webhooks','poll_events','list_devices','peer_send','peer_receive']],
+ ['Terminal',terminalTools],['Browser',['browse_website','read_browser_tab','read_web_page','safari','safari_read']],['Desktop',['operate_app']],['Network',['network_probe','tailscale_network']],
+ ['Search',['find_files','map_files','search_files_by_meaning','search_file_contents','file_index_status','start_search','get_more_search_results','stop_search','list_searches','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','read_file','read_image','read_document','write_file','append_file','edit_file','transfer_file','upload_file','query_data','replace_in_files']],
 ];
 const groupOf=new Map(groups.flatMap(([name,tools])=>tools.map(tool=>[tool,name] as const)));
-export const group=(name:string)=>groupOf.get(name)??(name.startsWith('visual_')?'Visual':name.startsWith('jev_')?'Decisions':'Nexus');
+export const group=(name:string)=>groupOf.get(name)??(name.startsWith('visual_')?'Visual':/^(judge_|rank_results|diagnose_failure|suggest_workflow)/.test(name)?'Decisions':'Nexus');
 export const money=(n:number)=>'$'+n.toFixed(n<.01?6:4);
 export const number=(n:number)=>new Intl.NumberFormat('en',{notation:n>=100000?'compact':'standard',maximumFractionDigits:1}).format(n);
 export const seconds=(ms:number)=>{
@@ -37,7 +39,7 @@ export const words=(s:string)=>{const t=s.replaceAll('_',' ');return t.charAt(0)
 /** A moment, written the same on every screen. */
 export const time=(at:number|string)=>new Date(at).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 /** The plain name of a tool. */
-export const toolName=(tool:string)=>names[tool]??words(tool.replace(/^nexus_/,''));
+export const toolName=(tool:string)=>names[tool]??words(tool);
 export const quantile=(values:number[],p:number)=>{const s=[...values].sort((a,b)=>a-b);if(!s.length)return null;const at=(s.length-1)*p,lower=Math.floor(at);return s[lower]+(at-lower)*(s[Math.min(s.length-1,lower+1)]-s[lower]);};
 export const apiUrl=(path:string)=>typeof location!=='undefined'&&location.origin==='http://127.0.0.1:8769'?path:'http://127.0.0.1:8769'+path;
 const toned=(tone:string,states:string)=>states.split(' ').map(k=>[k,tone]);

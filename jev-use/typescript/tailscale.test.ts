@@ -91,8 +91,8 @@ test('a refusal says why, with the page that turns the feature on', async () => 
 
 test('an agent\'s risky call asks the person, a harmless one does not', () => {
   const approve = createApprovals(), form = { elicitation: { form: {} } };
-  assert.ok('ask' in approve('nexus_tailscale', { action: 'share', target: '3000', reach: 'internet' }, form, undefined, undefined));
-  for (const args of [{ action: 'status' }, { action: 'share', target: '3000' }, { action: 'test', name: 'mac' }]) assert.ok('args' in approve('nexus_tailscale', args, form, undefined, undefined));
+  assert.ok('ask' in approve('tailscale_network', { action: 'share', target: '3000', reach: 'internet' }, form, undefined, undefined));
+  for (const args of [{ action: 'status' }, { action: 'share', target: '3000' }, { action: 'test', name: 'mac' }]) assert.ok('args' in approve('tailscale_network', args, form, undefined, undefined));
   assert.match(tailscaleQuestion({ action: 'set', settings: { offer_exit: true } })!, /offer exit on/);
 });
 
@@ -112,7 +112,7 @@ test('actions on a paired computer go through Nexus, and it can be woken later',
   const text = (value: unknown, isError = false) => ({ isError, content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
   const call = async (_: string, device: string, name: string, args: any) => {
     calls.push([device, name, args]);
-    if (name === 'nexus_tailscale') return text({ shared: [{ port: 443, url: 'https://mac/' }] });
+    if (name === 'tailscale_network') return text({ shared: [{ port: 443, url: 'https://mac/' }] });
     if (args.language === 'node') return text({ outcome: 'succeeded', output: JSON.stringify({ home: '/Users/x', user: 'x', cards: [{ mac: 'aa:bb:cc:dd:ee:ff', address: '10.9.0.4', netmask: '255.255.255.0' }, { mac: '00:00:00:00:00:00', address: '10.9.0.5', netmask: '255.255.255.0' }] }) });
     if (args.script === 'pmset displaysleepnow') return text({ outcome: 'failed', output: 'not allowed' });
     return text({ outcome: 'succeeded', output: 'ok', exit_code: 0 });

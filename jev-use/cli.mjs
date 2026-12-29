@@ -58,7 +58,7 @@ try {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Arguments must be a JSON object');
   await client.connect(transport);
   const result = name === 'tools' ? await client.listTools()
-    : name === 'doctor' ? await doctor(await client.listTools(), await client.callTool({ name: 'search_status', arguments: {} }))
+    : name === 'doctor' ? await doctor(await client.listTools(), await client.callTool({ name: 'file_index_status', arguments: {} }))
     : await client.callTool({ name, arguments: args }, { timeout: 150_000 });
   const output = toolOutput(result);
   process.stdout.write(JSON.stringify(output) + '\n');

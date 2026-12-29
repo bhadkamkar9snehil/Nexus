@@ -3,6 +3,6 @@ import { searchStatus } from './find-files.js';
 import { listSessions } from './terminal-sessions.js';
 
 export const observations: Record<string, () => Promise<unknown>> = {
-  search_status: async () => JSON.parse(await searchStatus()),
+  file_index_status: async () => JSON.parse(await searchStatus()),
   list_sessions: listSessions,
 };

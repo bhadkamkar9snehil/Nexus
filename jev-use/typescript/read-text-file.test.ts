@@ -7,7 +7,7 @@ import { readTextFile } from '../read-text-file.js';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 
-test('nexus_read_file paginates and tails UTF-8 text', async () => {
+test('read_file paginates and tails UTF-8 text', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nexus-read-'));
   try {
     const path = join(root, 'note.txt');
@@ -24,7 +24,7 @@ test('nexus_read_file paginates and tails UTF-8 text', async () => {
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('nexus_read_file rejects protected paths, binary files and outside roots', async () => {
+test('read_file rejects protected paths, binary files and outside roots', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nexus-read-'));
   const other = await mkdtemp(join(tmpdir(), 'nexus-other-'));
   try {
@@ -57,7 +57,7 @@ test('nexus_read_file rejects protected paths, binary files and outside roots', 
   }
 });
 
-test('Nexus MCP publishes and executes nexus_read_file', async () => {
+test('Nexus MCP publishes and executes read_file', async () => {
   const root = await mkdtemp(join(tmpdir(), 'nexus-mcp-read-'));
   const oldRoots = process.env.NEXUS_READ_ROOTS;
   const client = new Client({ name: 'nexus-read-test', version: '1' });
@@ -71,8 +71,8 @@ test('Nexus MCP publishes and executes nexus_read_file', async () => {
     });
     await client.connect(transport);
     const catalog = await client.listTools();
-    assert.ok(catalog.tools.some(item => item.name === 'nexus_read_file'));
-    const response = await client.callTool({ name: 'nexus_read_file', arguments: { path } });
+    assert.ok(catalog.tools.some(item => item.name === 'read_file'));
+    const response = await client.callTool({ name: 'read_file', arguments: { path } });
     assert.equal(response.isError, undefined);
     assert.equal(JSON.parse((response.content as {text:string}[])[0].text).content, 'nexus read works');
   } finally {

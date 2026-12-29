@@ -126,7 +126,7 @@ async function handleMemoryRecord({ args, root }: VisualRequest) { return visual
 
 async function handleOcr({ name, args, root, project }: VisualRequest) {
   const image=await loadVisual(args.path);
-  return name==='visual_ocr'?localOcr(image):visualNovelty(root,project,image);
+  return name==='read_text_in_image'?localOcr(image):visualNovelty(root,project,image);
 }
 
 async function handleWatchManage({ args, root, project }: VisualRequest) {
@@ -208,7 +208,7 @@ async function handleSearch({ args, root, addUsage, project }: VisualRequest) {
   const found=await searchVisual(root,project,'');
   const candidates=found.results.slice(0,LIMITS.rankedFiles).map((r:any)=>({id:r.observation_id,text:r.label})).filter((r:any)=>r.text);
   if(!candidates.length)return {status:'done',results:[],decisions:0};
-  const ranked=JSON.parse(await decide('jev_rank_results',{query,candidates},addUsage));
+  const ranked=JSON.parse(await decide('rank_results',{query,candidates},addUsage));
   return {status:'done',...ranked,results:found.results.filter((r:any)=>candidates.some((c:any)=>c.id===r.observation_id)),truncated:found.truncated||found.results.length>LIMITS.rankedFiles,limitation:'Semantic ranking of authorized labels; raw images remain local.'};
 }
 
@@ -305,7 +305,7 @@ const visualHandlers = new Map<string, (request: VisualRequest) => Promise<unkno
   ['visual_retention', handleRetention],
   ['visual_handover', handleHandover],
   ['visual_memory_record', handleMemoryRecord],
-  ['visual_ocr', handleOcr],
+  ['read_text_in_image', handleOcr],
   ['visual_novelty', handleOcr],
   ['visual_watch_manage', handleWatchManage],
   ['visual_contract_registry', handleContractRegistry],

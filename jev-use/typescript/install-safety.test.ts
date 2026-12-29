@@ -83,8 +83,8 @@ test('missing agent registrations reported on stderr do not abort setup', { skip
     writeFileSync(join(root, '.bundled-lock.sha256'), createHash('sha256').update('{}').digest('hex').toUpperCase());
     const output = sourceSetup(root, ['--register', '--bundled']);
     assert.match(output, /Installed\./);
-    assert.match(readFileSync(join(root, 'registered.txt'), 'utf8'), /mcp add shared_jev -- /);
-    assert.match(readFileSync(join(root, 'registered.txt'), 'utf8'), /mcp add shared_cua -- /);
+    assert.match(readFileSync(join(root, 'registered.txt'), 'utf8'), /mcp add computer -- /);
+    assert.match(readFileSync(join(root, 'registered.txt'), 'utf8'), /mcp add desktop -- /);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

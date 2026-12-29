@@ -10,9 +10,9 @@ export function registerTerminalTools(registry: ToolRegistry<ToolInvocation>) {
     output = JSON.stringify(await startProcess({ command: args.command as string, shell: args.shell as string | undefined, cwd: args.cwd as string | undefined, timeout_ms: args.timeout_ms as number | undefined, until_exit: args.until_exit === true }));
     return output;
   });
-  registry.bind('nexus_run_script', async ({ args, traceId, client }) => JSON.stringify(await runScript(args, { client: client ?? 'Unknown', traceId })));
-  registry.bind('nexus_runs', async ({ args }) => JSON.stringify(await runs(args)));
-  registry.bind('nexus_start_task',async ({args,required,traceId,client})=>{
+  registry.bind('run_script', async ({ args, traceId, client }) => JSON.stringify(await runScript(args, { client: client ?? 'Unknown', traceId })));
+  registry.bind('list_runs', async ({ args }) => JSON.stringify(await runs(args)));
+  registry.bind('run_long_task',async ({args,required,traceId,client})=>{
    const key=required('idempotency_key',128);
    if(!/^[A-Za-z0-9_.:-]{16,128}$/.test(key))throw new Error('Invalid idempotency_key');
    return JSON.stringify(await startProcess({command:required('command',16384),shell:args.shell,cwd:args.cwd,timeout_ms:0,task:{key,client:client??'Unknown',traceId}}));

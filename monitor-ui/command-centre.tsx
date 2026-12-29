@@ -5,6 +5,7 @@ import {Button} from './upstream/button';
 import {Panel} from './upstream/viz';
 import {State,VisualUse,Workload} from './widgets';
 import {ObservabilityView} from './observability';
+import {AgentWorkView} from './agent-work';
 import {ReviewView} from './review';
 import {TasksView} from './tasks';
 import {time,Run,Runtime,number,money,toolName,many} from './data';
@@ -25,6 +26,7 @@ export function CommandCentre({view,query,runs,loading}:Props){
    <select className="nx-input" aria-label="Period" value={age} onChange={e=>Age(e.target.value)}>{periods.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
   </PageActions>}
   <div hidden={view!=='calls'} className="min-w-0"><ObservabilityView runs={scoped} now={at} loading={loading} initialQuery={query}/></div>
+  {view==='sessions'&&<AgentWorkView runs={mcp} loading={loading}/>}
   {view==='commands'&&<TasksView/>}
   {view==='review'&&<ReviewView age={age}/>}
   {view==='usage'&&<UsageView runs={mcp} loading={loading}/>}

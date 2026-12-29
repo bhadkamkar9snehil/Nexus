@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { setFlagsFromString } from 'node:v8';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -15,9 +15,12 @@ import { skillFiles } from './skill-files.js';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
 import { attachClaudeChannel, eventInstructions } from './channel.js';
-import { joinAgents, newsForMe } from '../agents.mjs';
+import { joinAgents, myAddress, newsForMe } from '../agents.mjs';
 import { traceContext, traceMeta, withTrace } from './trace-context.js';
 import { appendRun } from '../run-history.mjs';
+import { currentName } from '../tool-names.mjs';
+import { SEARCH_HINTS } from './tool-hints.js';
+import { callTarget } from './call-target.js';
 import { currentVersion } from '../version.mjs';
 import { createPatternWatch, PATTERNS, withFix } from '../agent-advice.mjs';
 import { ACTION, JEV_MODEL, LIMITS } from './jev-policy.js';
@@ -203,17 +206,17 @@ async function desktopTask(goal: string, app: string, expect: string, text: stri
 // One catalog serves every connection. A missing or invalid skills folder is reported and the tools still serve.
 const skills = await SkillsExtension.load(skillFiles(join(root, 'skills')), { cacheHint: { ttlMs: 300_000, cacheScope: 'public' } })
   .catch((error: unknown) => { console.error('WARNING: Skills over MCP is unavailable: ' + String(error)); return undefined; });
-const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://shared-harness/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool.';
+const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start with skill://use-computer/SKILL.md (confirm with skills/get, read with resources/read); it routes each task to the right tool.';
 
 /** Adds tips to an ordinary answer; a task handle or another protocol result stays as it is. */
 const withTips = <T extends { content?: unknown[] }>(result: T, tips: unknown[]): T => tips.length && Array.isArray(result.content) ? { ...result, content: [...result.content, ...tips] } : result;
 async function formatToolResult(name:string,output:string,metrics:any,id:string,envelope:unknown,meta:unknown){
-    if(name==='nexus_start_task'&&metrics.task_id&&supportsTasks(envelope,meta))return await taskHandle(metrics.task_id) as any;
-    if(['nexus_read_image','safari_read'].includes(name)&&typeof metrics.blob==='string'){
+    if(name==='run_long_task'&&metrics.task_id&&supportsTasks(envelope,meta))return await taskHandle(metrics.task_id) as any;
+    if(['read_image','safari_read'].includes(name)&&typeof metrics.blob==='string'){
       const {blob,...summary}=metrics;
       return {content:[{type:'text' as const,text:JSON.stringify(summary)},{type:'image' as const,mimeType:'image/jpeg',data:blob}]};
     }
-    if(name==='nexus_transfer_file'&&metrics.action==='download'&&typeof metrics.blob==='string'){
+    if(name==='transfer_file'&&metrics.action==='download'&&typeof metrics.blob==='string'){
       const {blob,...summary}=metrics;
       return {content:[{type:'text' as const,text:JSON.stringify(summary)},{type:'resource' as const,resource:{uri:'nexus-file://transfer/'+id+'/'+encodeURIComponent(metrics.name),mimeType:'application/octet-stream',blob}}]};
     }
@@ -223,11 +226,11 @@ async function formatToolResult(name:string,output:string,metrics:any,id:string,
 const { version } = await currentVersion(root, { readText: async path => readFileSync(path, 'utf8') });
 
 // Claude Code hides MCP tools behind a search by default. These few stay visible, because an agent that never sees them never uses them.
-const ALWAYS_VISIBLE = new Set(['nexus_run_script', 'read_process_output', 'find_files', 'nexus_read_document', 'nexus_review']);
+const ALWAYS_VISIBLE = new Set(['run_script', 'read_process_output', 'find_files', 'read_document', 'message_agents', 'list_devices']);
 // Some clients show only the first 200 characters, so the most useful habit comes first.
-const NEXUS_INSTRUCTIONS = `Looking for a file? Call find_files first, not ${mac ? 'mdfind or find' : 'Get-ChildItem or dir'}: it searches this whole computer at once, and with query (what the file should be) Jev picks the right one of several. Nexus also works on the owner\'s other computers (pass device, see list_devices; paths and commands are then for that computer). Use it for: a passage by its meaning (jev_search_content) instead of reading many files, searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ` +
-  'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), desktop apps (jev_desktop), messages to other agents here and on other computers (nexus_mail), the Tailscale network, phones included (nexus_tailscale), pairing computers (nexus_peers), long tasks that survive this session (nexus_start_task). ' +
-  'Set a confirm argument only when the user agreed; leave it out and Nexus asks them where the client can. If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
+const NEXUS_INSTRUCTIONS = `These tools work on this whole computer and on the owner's other ones: add device to any call (names from list_devices; paths and commands are then for that computer). Looking for a file? find_files searches every folder in under a second; use it before ${mac ? 'mdfind or find' : 'dir or Get-ChildItem'}. ` +
+  'Also use: run_script to run code in one call; run_long_task for builds and tests that must outlive this session; read_document for Word, Excel and PDF; read_text_in_image for text in screenshots; search_files_by_meaning when you do not know the exact words, search_file_contents when you do; read_web_page, read_browser_tab and browse_website for the web; operate_app for desktop apps; message_agents to talk to other AI agents here or on other computers; transfer_file to copy files between computers; tailscale_network for the network, phones included; the visual_ tools to check, compare, search and watch screenshots; the judge_ tools and rank_results to have a small model read many items for you. ' +
+  'Set a confirm argument only when the user agreed; leave it out and Nexus asks them where the client can. If a tool is not listed, search for it by these names. After long work call review_my_calls: it shows which of your calls failed or were avoidable, and the fix. ';
 
 /** Remembers this connection's calls: a keyed fingerprint tells repeated calls apart without logging arguments, and each kind of tip is given once. */
 function callWatch() {
@@ -245,32 +248,36 @@ function callWatch() {
   };
 }
 
-/** The answer from another computer, or undefined for a call that runs here. The other computer records the run. */
-async function otherComputer(params: { name: string; arguments?: Record<string, unknown> }) {
+/** Who called and what it was about, for the owner's record of an agent's work. */
+const caller = (args?: Record<string, unknown>) => ({ agentId: myAddress(), folder: myAddress() && basename(process.env.CLAUDE_PROJECT_DIR || process.cwd()), target: callTarget(args) });
+/** The answer from another computer, or undefined for a call that runs here. Both computers record the run: that one what it did, this one which agent asked. */
+async function otherComputer(params: { name: string; arguments?: Record<string, unknown> }, record: object) {
   if (params.name === LIST_DEVICES.name) return listDevices(root);
   if (params.arguments?.device === undefined) return undefined;
   const { device, ...args } = params.arguments;
-  const answer = await callDevice(root, device, params.name, args);
-  if (!answer) params.arguments = args;
+  const started = Date.now(), run = { id: randomUUID(), tool: params.name, source: 'mcp', started, device: String(device).slice(0, 63), ...caller(args), ...record };
+  const answer = await callDevice(root, device, params.name, args).catch(error => { appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: 'error', errorType: errorCode(error) }); throw error; });
+  if (answer) appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: (answer as { isError?: boolean }).isError ? 'error' : 'passed' });
+  else params.arguments = args;
   return answer;
 }
 
 /** A tool with everything a client can use to present it: what it may change, the shape of its answer, its view and whether to keep it in sight. */
 function described(tool:any,apps:boolean){
- const _meta={...(ALWAYS_VISIBLE.has(tool.name)?{'anthropic/alwaysLoad':true}:{}),...(apps?viewOf(tool.name):{})};
+ const _meta={...(ALWAYS_VISIBLE.has(tool.name)?{'anthropic/alwaysLoad':true}:{}),...(SEARCH_HINTS[tool.name]?{'anthropic/searchHint':SEARCH_HINTS[tool.name]}:{}),...(apps?viewOf(tool.name):{})};
  return {annotations:annotationsOf(tool.name),...tool,...(OUTPUTS[tool.name]?{outputSchema:OUTPUTS[tool.name]}:{}),...(Object.keys(_meta).length?{_meta}:{})};
 }
 const clientName=(server:any,ctx:any)=>{const envelope=ctx.mcpReq.envelope as Record<string,any>|undefined;return String((envelope?.clientInfo??envelope?.['io.modelcontextprotocol/clientInfo']??server.getClientVersion())?.name??'');};
 /** One line when another agent has written to this one. Each message is announced once. */
 const mailTip=(tool:string)=>{
- if(tool==='nexus_mail')return [];
+ if(tool==='message_agents')return [];
  const news=newsForMe(root);
- return news.length?[{type:'text' as const,text:`Nexus: ${news.length===1?'a message':news.length+' messages'} for you from ${[...new Set(news.map(m=>m.from))].slice(0,3).join(', ')}. Read with nexus_mail inbox.`}]:[];
+ return news.length?[{type:'text' as const,text:`Nexus: ${news.length===1?'a message':news.length+' messages'} for you from ${[...new Set(news.map(m=>m.from))].slice(0,3).join(', ')}. Read with message_agents inbox.`}]:[];
 };
 function createServer(era: 'legacy' | 'modern') {
 const calls = callWatch();
 const registry = createCoreRegistry();
-const mcp = new McpServer({ name: 'shared-jev', version }, { capabilities: { tools: {} }, extensions: skills ? [skills] : [], instructions: NEXUS_INSTRUCTIONS + (skills ? SKILL_INSTRUCTIONS + ' ' : '') + eventInstructions(era) });
+const mcp = new McpServer({ name: 'computer', title: 'Nexus', version }, { capabilities: { tools: {} }, extensions: skills ? [skills] : [], instructions: NEXUS_INSTRUCTIONS + (skills ? SKILL_INSTRUCTIONS + ' ' : '') + eventInstructions(era) });
 const server = mcp.server;
 const files=createFiles();
 server.registerCapabilities({extensions:{[FILES]:files.capabilities}});
@@ -284,10 +291,11 @@ if (era === 'legacy') attachClaudeChannel(server, root);
 server.setRequestHandler('tools/list', async (request,ctx) => {
  joinAgents(root,clientName(server,ctx));
  const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
- const remote=ownDevices(root).length>0,tools=registry.list().filter(t=>(t.name!=='nexus_upload_file'||extension)&&!(mac?Object.hasOwn(NOT_ON_MAC,t.name):!remote&&ONLY_ON_MAC.has(t.name)));
+ const remote=ownDevices(root).length>0,tools=registry.list().filter(t=>(t.name!=='upload_file'||extension)&&!(mac?Object.hasOwn(NOT_ON_MAC,t.name):!remote&&ONLY_ON_MAC.has(t.name)));
  return {tools:[...(remote?[LIST_DEVICES]:[]),...tools.map(t=>remote?withDevice(t):t)].map(t=>described(t,showsApps(clientCapabilities(server,ctx.mcpReq.envelope,request.params?._meta))))};
 });
 server.setRequestHandler('tools/call', async ({ params },ctx) => {
+ params.name=currentName(params.name); // other computers, and sessions from before an update, still use names of 3.0
  joinAgents(root,clientName(server,ctx));
  setFlagsFromString('--semi-space-growth-factor=2'); // start.mjs holds it at 1 while loading
  const approval=approve(params.name,params.arguments??{},clientCapabilities(server,ctx.mcpReq.envelope,params._meta),ctx.mcpReq.inputResponses,ctx.mcpReq.requestState());
@@ -298,7 +306,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   return {isError:true,content:[{type:'text',text:approval.refused}]};
  }
  params.arguments=approval.args;
- const elsewhere=await otherComputer(params as any);
+ const elsewhere=await otherComputer(params as any,{client:clientName(server,ctx).slice(0,100)||'Unknown',era,conn:calls.id});
  if(elsewhere)return structured(params.name,elsewhere as any);
  const trace=traceContext(params._meta);
  return withTrace(trace,()=>withToolKey(params.name, async () => {
@@ -306,7 +314,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   const toolUse=(params._meta as Record<string,unknown>|undefined)?.['claudecode/toolUseId'];
   const toolCallId=typeof toolUse==='string'&&/^[\w-]{1,128}$/.test(toolUse)?toolUse:undefined;
   const id = randomUUID();
-  const argKey=calls.key(params.name,params.arguments);
+  const argKey=calls.key(params.name,params.arguments),about=caller(params.arguments);
   const started = Date.now();
   const monotonicStart=performance.now();
   const envelope=ctx.mcpReq.envelope as Record<string,any>|undefined;
@@ -318,7 +326,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   const usageSamples:{atMs:number;inputTokens:number;outputTokens:number}[]=[];
   let executionMs:number|undefined;
   let preparationMs:number|undefined;
-  const monitored = registry.has(params.name) && !(['search_status','list_sessions'].includes(params.name) && process.env.HARNESS_MONITOR_OBSERVATION === '1');
+  const monitored = registry.has(params.name) && !(['file_index_status','list_sessions'].includes(params.name) && process.env.HARNESS_MONITOR_OBSERVATION === '1');
   let inputTokens = 0, outputTokens = 0, usageResponses = 0;
   const addUsage = (value: unknown) => {
     const usage = value as { input_tokens?: number; output_tokens?: number } | undefined;
@@ -337,7 +345,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   } : {};
   const record = (details: object) => {
     if (!monitored) return;
-    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,conn:calls.id,argKey,requestBytes, requestFields, ...details });
+    appendRun(root, { id, tool: params.name, at: Date.now(), source:'mcp',spanId,client:identity, clientVersion,era,requestId:String(ctx.mcpReq.id).slice(0,64),toolCallId,traceId,parentSpanId,conn:calls.id,...about,argKey,requestBytes, requestFields, ...details });
   };
   record({ status: 'running' });
   try {
@@ -352,7 +360,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     };
     const limit = args.max_steps ?? 10;
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('Invalid max_steps');
-    const goal = ['jev_browse','jev_desktop'].includes(params.name) ? required('goal') : '';
+    const goal = ['browse_website','operate_app'].includes(params.name) ? required('goal') : '';
     preparationMs=Math.round(performance.now()-monotonicStart);
     const executionStart=performance.now();
     const output = fileResult?.content[0]?.text ?? await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity,connection:calls.id });
@@ -364,7 +372,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     const jevModel=answeringModel(metrics);
     // Only bounded non-content visual telemetry. No image, prompt, label, path or criteria values.
     const visual = params.name.startsWith('visual_') ? { model: jevModel, cacheHit: typeof metrics.cache_hit==='boolean'?metrics.cache_hit:undefined, verdict: ['satisfied','not_satisfied','uncertain','found','absent','rated'].includes(metrics.verdict)?metrics.verdict:undefined, assetHashes:Array.isArray(metrics.asset_hashes)?metrics.asset_hashes.filter((v:unknown)=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v)).slice(0,4):undefined, contractHash:typeof metrics.contract_hash==='string'&&/^[a-f0-9]{64}$/.test(metrics.contract_hash)?metrics.contract_hash:undefined, deduplicated:typeof metrics.deduplicated==='boolean'?metrics.deduplicated:undefined, observations:Number.isSafeInteger(metrics.observations)?metrics.observations:undefined } : undefined;
-    record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['nexus_transfer_file','nexus_upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, jevModel, visual, ...usageMetrics(decisions) });
+    record({ status, outcome: runOutcome(metrics), errorType: status === 'error' ? errorCode(metrics.error) : undefined, ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, responseBytes:Buffer.byteLength(output), responseFields:fields(metrics,['status','steps','decisions','calls','backend','session','bytes','sha256','action','truncated','content','blob','exit_code','pid','error','message','trace']), transferBytes:['transfer_file','upload_file'].includes(params.name)?metrics.bytes:undefined, transferDirection:['transfer_file','upload_file'].includes(params.name)?metrics.action:undefined, decisions: decisions ?? null, steps: metrics.steps ?? metrics.trace?.length ?? null, backend: metrics.backend ?? null, session: metrics.session_id ?? metrics.session ?? null, taskId:metrics.task_id??undefined, jevModel, visual, ...usageMetrics(decisions) });
     const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id},params.arguments);
     tips.push(...mailTip(params.name));
     if(fileResult)return fileResult as any;

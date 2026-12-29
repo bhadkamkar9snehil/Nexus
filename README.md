@@ -6,14 +6,14 @@ Nexus Harness is one set of tools for the agents you already use: Claude Code, C
 
 | I need to | Start with |
 |---|---|
-| Find files or inspect source on this machine | `find_files` for indexed names and `search_local` for bounded content search |
-| Work in a browser or desktop app | Browser and desktop tools through `shared_jev`, or Cua's fast tools directly through `shared_cua` |
-| Run a script, or see how earlier runs ended | `nexus_run_script` and `nexus_runs` |
-| Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
-| Use another of your computers | Pass its name in `device` with any `shared_jev` tool; `list_devices` shows them. See [USAGE.md](USAGE.md) |
-| Write to another agent, here or on another computer | `nexus_mail`: `agents`, `send`, `reply`, `wait` |
-| See and use the Tailscale network | `nexus_tailscale`, or the **Devices** tab |
-| Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `shared-harness` skill |
+| Find files or inspect source on this machine | `find_files` for indexed names and `search_file_contents` for bounded content search |
+| Work in a browser or desktop app | Browser and desktop tools through `computer`, or Cua's fast tools directly through `desktop` |
+| Run a script, or see how earlier runs ended | `run_script` and `list_runs` |
+| Run a build or another command that must survive reconnection | `run_long_task`, then `read_process_output` with its task ID |
+| Use another of your computers | Pass its name in `device` with any `computer` tool; `list_devices` shows them. See [USAGE.md](USAGE.md) |
+| Write to another agent, here or on another computer | `message_agents`: `agents`, `send`, `reply`, `wait` |
+| See and use the Tailscale network | `tailscale_network`, or the **Devices** tab |
+| Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `use-computer` skill |
 
 ![Home](docs/screenshots/home-light.png)
 
@@ -23,7 +23,7 @@ Nexus Harness is one set of tools for the agents you already use: Claude Code, C
 
 **Calls → Commands** shows script runs and durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
 
-MCP clients that support the Skills extension can discover and read the bundled skill from `shared_jev`. The experimental Files extension exposes bounded uploads through `nexus_upload_file`. Inline transfers are limited to 10 MiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
+MCP clients that support the Skills extension can discover and read the bundled skill from `computer`. The experimental Files extension exposes bounded uploads through `upload_file`. Inline transfers are limited to 10 MiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
 
 ## What to download
 
@@ -73,7 +73,7 @@ When a same-user Nexus installation owns the monitor, the installer automaticall
 
 3. Open the Nexus icon in the menu bar and save your TypeSafe key under **Settings**. macOS asks for **Accessibility** and **Screen & System Audio Recording** the first time an agent controls an app or takes a picture of a window. The menu shows the service, your computers, unread messages, agent sessions and the latest tool calls.
 
-Setup needs Apple's command line tools (`xcode-select --install`), because the app is compiled on your Mac; Xcode is not needed. It puts `Nexus.app` in Applications and the versions and your data in `~/Library/Application Support/Nexus`, starts Nexus at login, and registers `shared_jev`, `shared_cua` and the skill with Codex and Claude. It keeps a copy of each configuration file it changes in `backups` there. The app is signed with an identity made on your Mac, so its permissions stay valid after an update. Your key is in the Keychain.
+Setup needs Apple's command line tools (`xcode-select --install`), because the app is compiled on your Mac; Xcode is not needed. It puts `Nexus.app` in Applications and the versions and your data in `~/Library/Application Support/Nexus`, starts Nexus at login, and registers `computer`, `desktop` and the skill with Codex and Claude. It keeps a copy of each configuration file it changes in `backups` there. The app is signed with an identity made on your Mac, so its permissions stay valid after an update. Your key is in the Keychain.
 
 Names are found through Spotlight; folders that Spotlight does not index are named in the answer. `map_files` needs Windows and is not offered on a Mac.
 
@@ -89,26 +89,26 @@ Open **Settings → Apps** and select **Connect** beside an app. Nexus lists the
 
 | App | What Connect does |
 |---|---|
-| Claude Code, Claude (Mac), Codex | Adds `shared_jev` and `shared_cua` to the settings of the app. Setup does this by itself for the ones it finds. |
+| Claude Code, Claude (Mac), Codex | Adds `computer` and `desktop` to the settings of the app. Setup does this by itself for the ones it finds. |
 | Hermes | Adds both with `hermes mcp add`. |
 | T3 Code | T3 Code runs Claude Code and Codex and uses their tools, so this connects those. |
 | Any other MCP app | Register the two commands under [Add missing registrations manually](#add-missing-registrations-manually). |
 
 Every app uses the same installed services:
 
-- `shared_jev` is the Nexus MCP server for the tools below. Each agent starts its own adapter process.
-- `shared_cua` starts the bundled Cua Driver for that agent and offers its fast tools: `apps`, `browser` (pages without screenshots) and `computer` (up to 12 actions per call).
-- The `shared-harness` skill tells agents when and how to use the tools. It is separate from the MCP registrations.
+- `computer` is the Nexus MCP server for the tools below. Each agent starts its own adapter process.
+- `desktop` starts the bundled Cua Driver for that agent and offers its fast tools: `apps`, `browser` (pages without screenshots) and `computer` (up to 12 actions per call).
+- The `use-computer` skill tells agents when and how to use the tools. It is separate from the MCP registrations.
 
 ### Check automatic setup
 
 The compiled setup helper attempts registration only for agent commands visible on its PATH. It leaves existing entries untouched, which may mean they still point at another installation. Run these checks for the agents you use:
 
 ```powershell
-codex mcp get shared_jev
-codex mcp get shared_cua
-claude mcp get shared_jev
-claude mcp get shared_cua
+codex mcp get computer
+codex mcp get desktop
+claude mcp get computer
+claude mcp get desktop
 ```
 
 Check that the executables and `jev-use\start.mjs` resolve to the intended installation. If the `codex` or `claude` command is unavailable, start the appropriate agent CLI or add its supported executable to your shell PATH; installing a skill folder alone does not install an MCP server.
@@ -121,14 +121,14 @@ The following examples assume the deployment ZIP location from the installation 
 
 ```powershell
 $nexus = Join-Path $env:USERPROFILE 'Documents\Nexus-Harness\shared-computer-use'
-codex mcp add shared_jev -- "$nexus\runtime\node.exe" "$nexus\jev-use\start.mjs"
-codex mcp add shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --grant existing-profile
+codex mcp add computer -- "$nexus\runtime\node.exe" "$nexus\jev-use\start.mjs"
+codex mcp add desktop -- "$nexus\runtime\cua-driver.exe" mcp --grant existing-profile
 ```
 
 ```powershell
 $nexus = Join-Path $env:USERPROFILE 'Documents\Nexus-Harness\shared-computer-use'
-claude mcp add -s user shared_jev -- "$nexus\runtime\node.exe" "$nexus\jev-use\start.mjs"
-claude mcp add -s user shared_cua -- "$nexus\runtime\cua-driver.exe" mcp --grant existing-profile
+claude mcp add -s user computer -- "$nexus\runtime\node.exe" "$nexus\jev-use\start.mjs"
+claude mcp add -s user desktop -- "$nexus\runtime\cua-driver.exe" mcp --grant existing-profile
 ```
 
 Inspect both entries again with `mcp get`, then reconnect each agent so it discovers the current server. If setup stopped before completing monitor and skill setup, run `.\Nexus.Setup.exe repair "$PWD"` from the harness folder. To enroll a missing key, run `.\Nexus.Setup.exe key-save "$PWD" computeruse_1` and enter it at the masked prompt. Setup installs or refreshes its managed skill in existing .agents, .codex, and .claude profiles. To manage that skill separately:
@@ -138,7 +138,7 @@ Inspect both entries again with `mcp get`, then reconnect each agent so it disco
 .\Nexus.Setup.exe skills "$PWD" update
 ```
 
-The update switch refuses to replace an unrelated or differently managed skill. Point agents to [AGENTS.md](AGENTS.md), [USAGE.md](USAGE.md), and the installed `shared-harness` skill; ask them to use `shared_jev` and `shared_cua` for supported tasks. Registration or a listed tool alone is not proof that the agent can perform an authenticated task.
+The update switch refuses to replace an unrelated or differently managed skill. Point agents to [AGENTS.md](AGENTS.md), [USAGE.md](USAGE.md), and the installed `use-computer` skill; ask them to use `computer` and `desktop` for supported tasks. Registration or a listed tool alone is not proof that the agent can perform an authenticated task.
 
 ## Verify the installation
 
@@ -146,25 +146,25 @@ From the installed `shared-computer-use` folder:
 
 ```powershell
 .\runtime\node.exe .\jev-use\cli.mjs tools
-.\runtime\node.exe .\jev-use\cli.mjs search_status
+.\runtime\node.exe .\jev-use\cli.mjs file_index_status
 .\runtime\node.exe .\jev-use\cli.mjs find_files '@find-files.json'
 .\Nexus.Setup.exe monitor status "$PWD"
 .\runtime\node.exe .\jev-use\cli.mjs doctor
 ```
 
-`tools` lists the live MCP catalog. `search_status` reports search readiness, not a completed search. The bounded `find_files` query should return an appropriate match on an indexed drive; inspect its status, coverage, truncation and errors. If Everything is stopped, the first search starts it and waits while its index loads. Search may legitimately be idle when not in use. An empty result does not prove a file is absent from an uncovered or stale index.
+`tools` lists the live MCP catalog. `file_index_status` reports search readiness, not a completed search. The bounded `find_files` query should return an appropriate match on an indexed drive; inspect its status, coverage, truncation and errors. If Everything is stopped, the first search starts it and waits while its index loads. Search may legitimately be idle when not in use. An empty result does not prove a file is absent from an uncovered or stale index.
 
 `doctor` checks the catalog, search status, Cua Driver and monitor, and reports whether the default key file exists. It does not authenticate to Jev or perform a UI action. After reconnecting, ask each agent to use a harmless `find_files` query and, where authorized, a bounded browser or Calculator task with an explicit expected result. Confirm the actual returned evidence. Authenticated Jev calls can consume API credit; a successful setup, green monitor, existing key or visible tool name is not an end-to-end test.
 
 For other invocations, use the same implementation through the CLI:
 
 ```powershell
-.\runtime\node.exe .\jev-use\cli.mjs jev_browse '@browser-task.json'
+.\runtime\node.exe .\jev-use\cli.mjs browse_website '@browser-task.json'
 ```
 
 For the bounded file search above, save `{"pattern":"README.md","kind":"file","limit":10}` in `find-files.json`. Use a quoted `@file.json` for structured arguments from Windows PowerShell 5.1.
 
-If an agent reports `MCP error -32000: Connection closed`, the harness server exited at startup. The CLI now prints the server's own output and the cause; a credential that cannot be decrypted (a `computeruse_1.xml` copied from another Windows user or machine) no longer stops the server, it only disables Jev tools until the key is re-enrolled in Nexus Settings. The CLI starts its own server, so it does not prove that an agent's MCP registration or session is connected: reconnect the agent and confirm its `shared_jev` tools are listed and a `search_status` call succeeds. See [USAGE.md](USAGE.md) for the current inputs, examples, limits and expected outcomes.
+If an agent reports `MCP error -32000: Connection closed`, the harness server exited at startup. The CLI now prints the server's own output and the cause; a credential that cannot be decrypted (a `computeruse_1.xml` copied from another Windows user or machine) no longer stops the server, it only disables Jev tools until the key is re-enrolled in Nexus Settings. The CLI starts its own server, so it does not prove that an agent's MCP registration or session is connected: reconnect the agent and confirm its `computer` tools are listed and a `file_index_status` call succeeds. See [USAGE.md](USAGE.md) for the current inputs, examples, limits and expected outcomes.
 
 ## Tools
 
@@ -175,54 +175,56 @@ The live `tools` catalog is authoritative. The current baseline is:
 | Tool | Use |
 |---|---|
 | `find_files` | Find file and folder names through the Everything index, or UFFS where Everything is not installed. |
-| `search_status` | Inspect index readiness, drive coverage and memory. |
-| `search_local` | Search file contents locally, including large files, with bounded results. |
-| `nexus_read_file` | Read any text file by line (UTF-8, UTF-16 or ANSI, any size) with a 48 KiB output cap; does not parse PDF or Office files. |
-| `nexus_read_document` | Read text from Word, Excel and PDF files, paged by line, row (per sheet) or page. |
-| `nexus_write_file` | Create or (with `overwrite` and an optional content hash) replace a text file atomically at any path, creating missing folders. |
-| `nexus_edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
-| `jev_search_content` | Find scoped text and send selected excerpts to Jev for ranking. |
+| `file_index_status` | Inspect index readiness, drive coverage and memory. |
+| `search_file_contents` | Search file contents locally, including large files, with bounded results. |
+| `read_file` | Read any text file by line (UTF-8, UTF-16 or ANSI, any size) with a 48 KiB output cap; does not parse PDF or Office files. |
+| `read_document` | Read text from Word, Excel and PDF files, paged by line, row (per sheet) or page. |
+| `write_file` | Create or (with `overwrite` and an optional content hash) replace a text file atomically at any path, creating missing folders. |
+| `query_data` | Filter, sort, count and group rows of JSON, JSONL, CSV and Excel files. |
+| `replace_in_files` | Replace text or a pattern in many files after a preview, only when the count matches. |
+| `edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
+| `search_files_by_meaning` | Find scoped text and send selected excerpts to Jev for ranking. |
 | `network_probe` | Inspect local network information or explicitly requested hosts, ports, URLs or IPv4 subnet. |
-| `nexus_run_script` | Run a PowerShell, Python, Node, cmd or Bash script in one call and get its outcome, exit code and output. |
-| `nexus_runs` | List, summarise and inspect script and command runs from every client. |
-| `nexus_start_task` | Start a durable local command with an idempotency key and a task ID. |
+| `run_script` | Run a PowerShell, Python, Node, cmd or Bash script in one call and get its outcome, exit code and output. |
+| `list_runs` | List, summarise and inspect script and command runs from every client. |
+| `run_long_task` | Start a durable local command with an idempotency key and a task ID. |
 | `start_process` | Start a Windows command in a managed terminal session with a session ID and PID. |
 | `read_process_output` | Read bounded output by absolute line offset, or wait up to 50 seconds for a session to finish. |
 | `interact_with_process` | Queue input for an active terminal session. |
 | `list_sessions` | Inspect terminal sessions across Codex, Claude and CLI processes. |
 | `force_terminate` | Stop a managed terminal session and its process tree. |
-| `nexus_peers` | Connect to other Nexus installations, switch them on/off and set mail/chat permissions. |
-| `nexus_mail` | Write to other agents on this and on paired computers, answer, and wait for an answer. |
-| `nexus_tailscale` | See every device on the Tailscale network, test a connection, share an app, folder or file, send a file to any device, and change the settings of Tailscale on a computer. |
-| `nexus_time` | Read current time, deadline remaining and authorized task timing. |
+| `pair_computers` | Connect to other Nexus installations, switch them on/off and set mail/chat permissions. |
+| `message_agents` | Write to other agents on this and on paired computers, answer, and wait for an answer. |
+| `tailscale_network` | See every device on the Tailscale network, test a connection, share an app, folder or file, send a file to any device, and change the settings of Tailscale on a computer. |
+| `get_time` | Read current time, deadline remaining and authorized task timing. |
 | `list_directory`, `get_file_info`, `read_multiple_files` | Bounded local directory, metadata and batch UTF-8 reads. |
-| `create_directory`, `copy_file`, `move_file`, `nexus_append_file` | Scoped local writes, no-overwrite copy/move and guarded append. |
+| `create_directory`, `copy_file`, `move_file`, `append_file` | Scoped local writes, no-overwrite copy/move and guarded append. |
 | `start_search`, `get_more_search_results`, `stop_search`, `list_searches` | Bounded process-local search sessions using the file-name index or ripgrep. |
-| `nexus_read_image` | Local bounded raster preview. |
-| `nexus_get_recent_calls`, `nexus_get_trace` | Read bounded local execution metadata and correlated task references. No payload content. |
-| `nexus_review` | Show an agent its own failed and avoidable calls, the fix for each, and whether it does better than before. |
-| `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
-| `nexus_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
+| `read_image` | Local bounded raster preview. |
+| `list_recent_calls`, `get_call_trace` | Read bounded local execution metadata and correlated task references. No payload content. |
+| `review_my_calls` | Show an agent its own failed and avoidable calls, the fix for each, and whether it does better than before. |
+| `gitlab_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
+| `poll_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
 | `list_processes` | Inspect Windows PID, process name, cumulative CPU seconds and working-set memory. |
 | `kill_process` | Stop a non-managed process using its PID, exact name, observed start identity and the user's approval. |
 | `restart_application` | Hand an explicitly authorized graceful application restart to an independent Windows scheduled task. |
 | `restart_status` | Read the persisted state of a requested restart after reconnecting. |
 | `map_files` | Build file maps, review pages and dry-run organization proposals; it does not move files. |
-| `jev_browse` | Run a bounded Chrome or Edge task with an explicit goal and expected text. |
-| `browser_read_page` | Read bounded Markdown, text, sanitized HTML, links, or metadata from an existing named Playwright session without interaction. Use hash-guarded page offsets for long content. |
+| `browse_website` | Run a bounded Chrome or Edge task with an explicit goal and expected text. |
+| `read_browser_tab` | Read bounded Markdown, text, sanitized HTML, links, or metadata from an existing named Playwright session without interaction. Use hash-guarded page offsets for long content. |
 | `safari`, `safari_read` | On a Mac: open, use and inspect web pages in Safari's own automation window. See [Safari on a Mac](USAGE.md#safari-on-a-mac). |
-| `web_scrape` | Read public HTTP(S) pages without browser startup; block unsafe destinations and report when browser rendering is needed. |
-| `jev_desktop` | Run a bounded accessibility-based Windows task against an identified app and expected state. |
-| `jev_select_workflow` | Recommend a workflow for a supplied request. |
-| `jev_rank_results` | Rank caller-supplied candidates. |
-| `jev_classify_failure` | Classify supplied failure evidence and recommend a recovery. |
-| `jev_verify_result` | Judge whether supplied evidence supports a requested outcome. |
+| `read_web_page` | Read public HTTP(S) pages without browser startup; block unsafe destinations and report when browser rendering is needed. |
+| `operate_app` | Run a bounded accessibility-based Windows task against an identified app and expected state. |
+| `suggest_workflow` | Recommend a workflow for a supplied request. |
+| `rank_results` | Rank caller-supplied candidates. |
+| `diagnose_failure` | Classify supplied failure evidence and recommend a recovery. |
+| `judge_result` | Judge whether supplied evidence supports a requested outcome. |
 
 Terminal tools use one detached worker per active session, not another always-running service. Session state and up to 4 MiB of retained output are kept in the current Windows user's LocalAppData under `Nexus\terminal-sessions`. Sessions remain usable after an agent's MCP adapter disconnects. The desktop app groups the seven tools under Terminal and displays session registry state, duration and exit code; it does not run commands itself. A new session prunes completed records older than seven days. When the registry reaches its 64-record limit, a new session moves the oldest completed records needed to make room into the registry's `archive` folder, including their retained output. Active sessions are protected. An explicit session ID is safer than a PID after process reuse. Shell input/output uses pipes, not a pseudo-terminal (PTY); programs requiring a real console may not work. Command execution uses the signed-in Windows user's permissions and is **not sandboxed**. Do not send untrusted commands to the terminal or assume a command blocklist prevents harmful operations. `kill_process` requires `confirm=true`, an exact name and the start identity returned by `list_processes`; agents must get user authorization for disruptive changes. The monitor records tool metadata, not command or stdin content. During launch a private local file briefly holds the command; do not put credentials in command arguments. See [USAGE.md](USAGE.md) for limits and detailed contracts.
 
 The four decision tools return judgments or recommendations; they do not execute a workflow or independently observe the application. A null or uncertain result is valid. Give browser and desktop tasks a specific target and end condition. An inaccessible control, ambiguous target, challenge or step limit can stop the task; inspect the actual result rather than assuming success.
 
-`search_local` keeps its search results local; `jev_search_content` can send selected excerpts to TypeSafe. Both have limits and can report truncation, errors or inaccessible files. Neither is general PDF, Office or OCR extraction. `network_probe` only performs requested active probes; a missing ICMP reply does not prove a host is absent. See [USAGE.md](USAGE.md) for scope and limits.
+`search_file_contents` keeps its search results local; `search_files_by_meaning` can send selected excerpts to TypeSafe. Both have limits and can report truncation, errors or inaccessible files. Neither is general PDF, Office or OCR extraction. `network_probe` only performs requested active probes; a missing ICMP reply does not prove a host is absent. See [USAGE.md](USAGE.md) for scope and limits.
 
 ### Visual intelligence (experimental, #114)
 
@@ -238,10 +240,10 @@ Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev. The vi
 | `visual_capture`, `visual_asset`, `visual_redact` | Capture existing windows/sessions locally, inspect/export stored assets, redact pixel rectangles. |
 | `visual_contract_registry`, `visual_recipe` | Immutable versioned contracts and state-transition recommendations. |
 | `visual_watch_manage` | Create, inspect and cancel finite managed-monitor watches; publish visual.watch events. |
-| `visual_ocr`, `visual_sensitive`, `visual_novelty`, `visual_retention` | Local text extraction, heuristic sensitive-region masking, perceptual comparison and reference-protected retention planning. |
+| `read_text_in_image`, `visual_sensitive`, `visual_novelty`, `visual_retention` | Local text extraction, heuristic sensitive-region masking, perceptual comparison and reference-protected retention planning. |
 | `visual_handover`, `visual_memory_record` | Authorized own-device evidence handover and reviewed memory records. |
-| `jev_semantic_judge` | Independently evaluate bounded text candidates for ten typed semantic purposes. |
-| `jev_ask` | Batch mixed Noul, Choice, Score and Box questions over authorized structured text and images. See [Jev core capabilities](docs/JEV-CORE-CAPABILITIES.md). |
+| `judge_candidates` | Independently evaluate bounded text candidates for ten typed semantic purposes. |
+| `judge_questions` | Batch mixed Noul, Choice, Score and Box questions over authorized structured text and images. See [Jev core capabilities](docs/JEV-CORE-CAPABILITIES.md). |
 
 External text and image inference is disabled by default. Run `node environment.mjs allow-jev` in the installation folder to turn it on with one outbound folder, or configure `NEXUS_VISUAL_OUTBOUND=1` and `NEXUS_VISUAL_OUTBOUND_ROOTS` with an approved staging directory. Every external call must also supply `confirm_upload=true`. Do not configure production screenshot directories as outbound roots. Local tools use the existing read roots. See USAGE.md for limits and current gaps.
 
@@ -249,8 +251,8 @@ External text and image inference is disabled by default. Run `node environment.
 
 ```mermaid
 flowchart LR
-  A[Claude Code, Codex, T3 Code, Hermes] --> M[shared_jev MCP]
-  A --> C[shared_cua: own Cua Driver process]
+  A[Claude Code, Codex, T3 Code, Hermes] --> M[computer MCP]
+  A --> C[desktop: own Cua Driver process]
   M --> N[Your other computers and their agents]
   M --> J[TypeSafe Jev]
   M --> P[Browser sessions]
@@ -263,11 +265,11 @@ flowchart LR
   E[Nexus desktop app] --> U
 ```
 
-The shared Cua service uses `\\.\pipe\cua-driver` in the interactive Windows session. Browser profiles and named sessions are local and separate from personal browser profiles. Named Playwright sessions have cross-process locks; `session_busy` means the session is in use, not permission to delete its lock. When an exact `jev_desktop` target is minimized, Nexus restores it without taking focus and continues; a visible window does not by itself prove the correct browser profile or authentication. Serialize desktop and legacy CDP requests across agents; their arbitration is not complete. Use an existing API for deterministic operations and Nexus tools for the supported computer-use and search tasks.
+The shared Cua service uses `\\.\pipe\cua-driver` in the interactive Windows session. Browser profiles and named sessions are local and separate from personal browser profiles. Named Playwright sessions have cross-process locks; `session_busy` means the session is in use, not permission to delete its lock. When an exact `operate_app` target is minimized, Nexus restores it without taking focus and continues; a visible window does not by itself prove the correct browser profile or authentication. Serialize desktop and legacy CDP requests across agents; their arbitration is not complete. Use an existing API for deterministic operations and Nexus tools for the supported computer-use and search tasks.
 
-`shared_jev` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`). Clients that implement it can list, verify and read `shared-harness` straight from the server. The native `skills` command copies the same skill into existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp).
+`computer` also publishes its packaged agent skill over MCP using the official Skills extension (`io.modelcontextprotocol/skills`). Clients that implement it can list, verify and read `use-computer` straight from the server. The native `skills` command copies the same skill into existing shared, Codex, and Claude profiles. See [USAGE.md](USAGE.md#skills-over-mcp).
 
-Each connected client has its own always-running `shared_jev` process. Installed copies run a compiled server from `jev-use\dist`, which loads image, HTML, document and MCP client libraries only when a tool needs them. Source checkouts run the TypeScript directly.
+Each connected client has its own always-running `computer` process. Installed copies run a compiled server from `jev-use\dist`, which loads image, HTML, document and MCP client libraries only when a tool needs them. Source checkouts run the TypeScript directly.
 
 ## Desktop app and background runtime
 
@@ -347,9 +349,9 @@ Create `secrets\tool-keys.json` with aliases, never key values:
 
 ```json
 {
-  "jev_browse": "browser_team",
-  "jev_desktop": "browser_team",
-  "jev_verify_result": "decisions_team"
+  "browse_website": "browser_team",
+  "operate_app": "browser_team",
+  "judge_result": "decisions_team"
 }
 ```
 
@@ -374,7 +376,7 @@ To roll back, choose an older release under **Settings → Updates → All versi
 | Desktop EXE says the monitor could not open | Run `.\Nexus.Setup.exe monitor status "$PWD"` from the harness folder, then use `monitor start` if appropriate. Confirm `SharedHarness-Monitor` belongs to this installation and WebView2 Runtime is available. |
 | Monitor is unavailable or startup times out | Inspect the task state, its last result and `monitor-error.log`. Another installation may own the task or port; preserve it until you decide how to migrate. |
 | Monitor runs outside its managed task | For the same installation, stop it with `.\Nexus.Setup.exe monitor stop "$PWD"`, then run `.\Nexus.Setup.exe monitor installstartup "$PWD"`; inspect ownership first. |
-| An app cannot see a tool | Select **Connect** for it under **Settings → Apps** and start a new session there. For Codex and Claude Code, `mcp get` shows `shared_jev` and `shared_cua` with their paths. |
+| An app cannot see a tool | Select **Connect** for it under **Settings → Apps** and start a new session there. For Codex and Claude Code, `mcp get` shows `computer` and `desktop` with their paths. |
 | Setup stops on a missing Codex registration | Inspect the error and entries; the reported PowerShell `NativeCommandError` case and manual registration commands are described above. |
 | Jev key is missing or rejected | Enroll the key using the masked prompt and reconnect the MCP process. Key presence does not establish successful authentication. Never paste it into diagnostics. |
 | Search shows idle or returns no match | Run a bounded search and check drive coverage, freshness and errors. `warming_up` means Everything was started and is still loading: repeat the search. To switch back to UFFS, set `NEXUS_SEARCH_ENGINE=uffs`. Absence from an uncovered drive is not proof of absence. |

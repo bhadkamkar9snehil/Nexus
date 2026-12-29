@@ -47,7 +47,7 @@ test('static extraction preserves headings and links and strips unsafe elements'
   }
 });
 
-test('web_scrape rejects private targets before any network request', async () => {
+test('read_web_page rejects private targets before any network request', async () => {
   await assert.rejects(webScrape({ url: 'http://127.0.0.1/' }), /Private network/);
   await assert.rejects(webScrape({ url: 'http://169.254.169.254/latest/meta-data/' }), /Private network/);
   await assert.rejects(webScrape({ url: 'https://example.com/', max_chars: 20 }), /Invalid max_chars/);

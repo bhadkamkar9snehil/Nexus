@@ -71,7 +71,7 @@ async function recentRuns(){
   if(snapshot.gap)throw Error('Run log changed while reading');
   if(snapshot.missing){runCache=undefined;return []}
   if(runCache?.key!==snapshot.key){
-    const rows=snapshot.rows.slice(0,500);
+    const rows=snapshot.rows.slice(0,1500);
     runCache={key:snapshot.key,rows,json:JSON.stringify(rows)};
   }
   return runCache.rows;
@@ -214,7 +214,7 @@ createServer(async (req, res) => {
       if (req.url === '/tools') {
         return send(200, 'application/json', JSON.stringify(await toolCatalog()));
       }
-      healthCheck ??= inspect('search_status').finally(() => { healthCheck = undefined; });
+      healthCheck ??= inspect('file_index_status').finally(() => { healthCheck = undefined; });
       return send(200, 'application/json', JSON.stringify(await healthCheck));
     } catch { return send(503, 'text/plain', 'Harness inspection failed. Check launcher and runtime dependencies.'); }
   }

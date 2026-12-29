@@ -5,25 +5,25 @@ export type Annotations = { readOnlyHint: boolean; destructiveHint?: boolean; id
 const words = (text: string) => text.trim().split(/\s+/);
 
 /** Changes nothing on any computer. */
-const READS = words(`nexus_build_diagram jev_select_workflow jev_rank_results jev_classify_failure jev_verify_result search_status
-  read_process_output list_sessions list_processes restart_status nexus_events find_files jev_search_content search_local nexus_read_file
-  nexus_read_document network_probe web_scrape browser_read_page visual_verify visual_compare visual_classify visual_route visual_grade
-  visual_find visual_diff visual_search visual_contract visual_wait visual_watch visual_ocr visual_novelty jev_semantic_judge nexus_time
-  nexus_get_recent_calls nexus_get_trace nexus_review list_directory get_file_info read_multiple_files get_more_search_results list_searches
-  nexus_read_image jev_ask nexus_runs safari_read`);
+const READS = words(`build_diagram suggest_workflow rank_results diagnose_failure judge_result file_index_status
+  read_process_output list_sessions list_processes restart_status poll_events find_files search_files_by_meaning search_file_contents read_file
+  read_document network_probe read_web_page read_browser_tab visual_verify visual_compare visual_classify visual_route visual_grade
+  visual_find visual_diff visual_search visual_contract visual_wait visual_watch read_text_in_image visual_novelty judge_candidates get_time
+  list_recent_calls get_call_trace review_my_calls list_directory get_file_info read_multiple_files get_more_search_results list_searches
+  read_image judge_questions list_runs safari_read query_data`);
 /** Adds something new and never replaces or removes what is there. */
-const ADDS = words(`map_files nexus_upload_file visual_extract visual_remember visual_asset visual_redact visual_capture visual_contract_registry
+const ADDS = words(`map_files upload_file visual_extract visual_remember visual_asset visual_redact visual_capture visual_contract_registry
   visual_recipe visual_sensitive visual_handover visual_memory_record visual_retention visual_watch_manage create_directory copy_file
-  nexus_append_file start_search stop_search jev_quality nexus_mail`);
+  append_file start_search stop_search judge_accuracy message_agents`);
 /** Can replace, remove or end something, or run what the caller gives it. */
-const CHANGES = words(`start_process nexus_start_task interact_with_process force_terminate nexus_peers nexus_tailscale nexus_webhooks kill_process
-  restart_application nexus_write_file nexus_transfer_file nexus_edit_file jev_browse jev_desktop move_file
-  nexus_run_script safari`);
+const CHANGES = words(`start_process run_long_task interact_with_process force_terminate pair_computers tailscale_network gitlab_webhooks kill_process
+  restart_application write_file transfer_file edit_file browse_website operate_app move_file
+  run_script safari replace_in_files`);
 /** Reaches beyond this computer: the web, another service, or whatever the given command reaches. */
-const OUTSIDE = new Set(words(`jev_select_workflow jev_rank_results jev_classify_failure jev_verify_result jev_search_content jev_ask jev_quality
-  jev_semantic_judge jev_browse jev_desktop find_files network_probe web_scrape browser_read_page visual_verify visual_compare visual_classify
+const OUTSIDE = new Set(words(`suggest_workflow rank_results diagnose_failure judge_result search_files_by_meaning judge_questions judge_accuracy
+  judge_candidates browse_website operate_app find_files network_probe read_web_page read_browser_tab visual_verify visual_compare visual_classify
   visual_route visual_grade visual_find visual_extract visual_search visual_contract visual_wait visual_watch visual_watch_manage visual_recipe
-  visual_contract_registry visual_handover nexus_mail nexus_peers nexus_tailscale nexus_run_script start_process nexus_start_task
+  visual_contract_registry visual_handover message_agents pair_computers tailscale_network run_script start_process run_long_task
   interact_with_process safari safari_read`));
 const REPEATABLE = new Set(words('create_directory stop_search force_terminate'));
 

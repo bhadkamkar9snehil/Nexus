@@ -48,7 +48,7 @@ internal static class PayloadManifest
         {
             try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         });
-        if (!Directory.Exists(libraries)) return;
+        if (old.Count == 0 || !Directory.Exists(libraries)) return;
         foreach (var folder in Directory.EnumerateDirectories(libraries, "*", Entries).OrderByDescending(folder => folder.Length))
             if (!Directory.EnumerateFileSystemEntries(folder).Any())
                 try { Directory.Delete(folder); } catch (IOException) { } catch (UnauthorizedAccessException) { }
