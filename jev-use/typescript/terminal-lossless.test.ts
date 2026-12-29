@@ -1,15 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, utimes } from 'node:fs/promises';
+import { mkdir, writeFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startProcess, readProcessOutput, forceTerminate, listSessions } from '../terminal-sessions.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 async function registry(run: (dir: string) => Promise<void>) {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-lossless-'));
+  const workspace = tempFolder('nexus-lossless-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   try { await run(process.env.NEXUS_TERMINAL_DIR); } finally {

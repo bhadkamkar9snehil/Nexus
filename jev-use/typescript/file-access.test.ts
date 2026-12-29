@@ -1,7 +1,6 @@
 import {strict as assert} from 'node:assert';
 import {after,beforeEach,test} from 'node:test';
-import {mkdtemp,open,readFile,readdir,rm,writeFile,mkdir} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { readFile, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
 import {join} from 'node:path';
 import {readTextFile,guardPath} from '../read-text-file.js';
 import {writeTextFile,editTextFile,appendTextFile} from '../write-text-file.js';
@@ -10,8 +9,9 @@ import {searchLocal} from '../local-search.js';
 import {searchContent} from '../search-content.js';
 import {publishNew} from '../file-io.js';
 import {callStatus,errorCode} from '../call-outcome.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
-const base=await mkdtemp(join(tmpdir(),'nexus-access-'));
+const base=tempFolder('nexus-access-');
 after(()=>rm(base,{recursive:true,force:true}));
 const LIMITS=['NEXUS_READ_ROOTS','NEXUS_WRITE_ROOTS','NEXUS_FILE_ACCESS'];
 beforeEach(()=>{for(const name of LIMITS)delete process.env[name];});

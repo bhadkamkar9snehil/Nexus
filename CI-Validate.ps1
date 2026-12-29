@@ -36,23 +36,29 @@ function Invoke-ValidationStep([string]$name, [scriptblock]$operation) {
     }
 }
 
+$runTemp = Open-RunTemp
 try {
     Invoke-ValidationStep 'npm-restore' {
         Restore-NodeModules (Join-Path $root 'jev-use')
     }
-    # These checks do not depend on each other. Each still reports its own result.
-    Invoke-ValidationStep 'complexity-package-and-cua-checks' {
+    # These checks do not depend on each other. Each still reports its own result. The tests run on every push: without them main was broken unseen.
+    Invoke-ValidationStep 'complexity-package-cua-and-tests' {
         & git fetch --no-tags origin $env:CI_DEFAULT_BRANCH
         if ($LASTEXITCODE -ne 0) { throw 'Cannot fetch complexity baseline' }
         $baseline = & git merge-base HEAD FETCH_HEAD
         if ($LASTEXITCODE -ne 0 -or -not $baseline) { throw 'Cannot resolve complexity baseline' }
         $packageArgs=@();if($Regression){$packageArgs+= '-Regression'}
-        Wait-BuildStep @(
+        $files = @(Get-ChildItem (Join-Path $root 'jev-use\typescript\*.test.ts') | Where-Object { $_.Name -ne 'restart-application.test.ts' } | ForEach-Object { $_.FullName })
+        if ($files.Count -lt 1) { throw 'No tests found' }
+        $loader = 'file:///' + (Join-Path $root 'jev-use\node_modules\tsx\dist\loader.mjs').Replace('\', '/')
+        Push-Location (Join-Path $root 'jev-use') # the tests read files relative to it
+        try { Wait-BuildStep @(
             Start-BuildStep 'Complexity audit' 'node.exe' @((Join-Path $root 'tools/complexity/audit.mjs'), '--ref', 'HEAD', '--base', $baseline, '--gate')
             Start-BuildStep 'Package check' (Join-Path $root 'Test-Package.ps1') $packageArgs
             Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root)
             Start-BuildStep 'Packed libraries' 'node.exe' @((Join-Path $root 'jev-use/pack-modules.mjs'))
-        )
+            Start-BuildStep 'Tests' 'node.exe' (@('--import', $loader, '--test', '--test-concurrency=4', '--test-reporter=junit', "--test-reporter-destination=$junitFile", '--test-reporter=dot', '--test-reporter-destination=stdout') + $files)
+        ) } finally { Pop-Location }
     }
     Invoke-ValidationStep 'mcp-tool-call' {
         $requestFile = Join-Path $evidence 'mcp-smoke-input.json'
@@ -70,32 +76,14 @@ try {
             }
         } finally { Remove-Item -LiteralPath $requestFile -Force -ErrorAction SilentlyContinue }
     }
-    if (-not $Regression) { Invoke-ValidationStep 'diagram-verification' {
-        Push-Location (Join-Path $root 'jev-use')
-        try {
-            & node --import tsx --test typescript/drawio-diagram.test.ts typescript/tool-registry.test.ts
-            if ($LASTEXITCODE -ne 0) { throw 'Diagram and MCP registry checks failed' }
-        } finally { Pop-Location }
-    }
-    }
-    if ($Regression) { Invoke-ValidationStep 'headless-tests' {
-        Push-Location (Join-Path $root 'jev-use')
-        try {
-            $files = @(Get-ChildItem '.\typescript\*.test.ts' |
-                Where-Object { $_.Name -ne 'restart-application.test.ts' } |
-                ForEach-Object { $_.FullName })
-            if ($files.Count -lt 1) { throw 'No headless tests found' }
-            & node --import tsx --test --test-concurrency=4 --test-reporter=junit ("--test-reporter-destination=$junitFile") $files
-            if ($LASTEXITCODE -ne 0) { throw 'Headless tests failed' }
-        } finally { Pop-Location }
-    }
-    }
+    Invoke-ValidationStep 'nothing-left-behind' { Assert-NoLeftovers }
     $status = 'passed'
 } catch {
     Write-Host ('CI FAILED in phase {0}. Review job trace and JUnit report.' -f $failedPhase)
     throw
 } finally {
     $clock.Stop()
+    Close-RunTemp $runTemp
     if (Test-Path -LiteralPath $junitFile) {
         $xml = Get-Content -LiteralPath $junitFile -Raw
         $tests = [regex]::Matches($xml, '<testcase[\s>]').Count

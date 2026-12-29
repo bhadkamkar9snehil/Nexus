@@ -1,12 +1,12 @@
 import { strict as assert } from 'node:assert';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { getNexusTime } from '../time.js';
 import { principal } from '../task-state.mjs';
 import { createCoreRegistry } from '../tool-handlers/index.js';
 import type { ToolInvocation } from '../tool-context.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const FIXED_NOW = Date.parse('2026-11-27T09:00:00.000Z');
 
@@ -93,7 +93,7 @@ test('get_time rejects invalid timezones, non-offset timestamps, and bad argumen
 
 test('get_time enforces local task storage access boundary and reports task timing', async () => {
   const prevDir = process.env.NEXUS_TERMINAL_DIR;
-  const dir = await mkdtemp(join(tmpdir(), 'nexus-time-'));
+  const dir = tempFolder('nexus-time-');
   process.env.NEXUS_TERMINAL_DIR = dir;
   try {
     const ownedRunningId = '11111111-1111-4111-a111-111111111111';

@@ -5,8 +5,8 @@ import { listProcesses } from '../terminal-sessions.js';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { join } from 'node:path';
-import { mkdtemp, mkdir, rm, rmdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, rmdir, writeFile } from 'node:fs/promises';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('restart requires an explicitly confirmed, observed process identity', async () => {
   await assert.rejects(restartApplication({ pid: 1, expected_name: 'x', expected_start_time: '1', confirm: false }), /confirm=true/);
@@ -16,7 +16,7 @@ test('restart requires an explicitly confirmed, observed process identity', asyn
 
 test('stale supervisor state is reported as unknown', { skip: process.platform !== 'win32' }, async () => {
   const old = process.env.LOCALAPPDATA;
-  const root = await mkdtemp(join(tmpdir(), 'nexus-restart-status-'));
+  const root = tempFolder('nexus-restart-status-');
   const id = '01234567-89ab-cdef-0123-456789abcdef';
   try {
     process.env.LOCALAPPDATA = root;
@@ -33,7 +33,7 @@ test('stale supervisor state is reported as unknown', { skip: process.platform !
 });
 
 test('independent supervisor closes and restarts an exact interactive process', { timeout: 80000, skip: process.platform !== 'win32' }, async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-restart-target-'));
+  const folder = tempFolder('nexus-restart-target-');
   const picture = join(folder, 'restart-me.png');
   await writeFile(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'));
   const target = spawn('mspaint.exe', [picture], { detached: true, stdio: 'ignore' });

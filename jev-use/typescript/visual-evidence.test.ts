@@ -1,18 +1,15 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {addPeer,setPeer} from '../../peers.mjs';
 import {peerDelivery} from '../../tests/peer-delivery-fixture.mjs';
 import {persistVisual,readVisualAsset} from '../visual-assets.js';
 import {visualHandover,visualMemoryRecord,visualNovelty,perceptualHash,hashDistance,localOcr} from '../visual-evidence.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
 test('scoped visual evidence, novelty and own-device crop handover',async()=>{
- const a=await mkdtemp(join(tmpdir(),'nexus-evidence-a-')),b=await mkdtemp(join(tmpdir(),'nexus-evidence-b-'));
- try{
+ const a=tempFolder('nexus-evidence-a-'),b=tempFolder('nexus-evidence-b-');
   const bytes=await sharp({create:{width:40,height:40,channels:3,background:'white'}}).png().toBuffer();
   const image={bytes,sha256:hash(bytes),width:40,height:40};
   const rec=await persistVisual(a,image,{project:'fixture',label:'Reviewed fixture'});
@@ -38,7 +35,6 @@ test('scoped visual evidence, novelty and own-device crop handover',async()=>{
   await assert.rejects(readVisualAsset(b,'fixture',rec.asset_id));
   await setPeer(a,'device-b',{enabled:false});
   await assert.rejects(visualHandover(a,req,{},fetcher));
- }finally{await rm(a,{recursive:true,force:true});await rm(b,{recursive:true,force:true});}
 });
 test('live local Windows OCR synthetic fixture',{skip:process.env.NEXUS_VISUAL_OCR_LIVE_TEST!=='1'},async()=>{
  const svg=Buffer.from('<svg width="800" height="220"><rect width="800" height="220" fill="white"/><text x="30" y="115" font-family="Arial" font-size="64" fill="black">NEXUS READY</text></svg>');

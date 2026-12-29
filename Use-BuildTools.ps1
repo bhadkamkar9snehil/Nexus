@@ -5,6 +5,7 @@ $sha256 = '445AA8464D6B9F7EE5D6233ED6136E3C5C4D95BC2A9CFAF2A9407B1F6894FD43'
 $dir = "C:\CI-Tools\nexus-build-tools-$version"
 if (-not (Test-Path -LiteralPath (Join-Path $dir 'inno'))) {
     $zip = Join-Path $env:TEMP "nexus-build-tools-$version.zip"
+    try {
     $uri = "$ciApi/projects/$env:CI_PROJECT_ID/packages/generic/nexus-build-tools/$version/nexus-build-tools.zip"
     Invoke-WebRequest $uri -Headers @{ 'JOB-TOKEN' = $env:CI_JOB_TOKEN } -UseBasicParsing -OutFile $zip
     if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $sha256) { throw 'Build tools checksum mismatch.' }
@@ -14,6 +15,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $dir 'inno'))) {
     Expand-Archive -LiteralPath $zip -DestinationPath $part
     Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
     Rename-Item -LiteralPath $part -NewName (Split-Path $dir -Leaf)
-    Remove-Item -LiteralPath $zip -Force
+    } finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
 }
 $env:PATH = "$dir\inno;$env:PATH"

@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -10,6 +9,7 @@ import { tools } from '../tool-catalog.js';
 import { annotationsOf } from '../tool-annotations.js';
 import { ASKS, createApprovals } from '../approvals.js';
 import { OUTPUTS, structured } from '../tool-outputs.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const APPS = 'io.modelcontextprotocol/ui', APP_TYPE = 'text/html;profile=mcp-app';
 const connect = async (modern: boolean, capabilities: object, answer?: (params: any) => object) => {
@@ -37,6 +37,7 @@ test('structured answers keep the tips and accept plain text of an older Nexus',
 });
 
 test('an approval counts only for the call it was given for', () => {
+  delete process.env.NEXUS_VISUAL_OUTBOUND; // Nexus sets it for programs it starts when the owner allows uploads
   const approve = createApprovals(), able = { elicitation: { form: {} } }, args = { pid: 5, expected_name: 'demo', expected_start_time: '1' };
   const asked = approve('kill_process', args, able, undefined, undefined) as any;
   assert.match(asked.ask.inputRequests.approve.params.message, /End demo \(process 5\)/);
@@ -64,7 +65,7 @@ for (const modern of [true, false]) test(`a ${modern ? '2026-07-28' : '2025-era'
     assert.match(view.text, /ui\/initialize/);
     assert.doesNotMatch(view.text, /https?:\/\/(?!www\.w3\.org)/); // a view may not load anything
 
-    const folder = await mkdtemp(join(tmpdir(), 'nexus-data-')), file = join(folder, 'a.txt');
+    const folder = tempFolder('nexus-data-'), file = join(folder, 'a.txt');
     await writeFile(file, 'hello');
     const info = await client.callTool({ name: 'get_file_info', arguments: { path: file } }) as any;
     assert.equal(info.structuredContent.bytes, 5);

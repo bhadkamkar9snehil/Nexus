@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import {appendFile,mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import {createServer} from 'node:http';
 import type {AddressInfo} from 'node:net';
-import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test,{type TestContext} from 'node:test';
 import {changeFiles} from '../change-files.js';
@@ -11,9 +10,10 @@ import {difference,runSql} from '../run-sql.js';
 import {programFor,showToUser} from '../show-to-user.js';
 import {changesData,splitBatches} from '../sql-text.js';
 import {waitFor} from '../wait-for.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 async function folder(t:TestContext) {
-  const root=await mkdtemp(join(tmpdir(),'nexus-work-'));
+  const root=tempFolder('nexus-work-');
   t.after(()=>rm(root,{recursive:true,force:true}));
   return root;
 }

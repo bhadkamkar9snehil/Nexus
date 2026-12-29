@@ -1,13 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { readFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import {addPeer,sendMessage,readMailbox,setPeer} from '../../peers.mjs';
 import {peerDelivery} from '../../tests/peer-delivery-fixture.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 test('peer trace joins send, receive and reply without logging payloads',async()=>{
- const a=await mkdtemp(join(tmpdir(),'nexus-peer-')),b=await mkdtemp(join(tmpdir(),'nexus-peer-'));
- try{
+ const a=tempFolder('nexus-peer-'),b=tempFolder('nexus-peer-');
   const pa=await addPeer(a,{name:'b',url:'http://b:8770'});
   const pb=await addPeer(b,{name:'a',url:'http://a:8770',outbound:pa.inbound});
   await setPeer(a,'b',{outbound:pb.inbound});
@@ -28,5 +27,4 @@ test('peer trace joins send, receive and reply without logging payloads',async()
   assert.equal(refused.state,'failed');
   assert.match(refused.lastError??'',/403/);
   assert.ok((await readFile(join(a,'runs.jsonl'),'utf8')).includes('"outcome":"refused"'));
- }finally{await rm(a,{recursive:true,force:true});await rm(b,{recursive:true,force:true});}
 });

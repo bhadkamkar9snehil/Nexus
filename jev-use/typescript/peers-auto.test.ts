@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, mkdir } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createPairingCode, discoverAndPair, handleHello, handlePair, pairWithCode } from '../../peers-auto.mjs';
 import { addPeer, getPeer, listPeers, readMailbox, selfName, sendMessage, setPeer } from '../../peers.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const OWNER = 1, OTHER = 2;
 // A fake tailnet as seen from one device: Self plus peers with owners, online state and OS.
@@ -14,7 +14,7 @@ const tailnetFor = (self: { name: string; ip: string }, others: { name: string; 
   Peer: Object.fromEntries(others.map(o => [o.name, { HostName: o.name, UserID: o.user, TailscaleIPs: [o.ip], Online: o.online ?? true, OS: o.os ?? 'windows' }])),
 });
 async function install(name: string) {
-  const root = await mkdtemp(join(tmpdir(), `nexus-${name}-`));
+  const root = tempFolder(`nexus-${name}-`);
   await mkdir(join(root, 'secrets'), { recursive: true });
   await writeFile(join(root, 'secrets', 'peers.json'), JSON.stringify({ self: name, peers: [] }));
   return root;

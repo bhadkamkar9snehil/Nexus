@@ -2,8 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
@@ -11,8 +10,9 @@ import { appName, appOf, mailFor, publicAgents, withPictures } from '../../agent
 import { deliverHere, getAgentSession, putAgentSession } from '../../peer-message-store.mjs';
 import { addPeer, agentsForPeer, allAgents, mailboxSummary, readMailbox, receive, selfName, sendMessage } from '../../peers.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
-const root = await mkdtemp(join(tmpdir(), 'nexus-agents-')), folder = await mkdtemp(join(tmpdir(), 'nexus-work-'));
+const root = tempFolder('nexus-agents-'), folder = tempFolder('nexus-work-');
 process.env.NEXUS_PEERS_DIR = root; process.env.NEXUS_EVENTS_DIR = root; process.env.NEXUS_NOTIFY = '0';
 const home = join(import.meta.dirname, '..');
 
@@ -116,7 +116,7 @@ test('two agents that read at the same time do not both get a message', async ()
 
 test('messages travel to an agent on another computer and keep working with Nexus 1.x', async () => {
   delete process.env.NEXUS_PEERS_DIR; delete process.env.NEXUS_EVENTS_DIR;
-  const a = await mkdtemp(join(tmpdir(), 'nexus-a-')), b = await mkdtemp(join(tmpdir(), 'nexus-b-'));
+  const a = tempFolder('nexus-a-'), b = tempFolder('nexus-b-');
   const bOnA = await addPeer(a, { name: 'beta', url: 'http://b:8770', outbound: 'x'.repeat(24), own: true });
   const aOnB = await addPeer(b, { name: 'alpha', url: 'http://a:8770', outbound: bOnA.inbound, own: true });
   await addPeer(a, { name: 'beta', url: 'http://b:8770', outbound: aOnB.inbound });

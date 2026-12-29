@@ -1,7 +1,7 @@
 // Cua Driver is always the newest release (owner rule 2026-12-29): no file names a version, and a new one is taken at once.
 //   node cua-release.mjs            the newest release as JSON; builds and tests read it once and pass it on in NEXUS_CUA_RELEASE
 //   node cua-release.mjs refresh    bring the driver of this installation to it (Windows)
-// An installed Nexus looks every hour and replaces its own driver, so a new driver does not wait for a Nexus release.
+// Nothing looks for new drivers by itself: the owner asks for an update, and an agent runs refresh (owner rule 2026-12-29).
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
@@ -13,8 +13,27 @@ import { promisify } from 'node:util';
 import { accountFolder } from './data-folder.mjs';
 
 const run = promisify(execFile), PROGRAMS = ['cua-driver.exe', 'cua-driver-uia.exe'], MANIFEST = 'SHA256.json';
-const RELEASES = 'https://api.github.com/repos/trycua/cua/releases?per_page=100';
+const REPOSITORY = 'https://github.com/trycua/cua', PREFIX = 'cua-driver-rs-v', RELEASE = 'https://api.github.com/repos/trycua/cua/releases/tags/';
 const FILES = { 'win-x64': v => `cua-driver-rs-${v}-windows-x86_64-cli.zip`, 'darwin-arm64': v => `cua-driver-rs-${v}-darwin-arm64-cli.tar.gz` };
+
+export function newer(a, b) {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
+  return false;
+}
+/** Plain numbered versions in Git's list of tags, newest first. Nightlies have a longer tag. */
+const versionsIn = text => [...new Set([...text.matchAll(/refs\/tags\/cua-driver-rs-v(\d+\.\d+\.\d+)(?=\s|$)/g)].map(found => found[1]))].sort((a, b) => newer(a, b) ? -1 : 1);
+
+const line = text => (text.length + 4).toString(16).padStart(4, '0') + text;
+/** Every tagged driver version, newest first. Cua publishes many other packages in the same place, so its list of the last 100 releases
+ * can be without a driver. Git answers for one kind of tag, without the hourly limit of the GitHub API. */
+export async function driverVersions(ask = fetch) {
+  const reply = await ask(REPOSITORY + '.git/git-upload-pack', { method: 'POST', signal: AbortSignal.timeout(30_000),
+    headers: { 'Content-Type': 'application/x-git-upload-pack-request', 'Git-Protocol': 'version=2', 'User-Agent': 'nexus' },
+    body: line('command=ls-refs\n') + '0001' + line(`ref-prefix refs/tags/${PREFIX}\n`) + '0000' });
+  if (!reply.ok) throw new Error('GitHub answered HTTP ' + reply.status + ' for the Cua Driver versions');
+  return versionsIn(await reply.text());
+}
 
 /** Every tool and argument Nexus sends through the shared service, and the ones agents use through desktop. */
 export const SERVICE = {
@@ -36,37 +55,25 @@ export function missing(tools, expected) {
   }
 }
 
-export function newer(a, b) {
-  const x = a.split('.').map(Number), y = b.split('.').map(Number);
-  for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i];
-  return false;
+/** Address and checksum of the files of one release, or undefined while one is missing. */
+export function filesOf(release, version) {
+  const found = Object.entries(FILES).map(([platform, name]) => {
+    const file = release.assets.find(asset => asset.name === name(version)), sha256 = /^sha256:([a-f0-9]{64})$/.exec(file?.digest ?? '')?.[1];
+    return sha256 && [platform, { url: file.browser_download_url, sha256 }];
+  });
+  if (!release.draft && found.every(Boolean)) return { version, ...Object.fromEntries(found) };
 }
-/** The newest plain numbered release that has a checksum for every system. Cua marks all driver releases as pre-releases; nightlies have a longer tag. */
-export function newestCua(releases) {
-  let best;
-  for (const release of releases) {
-    const version = /^cua-driver-rs-v(\d+\.\d+\.\d+)$/.exec(release.tag_name)?.[1];
-    if (!version || release.draft || best && !newer(version, best.version)) continue;
-    const found = Object.entries(FILES).map(([platform, name]) => {
-      const file = release.assets.find(asset => asset.name === name(version)), sha256 = /^sha256:([a-f0-9]{64})$/.exec(file?.digest ?? '')?.[1];
-      return sha256 && [platform, { url: file.browser_download_url, sha256 }];
-    });
-    if (found.every(Boolean)) best = { version, ...Object.fromEntries(found) };
-  }
-  return best;
-}
-let known, etag;
-/** Asks GitHub. An unchanged list costs nothing: GitHub answers 304 and does not count it. */
-export async function latestCua() {
+/** The newest driver that has a checksum for every system. */
+export async function latestCua(ask = fetch) {
   if (process.env.NEXUS_CUA_RELEASE) return JSON.parse(process.env.NEXUS_CUA_RELEASE);
-  const reply = await fetch(RELEASES, { signal: AbortSignal.timeout(60_000), headers: { 'User-Agent': 'nexus',
-    ...(etag ? { 'If-None-Match': etag } : {}), ...(process.env.GH_TOKEN ? { Authorization: 'Bearer ' + process.env.GH_TOKEN } : {}) } });
-  if (reply.status === 304) return known;
-  if (!reply.ok) throw new Error('GitHub answered HTTP ' + reply.status + ' for the Cua Driver releases');
-  const found = newestCua(await reply.json());
-  if (!found) throw new Error('No Cua Driver release has files for every system');
-  etag = reply.headers.get('etag');
-  return known = found;
+  for (const version of (await driverVersions(ask)).slice(0, 10)) {
+    const reply = await ask(RELEASE + PREFIX + version, { signal: AbortSignal.timeout(60_000), headers: { 'User-Agent': 'nexus', ...(process.env.GH_TOKEN ? { Authorization: 'Bearer ' + process.env.GH_TOKEN } : {}) } });
+    if (reply.status === 404) continue; // tagged, not published yet
+    if (!reply.ok) throw new Error('GitHub answered HTTP ' + reply.status + ' for the Cua Driver release ' + version);
+    const found = filesOf(await reply.json(), version);
+    if (found) return found;
+  }
+  throw new Error('No Cua Driver release has files for every system');
 }
 
 const programVersion = async exe => /(\d+\.\d+\.\d+)/.exec((await run(exe, ['--version'], { windowsHide: true, timeout: 20_000 })).stdout)?.[1];
@@ -143,7 +150,7 @@ async function replacePrograms(runtime, files) {
   }
 }
 async function removeOld(runtime) {
-  // The copies that agents still run cannot be deleted yet; the next check tries again.
+  // The copies that agents still run cannot be deleted yet; the next start or update tries again.
   for (const name of await readdir(runtime)) if (/^(cua-driver.*\.nexus-old\.\d+|\.cua-next-.+)$/.test(name)) await rm(join(runtime, name), { recursive: true, force: true }).catch(() => {});
 }
 /** A held desktop lock means that an agent is clicking or typing through the service right now. */
@@ -153,21 +160,20 @@ async function restartService(exe) {
   await run(exe, ['stop'], { windowsHide: true, timeout: 30_000 }).catch(() => {});
   await run(exe, ['autostart', 'kick'], { windowsHide: true, timeout: 30_000 }).catch(() => {}); // the supervisor starts it within a minute otherwise
 }
-let refused; // a release that failed its checks is not downloaded again every hour
-/** Brings the installed driver to the newest release. Answers the new version, or undefined when nothing changed. */
+/** Brings the installed driver to the newest release. */
 export async function refreshCua(root, { latest = latestCua, restart = restartService } = {}) {
   const runtime = join(root, 'runtime'), exe = join(runtime, PROGRAMS[0]);
   if (process.platform !== 'win32' || !existsSync(exe)) return;
   await removeOld(runtime);
   const release = await latest(), current = await programVersion(exe);
-  if (!newer(release.version, current) || release.version === refused) return;
+  if (!newer(release.version, current)) return;
   const folder = join(runtime, '.cua-next-' + randomUUID()); // the same drive, so the new files are renamed into place
   await mkdir(folder);
   try {
     const files = await download(release['win-x64'], folder);
     try { await checkSignature(files); await checkTools(files[0]); }
-    catch (error) { refused = release.version; throw new Error(`Cua Driver ${release.version} was not installed: ${error.message}`); }
-    for (let i = 0; await desktopBusy(); i++) { if (i > 60) throw new Error('The desktop stayed in use; the next check tries again'); await sleep(5000); }
+    catch (error) { throw new Error(`Cua Driver ${release.version} was not installed: ${error.message}`); }
+    for (let i = 0; await desktopBusy(); i++) { if (i > 60) throw new Error('The desktop stayed in use'); await sleep(5000); }
     await replacePrograms(runtime, files);
   } finally { await rm(folder, { recursive: true, force: true }).catch(() => {}); }
   await restart(exe);

@@ -1,14 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp,readFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { readFile, rm } from 'node:fs/promises';
 import {join} from 'node:path';
 import {Client} from '@modelcontextprotocol/client';
 import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 const FILES='io.modelcontextprotocol/files';
 test('MCP binary compatibility and negotiated inline file upload', {timeout:30000}, async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-wire-'));
+ const root=tempFolder('nexus-wire-');
  const path=join(root,'wire.bin'),path2=join(root,'native.bin'),bytes=Buffer.from([0,1,255,127,90]);
  const digest=createHash('sha256').update(bytes).digest();
  const open=async(native:boolean)=>{

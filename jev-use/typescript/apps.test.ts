@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { claudeSettings, codexSettings, connectApp, hermesEntry, listApps } from '../../apps.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const wanted = { computer: { command: 'C:\\Nexus\\node.exe', args: ['C:\\Nexus\\start.mjs'] }, desktop: { command: 'C:\\Nexus\\cua.exe', args: ['mcp', '--grant', 'existing-profile'] } };
 
@@ -32,7 +32,7 @@ test('A server of Hermes is found only in its list of servers', () => {
 });
 
 test('One connection writes the settings of the app, with a copy of the old file', async t => {
-  const home = await mkdtemp(join(tmpdir(), 'nexus-apps-')), before = { ...process.env };
+  const home = tempFolder('nexus-apps-'), before = { ...process.env };
   t.after(() => { for (const key of ['USERPROFILE', 'HOME', 'LOCALAPPDATA', 'CODEX_HOME', 'HERMES_HOME']) if (before[key] === undefined) delete process.env[key]; else process.env[key] = before[key]; });
   Object.assign(process.env, { USERPROFILE: home, HOME: home, LOCALAPPDATA: join(home, 'local'), CODEX_HOME: join(home, '.codex'), HERMES_HOME: join(home, 'hermes') });
   await mkdir(join(home, '.codex'));

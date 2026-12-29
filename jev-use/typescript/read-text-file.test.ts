@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm, mkdir, symlink } from 'node:fs/promises';
+import { writeFile, rm, mkdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { readTextFile } from '../read-text-file.js';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('read_file paginates and tails UTF-8 text', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-read-'));
+  const root = tempFolder('nexus-read-');
   try {
     const path = join(root, 'note.txt');
     await writeFile(path, 'first\r\nsecond\r\nthird\r\n', 'utf8');
@@ -25,8 +25,8 @@ test('read_file paginates and tails UTF-8 text', async () => {
 });
 
 test('read_file rejects protected paths, binary files and outside roots', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-read-'));
-  const other = await mkdtemp(join(tmpdir(), 'nexus-other-'));
+  const root = tempFolder('nexus-read-');
+  const other = tempFolder('nexus-other-');
   try {
     const outside = join(other, 'outside.txt');
     await writeFile(outside, 'not authorized');
@@ -58,7 +58,7 @@ test('read_file rejects protected paths, binary files and outside roots', async 
 });
 
 test('Nexus MCP publishes and executes read_file', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-mcp-read-'));
+  const root = tempFolder('nexus-mcp-read-');
   const oldRoots = process.env.NEXUS_READ_ROOTS;
   const client = new Client({ name: 'nexus-read-test', version: '1' });
   let transport: StdioClientTransport | undefined;

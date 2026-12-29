@@ -1,8 +1,7 @@
 // The official SDK extension clients against the Nexus server, and one trace across a tool call.
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,readFile,rm,rmdir,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {Client} from '@modelcontextprotocol/client';
@@ -13,8 +12,9 @@ import {emit} from '../../events.mjs';
 import {appendRun,queryRunHistory} from '../../run-history.mjs';
 import {traceContext,traceMeta,withTrace} from '../trace-context.js';
 import {Driver} from './run.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
-const dir=await mkdtemp(join(tmpdir(),'nexus-interop-'));
+const dir=tempFolder('nexus-interop-');
 process.env.NEXUS_EVENTS_DIR=dir;
 const trace='a1'.repeat(16),parent='b2'.repeat(8),traceparent=`00-${trace}-${parent}-01`;
 const connect=async(extensions:any[]=[],mode:any={pin:'2026-07-28'})=>{
@@ -82,7 +82,7 @@ test('trace context reaches the desktop driver; invalid or absent input starts a
 });
 
 test('history pages through a log larger than one window without losing or repeating a call',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-history-')),entries:[number,string][]=[],total=12000,pad='x'.repeat(200);
+ const root=tempFolder('nexus-history-'),entries:[number,string][]=[],total=12000,pad='x'.repeat(200);
  for(let i=0;i<total;i++){
   const id=randomUUID(),base={id,tool:'file_index_status',source:'mcp',client:'codex',pad,traceId:i===3?trace:undefined};
   // Some completions land 900 rows later, so calls straddle a window boundary.
@@ -104,7 +104,7 @@ test('history pages through a log larger than one window without losing or repea
 });
 
 test('a failed run-log write is kept and stored in order by the next one',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-held-')),path=join(root,'runs.jsonl');
+ const root=tempFolder('nexus-held-'),path=join(root,'runs.jsonl');
  await mkdir(path); // a directory in its place makes the append fail
  assert.equal(appendRun(root,{id:1}),false);assert.equal(appendRun(root,{id:2}),false);
  await rmdir(path);

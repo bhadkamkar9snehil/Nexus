@@ -1,8 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { Client } from '@modelcontextprotocol/client';
@@ -11,13 +10,14 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { deviceShelf, folderShelf, installedRoots, installedSkillFiles, joinShelves } from '../skill-source.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const Any = z.looseObject({});
 const digest = (text: string) => 'sha256:' + createHash('sha256').update(text).digest('hex');
 const skill = (name: string, body = 'Do it.') => `---\nname: ${name}\ndescription: About ${name}.\n---\n\n${body}\n`;
 
 async function home() {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-skills-')), library = join(folder, 'library', 'linked');
+  const folder = tempFolder('nexus-skills-'), library = join(folder, 'library', 'linked');
   for (const path of [join(folder, '.agents', 'skills', 'plain', 'references'), join(folder, '.codex', 'skills', 'only-codex'), join(library, 'scripts')]) await mkdir(path, { recursive: true });
   await writeFile(join(folder, '.agents', 'skills', 'plain', 'SKILL.md'), skill('plain'));
   await writeFile(join(folder, '.agents', 'skills', 'plain', 'references', 'more.md'), 'More');
@@ -63,7 +63,7 @@ test('another computer\'s installed skills, linked ones too, are listed, read an
 });
 
 test('a computer that is asleep keeps its last known skills and does not hold up the list', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-shelf-'));
+  const folder = tempFolder('nexus-shelf-');
   const entry = { uri: 'skill://one/SKILL.md', frontmatter: { name: 'one', description: 'One' }, resources: [] };
   try {
     await deviceShelf('office', async () => ({ skills: [entry] }), folder, () => {}).entries();

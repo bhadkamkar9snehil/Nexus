@@ -2,16 +2,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { appendFileSync, writeFileSync } from 'node:fs';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { announceChange, followChanges } from '../../changes.mjs';
 import { listAgentSessions, putAgentSession } from '../../peer-message-store.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 test('a window hears of messages and calls, and of nothing when nothing changed', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-changes-'));
+  const root = tempFolder('nexus-changes-');
   writeFileSync(join(root, 'runs.jsonl'), '');
   putAgentSession(root, 'first', {});
   await wait(300);

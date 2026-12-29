@@ -1,12 +1,11 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
-import {mkdtemp,rm} from 'node:fs/promises';
+import { rm } from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
 import {createPatternWatch,withFix} from '../../agent-advice.mjs';
 import {review,reviewRuns,sessionLessons} from '../../agent-review.mjs';
 import {appendRun} from '../../run-history.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const NOW=1_800_000_000_000,HOUR=3600_000;
 let n=0;
@@ -41,7 +40,7 @@ test('a review ranks findings, keeps connections apart and compares with the per
   assert.equal(bad.trend.verdict,'not enough calls to compare');
 });
 test('a review reads the run log by scope, and a session starts with lessons or a pointer to the tools',async t=>{
-  const root=await mkdtemp(join(tmpdir(),'nexus-review-'));t.after(()=>rm(root,{recursive:true,force:true}));
+  const root=tempFolder('nexus-review-');t.after(()=>rm(root,{recursive:true,force:true}));
   const now=Date.now();
   for(let i=0;i<8;i++)appendRun(root,row('edit_file',now-60_000+i,{status:'error',errorType:'conflict',conn:i%2?'a':'b'}));
   appendRun(root,row('find_files',now-50_000,{client:'other',conn:'z'}));

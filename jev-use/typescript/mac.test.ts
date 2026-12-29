@@ -1,19 +1,20 @@
 // What the Mac adapters must keep doing. The Windows counterparts are in script-runs, terminal-sessions and find-files.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runScript } from '../script-runs.js';
 import { forceTerminate, interactWithProcess, listProcesses, readProcessOutput, startProcess } from '../terminal-sessions.js';
 import { findWithSpotlight, spotlightQuery } from '../spotlight.js';
 import { callDevice, ownDevices, withDevice } from '../devices.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const caller = { client: 'test', traceId: 'a'.repeat(32) };
 const mac = { skip: process.platform !== 'darwin' };
 const run = (args: Record<string, unknown>) => runScript({ cwd: tmpdir(), ...args } as any, caller) as Promise<any>;
 let registry: string;
-test.before(async () => { registry = await mkdtemp(join(tmpdir(), 'nexus-mac-')); process.env.NEXUS_TERMINAL_DIR = join(registry, 'sessions'); });
+test.before(async () => { registry = tempFolder('nexus-mac-'); process.env.NEXUS_TERMINAL_DIR = join(registry, 'sessions'); });
 test.after(() => rm(registry, { recursive: true, force: true }));
 
 test('zsh, bash, python and node take arguments and stdin and report their exit code', mac, async () => {
@@ -65,7 +66,7 @@ test('GitLab gets the office address, not a VPN or virtual switch address', asyn
 });
 test('a second update does not touch the download of the first', mac, async () => {
   const { installArchive } = await import('../../mac/install.mjs'), home = process.env.HOME;
-  process.env.HOME = await mkdtemp(join(tmpdir(), 'nexus-home-'));
+  process.env.HOME = tempFolder('nexus-home-');
   let downloads = 0, fail!: (error: Error) => void, begun!: () => void;
   const started = new Promise<void>(resolve => { begun = resolve; });
   const download = () => { downloads++; begun(); return new Promise<string>((_, reject) => { fail = reject; }); };

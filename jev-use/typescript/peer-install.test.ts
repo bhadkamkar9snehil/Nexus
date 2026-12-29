@@ -1,11 +1,11 @@
 import {strict as assert} from 'node:assert';
 import {test} from 'node:test';
 import {createHash} from 'node:crypto';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import {addPeer,setPeer} from '../../peers.mjs';
 import {announceVersion,handlePeerInstaller,installerFromPeer} from '../../peer-install.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const FILE='Nexus-Harness-Setup-9.9.9-windows-x64.exe',DATA=Buffer.from('installer bytes'.repeat(100));
 const SHA=createHash('sha256').update(DATA).digest('hex'),IP='100.90.0.1';
@@ -14,7 +14,7 @@ const run=async()=>({Self:{HostName:'pc',UserID:1,TailscaleIPs:['100.90.0.2'],On
 
 async function pair(t:any){
   const [sender,receiver]=await Promise.all(['send','receive'].map(async name=>{
-    const root=await mkdtemp(join(tmpdir(),`nexus-${name}-`));t.after(()=>rm(root,{recursive:true,force:true}));
+    const root=tempFolder(`nexus-${name}-`);t.after(()=>rm(root,{recursive:true,force:true}));
     await mkdir(join(root,'secrets'),{recursive:true});await writeFile(join(root,'secrets','peers.json'),JSON.stringify({self:name,peers:[]}));
     return root;
   }));

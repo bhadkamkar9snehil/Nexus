@@ -1,13 +1,13 @@
 import {strict as assert} from 'node:assert';
 import {after,test} from 'node:test';
-import {mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import {runScript,runs} from '../script-runs.js';
 import {forceTerminate,listProcesses,readProcessOutput,startProcess} from '../terminal-sessions.js';
 import {listTaskViews} from '../task-state.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
-const base=await mkdtemp(join(tmpdir(),'nexus scripts ')),work=join(base,'wörk dir');
+const base=tempFolder('nexus scripts '),work=join(base,'wörk dir');
 process.env.NEXUS_TERMINAL_DIR=join(base,'sessions');
 await mkdir(work);
 after(()=>rm(base,{recursive:true,force:true,maxRetries:20,retryDelay:200}));

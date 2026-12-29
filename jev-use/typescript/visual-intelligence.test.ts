@@ -1,17 +1,17 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { loadVisual, prepare, infer, boxToPixels, visualTool } from '../visual-intelligence.js';
 import { createCoreRegistry } from '../tool-handlers/index.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('visual tools bind in production registry',()=>{
   assert.equal(createCoreRegistry().list().filter(t=>t.name.startsWith('visual_')).length,24);
 });
 test('image pipeline, privacy, multipart, cache, abstention, local assets and diff',async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'nexus-visual-'));
+  const dir=tempFolder('nexus-visual-');
   const env={...process.env};
   try {
     const path=join(dir,'red.png'), other=join(dir,'blue.png');

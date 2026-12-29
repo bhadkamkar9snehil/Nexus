@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { rm, readFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import sharp from 'sharp';
 import {decodeVisual} from '../visual-intelligence.js';
 import {findSensitiveRegions,visualSensitive} from '../visual-sensitive.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const words=[
  {text:'API',line:0,left:10,top:10,width:30,height:16},
@@ -24,7 +24,7 @@ test('sensitive scan reports only geometry and categories; covers adjacent value
  assert.throws(()=>findSensitiveRegions({words:[{...words[0],left:-1}]},220,180));
 });
 test('local redaction requires consent, refuses truncated OCR and preserves unaffected pixels',async()=>{
- const dir=await mkdtemp(join(tmpdir(),'nexus-sensitive-'));
+ const dir=tempFolder('nexus-sensitive-');
  const old=process.env.NEXUS_WRITE_ROOTS;
  try{
   process.env.NEXUS_WRITE_ROOTS=dir;

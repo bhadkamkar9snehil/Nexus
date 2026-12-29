@@ -1,15 +1,15 @@
 import { test, after } from 'node:test';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { configureWebhooks, loadWebhookConfig } from '../../webhook-config.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 process.env.NEXUS_NOTIFY = '0';
 
 test('webhook filters accept only chosen events and projects and validate input', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-hook-'));
+  const root = tempFolder('nexus-hook-');
   assert.deepEqual((await loadWebhookConfig(root)).projects, []);
   await configureWebhooks(root, { events: ['issue', 'pipeline'], projects: ['ssm/shared-computer-use'], forward: ['mahesh'] });
   const config = await loadWebhookConfig(root);

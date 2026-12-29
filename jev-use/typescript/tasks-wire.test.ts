@@ -1,14 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,readdir} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { rm, readdir } from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 const TASKS='io.modelcontextprotocol/tasks';
 const wait=(ms:number)=>new Promise(r=>setTimeout(r,ms));
 test('Tasks extension: reconnect, result, idempotency, cancellation and legacy fallback',{ skip: process.platform !== 'win32', timeout:90000},async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-task-wire-'));
+ const root=tempFolder('nexus-task-wire-');
  let c:{close:()=>Promise<void>;request:(method:string,params:Record<string,unknown>)=>Promise<any>;capabilities:any}|undefined;
  const connect=async(native:boolean)=>{
   // The SDK core client, without its Tasks extension, does not decode extension-defined resultType "task".

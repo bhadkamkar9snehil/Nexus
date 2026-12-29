@@ -1,17 +1,23 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { missing, newer, newestCua, refreshCua } from '../../cua-release.mjs';
+import { driverVersions, latestCua, missing, newer, refreshCua } from '../../cua-release.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
-const release = (version: string, extra: object = {}) => ({ tag_name: 'cua-driver-rs-v' + version, prerelease: true, draft: false, published_at: new Date().toISOString(),
-  assets: ['windows-x86_64-cli.zip', 'darwin-arm64-cli.tar.gz'].map(end => ({ name: `cua-driver-rs-${version}-${end}`, digest: 'sha256:' + 'a'.repeat(64), browser_download_url: 'https://example.test/' + end })), ...extra });
+const FILE_ENDS = ['windows-x86_64-cli.zip', 'darwin-arm64-cli.tar.gz'];
+/** GitHub with these tags, of which only some are published with all files. */
+const github = (tags: string[], published: string[]) => async (url: string) => {
+  if (url.endsWith('git-upload-pack')) return new Response(tags.map(tag => '0050' + 'a'.repeat(40) + ' refs/tags/' + tag + '\n').join('') + '0000');
+  const version = /cua-driver-rs-v(\d+\.\d+\.\d+)/.exec(url)![1]!, there = published.includes(version);
+  return there ? Response.json({ draft: false, assets: FILE_ENDS.map(end => ({ name: `cua-driver-rs-${version}-${end}`, digest: 'sha256:' + 'a'.repeat(64), browser_download_url: 'https://example.test/' + end })) }) : new Response('', { status: 404 });
+};
+const TAGS = ['cua-driver-rs-v0.9.10', 'cua-driver-rs-v0.88.2', 'cua-driver-rs-v0.88.10', 'cua-driver-rs-v0.99.0-nightly.1', 'cua-driver-rs-v0.98.0'];
 
-test('the newest driver counts at once, also when it is minutes old', () => {
-  const found = newestCua([release('0.9.10'), release('0.88.2'), release('0.88.10'), { ...release('0.99.0'), tag_name: 'cua-driver-rs-v0.99.0-nightly.1' }, release('0.98.0', { draft: true }), release('0.97.0', { assets: [] })]);
-  assert.equal(found?.version, '0.88.10');
-  assert.equal(newestCua([]), undefined);
+test('the newest driver is found by its tag, once its files are there', async () => {
+  const ask = github(TAGS, ['0.9.10', '0.88.2', '0.88.10']);
+  assert.deepEqual(await driverVersions(ask), ['0.98.0', '0.88.10', '0.88.2', '0.9.10']);
+  assert.equal((await latestCua(ask)).version, '0.88.10');
   assert.ok(newer('1.0.0', '0.99.9') && !newer('0.88.2', '0.88.2') && !newer('0.9.0', '0.10.0'));
 });
 
@@ -28,7 +34,7 @@ test('no file fixes a driver version', async () => {
 });
 
 test('an installation without a driver is left alone', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-cua-'));
+  const root = tempFolder('nexus-cua-');
   try {
     await mkdir(join(root, 'runtime'));
     await writeFile(join(root, 'runtime/SHA256.json'), '[]');

@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { rm } from 'node:fs/promises';
 import {join} from 'node:path';
 import sharp from 'sharp';
 import {visualTool,decodeVisual,prepare,boxToPixels} from '../visual-intelligence.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const cases=[{w:640,h:400,x:40,y:50,bw:100,bh:80},{w:640,h:400,x:480,y:300,bw:120,bh:70},{w:400,h:640,x:240,y:90,bw:90,bh:130},{w:1200,h:300,x:700,y:110,bw:180,bh:75},{w:120,h:90,x:15,y:15,bw:40,bh:30},{w:96,h:64,x:55,y:30,bw:30,bh:22}];
 test('visual transform round trip across aspect ratios and small crops',async()=>{
@@ -18,7 +18,7 @@ test('visual transform round trip across aspect ratios and small crops',async()=
  }
 });
 test('live localization replay across six sizes (explicit opt-in)',{skip:process.env.NEXUS_VISUAL_LIVE_TEST!=='1'},async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-box-replay-'));
+ const root=tempFolder('nexus-box-replay-');
  const old={...process.env};
  try{
   process.env.NEXUS_VISUAL_OUTBOUND='1';process.env.NEXUS_VISUAL_OUTBOUND_ROOTS=root;

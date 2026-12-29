@@ -1,11 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import {binaryTransfer,INLINE_BYTES} from '../binary-transfer.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 test('binary round trip, integrity and no overwrite',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-binary-'));
+ const root=tempFolder('nexus-binary-');
  try{
   const path=join(root,'input.bin'),out=join(root,'output.bin'),b=Buffer.from([0,255,42,10]);await writeFile(path,b);
   const download=await binaryTransfer({action:'download',path,allowedRoots:[root]});

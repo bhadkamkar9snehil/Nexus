@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { PART_BYTES, readPart, writePart } from '../file-parts.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const sha = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
 async function copy(from: string, to: string) {
@@ -18,7 +18,7 @@ async function copy(from: string, to: string) {
   } while (offset < total);
 }
 test('a file larger than one part arrives complete, and nothing is replaced or left behind', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-parts-')), from = join(folder, 'from.bin'), to = join(folder, 'new/to.bin');
+  const folder = tempFolder('nexus-parts-'), from = join(folder, 'from.bin'), to = join(folder, 'new/to.bin');
   try {
     for (const size of [PART_BYTES * 2 + 17, 0]) {
       const bytes = randomBytes(size), target = to + size;

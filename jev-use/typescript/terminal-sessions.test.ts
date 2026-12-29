@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, readFile, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { startProcess, readProcessOutput, interactWithProcess, forceTerminate,
   listSessions, listProcesses, killProcess } from '../terminal-sessions.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 async function pollResult(id: string, phrase: string) {
@@ -38,7 +38,7 @@ async function waitForExit(id: string, registry: string) {
 }
 
 test('paging retains a line completed after an earlier partial read', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-partial-'));
+  const workspace = tempFolder('nexus-partial-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   let id: string | undefined;
@@ -59,7 +59,7 @@ test('paging retains a line completed after an earlier partial read', { skip: pr
 });
 
 test('a repeated read of a silent command waits for news, and another part of the output does not', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-hold-')), old = process.env.NEXUS_TERMINAL_DIR;
+  const workspace = tempFolder('nexus-hold-'), old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   let id: string | undefined;
   try {
@@ -84,7 +84,7 @@ test('a repeated read of a silent command waits for news, and another part of th
 });
 
 test('a full registry archives the oldest completed record and preserves active output', { skip: process.platform !== 'win32' }, async () => {
-  const registry = await mkdtemp(join(tmpdir(), 'nexus-retention-'));
+  const registry = tempFolder('nexus-retention-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = registry;
   try {
@@ -120,7 +120,7 @@ test('a full registry archives the oldest completed record and preserves active 
 });
 
 test('terminal tools keep paginated output after a command exits', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-terminal-'));
+  const workspace = tempFolder('nexus-terminal-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   try {
@@ -146,7 +146,7 @@ test('terminal tools keep paginated output after a command exits', { skip: proce
 });
 
 test('interactive session accepts input, survives other callers and terminates its process tree', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-interact-'));
+  const workspace = tempFolder('nexus-interact-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   try {
@@ -214,7 +214,7 @@ test('external termination rejects a stale process creation identity', async () 
 });
 
 test('MCP exposes all seven tools; sessions persist across client disconnects', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-mcp-terminal-'));
+  const workspace = tempFolder('nexus-mcp-terminal-');
   const registry = join(workspace, 'registry');
   await mkdir(registry);
   const connect = async () => {
@@ -258,7 +258,7 @@ test('MCP exposes all seven tools; sessions persist across client disconnects', 
 
 test('CMD shell starts and validates arguments', async () => {
   if (process.platform !== 'win32') return;
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-cmd-'));
+  const workspace = tempFolder('nexus-cmd-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
   try {
@@ -274,7 +274,7 @@ test('CMD shell starts and validates arguments', async () => {
 });
 
 test('terminal output evicts old data instead of growing indefinitely', { skip: process.platform !== 'win32' }, async () => {
-  const workspace = await mkdtemp(join(tmpdir(), 'nexus-outputcap-'));
+  const workspace = tempFolder('nexus-outputcap-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   const oldLimit = process.env.NEXUS_TERMINAL_OUTPUT_LIMIT_BYTES;
   process.env.NEXUS_TERMINAL_DIR = join(workspace, 'registry');
@@ -301,7 +301,7 @@ test('terminal output evicts old data instead of growing indefinitely', { skip: 
 });
 
 test('retrying an archived task key does not run the command again', { skip: process.platform !== 'win32' }, async () => {
-  const registry = await mkdtemp(join(tmpdir(), 'nexus-task-archive-'));
+  const registry = tempFolder('nexus-task-archive-');
   const old = process.env.NEXUS_TERMINAL_DIR;
   process.env.NEXUS_TERMINAL_DIR = registry;
   try {

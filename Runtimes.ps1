@@ -1,5 +1,6 @@
 # The programs Nexus ships beside its own code (Node, ripgrep, UFFS). The Cua driver is always the newest: see Cua-Driver.ps1. runtimes.json names the version, address and
 # checksum of each; tools/dependencies.mjs keeps it on the newest releases. Dot-source it.
+. (Join-Path $PSScriptRoot 'Build-Cache.ps1')
 function Get-Runtime([string]$Root, [string]$Name) {
     $entry = (Get-Content -LiteralPath (Join-Path $Root 'runtimes.json') -Raw | ConvertFrom-Json).$Name
     $file = $entry.'win-x64'
@@ -22,8 +23,10 @@ function Install-Runtime($Runtime, [string]$Program) {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory($zip, $part)
             if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $part -Recurse -Force } else { Rename-Item -LiteralPath $part -NewName (Split-Path $dir -Leaf) }
-        } finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
+        } finally { Remove-Tree $zip; Remove-Tree $part }
     }
+    Set-Used $dir
+    Remove-Unused $store '^(cua|cua-driver|node|ripgrep|uffs)-\d[\d.]*(-[0-9a-f]{8}(\.[0-9a-f]{32}\.partial(\.zip)?)?)?$' 14
     $found = Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $Program | Select-Object -First 1
     if (-not $found) { throw "$Program is missing from $($Runtime.name) $($Runtime.version)." }
     return $found.DirectoryName

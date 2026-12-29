@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import test,{type TestContext} from 'node:test';
 import {queryData} from '../query-data.js';
 import {replaceInFiles} from '../replace-in-files.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 async function folder(t:TestContext) {
-  const root=await mkdtemp(join(tmpdir(),'nexus-data-'));
+  const root=tempFolder('nexus-data-');
   t.after(()=>rm(root,{recursive:true,force:true}));
   return {root,allowedRoots:[root],put:async(name:string,content:string|Buffer)=>{const path=join(root,name);await writeFile(path,content);return path;}};
 }

@@ -1,17 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { whenChanged } from '../../coordination-lock.mjs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addPeer, listPeers, markRead, readMailbox, receive, sendMessage, setPeer } from '../../peers.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 
 async function pair() {
-  const a = await mkdtemp(join(tmpdir(), 'nexus-a-'));
-  const b = await mkdtemp(join(tmpdir(), 'nexus-b-'));
+  const a = tempFolder('nexus-a-');
+  const b = tempFolder('nexus-b-');
   // Each side gets the other's inbound token as its outbound token.
   const bOnA = await addPeer(a, { name: 'mahesh', url: 'http://b:8770', outbound: 'x'.repeat(24) });
   const aOnB = await addPeer(b, { name: 'snehil', url: 'http://a:8770', outbound: bOnA.inbound });
@@ -55,7 +54,7 @@ test('unknown tokens are rejected and tokens are never listed', async () => {
 });
 
 test('a storm of changes wakes a service only a few times', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-storm-')); let runs = 0;
+  const folder = tempFolder('nexus-storm-'); let runs = 0;
   const stop = whenChanged(async () => { runs++; }, { folders: [folder], ms: 2000, onError: assert.fail });
   try {
     await new Promise(resolve => setTimeout(resolve, 1200));

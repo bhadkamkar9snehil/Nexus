@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, utimes, access } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, utimes, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withDesktopLock } from '../desktop-lock.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 test('desktop lock admits one task, names the holder, and releases afterwards', async () => {
-  process.env.NEXUS_LOCK_DIR = await mkdtemp(join(tmpdir(), 'nexus-lock-'));
+  process.env.NEXUS_LOCK_DIR = tempFolder('nexus-lock-');
   let release!: () => void;
   const first = withDesktopLock('operate_app Notepad', () => new Promise<string>(resolve => { release = () => resolve('first'); }));
   await sleep(100);
@@ -20,7 +20,7 @@ test('desktop lock admits one task, names the holder, and releases afterwards', 
 });
 
 test('a lock left by a crashed holder is taken over, and a failing task still releases', async () => {
-  process.env.NEXUS_LOCK_DIR = await mkdtemp(join(tmpdir(), 'nexus-lock-'));
+  process.env.NEXUS_LOCK_DIR = tempFolder('nexus-lock-');
   const file = join(process.env.NEXUS_LOCK_DIR, 'desktop.lock');
   await writeFile(file, JSON.stringify({ owner: 'dead', pid: 1, since: 1 }));
   const old = new Date(Date.now() - 60_000);

@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import sharp from 'sharp';
 import { visualTool } from '../visual-intelligence.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('live Jev synthetic image primitives and references (explicit opt-in)',{skip:process.env.NEXUS_VISUAL_LIVE_TEST!=='1'},async()=>{
-  const dir=await mkdtemp(join(tmpdir(),'nexus-visual-live-'));
+  const dir=tempFolder('nexus-visual-live-');
   const usage:any[]=[];
   try {
     const path=join(dir,'synthetic.png'), ref=join(dir,'blue.png'), shape=join(dir,'shape.png');

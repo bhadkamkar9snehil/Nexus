@@ -82,7 +82,7 @@ export function createSafari(command = DRIVER, args = ['--mcp'], idleMs = IDLE_M
     if (!Object.hasOwn(table, action)) throw new Error('Invalid action');
     const text = await call(table[action](input));
     if (action === 'screenshot') {
-      const path = /(\/[^\n"]+\.png)/i.exec(text)?.[1];
+      const path = /((?:[a-z]:)?[\\/][^\n"]+\.png)/i.exec(text)?.[1];
       if (!path) throw new Error('Safari did not return a picture');
       return { ...await readImage({ path }), action };
     }

@@ -1,15 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { addPeer, listPeers, readMailbox, receive, sendMessage } from '../../peers.mjs';
 import { candidates, cleanAddresses, routeOf } from '../../peer-routes.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const relay = `https://relay.example/box/${'a'.repeat(64)}/k/${'b'.repeat(43)}`;
 async function install(name: string) {
-  const root = await mkdtemp(join(tmpdir(), `nexus-route-${name}-`));
+  const root = tempFolder(`nexus-route-${name}-`);
   await mkdir(join(root, 'secrets'), { recursive: true });
   await writeFile(join(root, 'secrets', 'peers.json'), JSON.stringify({ self: name, peers: [] }));
   return root;

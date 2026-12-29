@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -11,10 +10,11 @@ import { persistVisual, readVisualAsset, redactVisual, searchVisual } from '../v
 import { contractDefinition, recipeDefinition, defineWorkflow, getWorkflow, nextTransition } from '../visual-workflows.js';
 import { screenshotBytes } from '../visual-capture.js';
 import { watchManage, runVisualWatches } from '../../visual-watch.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 const exec=promisify(execFile);
 const hash=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 test('durable visual assets, redaction, contracts and recipe safety',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-visual-test-'));
+ const root=tempFolder('nexus-visual-test-');
  try{
   const bytes=await sharp({create:{width:8,height:8,channels:3,background:'white'}}).png().toBuffer();
   const image={bytes,sha256:hash(bytes),width:8,height:8};
@@ -49,7 +49,7 @@ test('durable visual assets, redaction, contracts and recipe safety',async()=>{
  }finally{await rm(root,{recursive:true,force:true});}
 });
 test('durable watches are idempotent, skip unchanged input and cancel',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-watch-test-'));
+ const root=tempFolder('nexus-watch-test-');
  try{
   const path=join(root,'fixture.png');await writeFile(path,'synthetic');
   const req={action:'create',id:'watch-fixture-0001',path,question:'Ready?',confirm_upload:true,confirm_future_frames:true,interval_ms:5000,duration_ms:60000};

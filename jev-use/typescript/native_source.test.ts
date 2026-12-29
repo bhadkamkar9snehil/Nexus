@@ -1,8 +1,7 @@
 // NativeAccessibilitySource, stable IDs, policy, and AppKit tasks (RFC #4268).
 // Mirrors python/tests/test_native_source.py.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 
@@ -20,6 +19,7 @@ import {
 } from './native_tasks.js';
 import { immutableCandidate, NativeAccessibilitySource, type Candidate } from './sources.js';
 import type { TaskSources } from './tasks.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 function fixture(name: string): any {
   return JSON.parse(readFileSync(new URL(`../fixtures/native/${name}`, import.meta.url), 'utf8'));
@@ -173,7 +173,7 @@ test('mock provider follows task preferences', () => {
 });
 
 test('app-state oracle and classification', async () => {
-  const directory = mkdtempSync(join(tmpdir(), 'jev-native-'));
+  const directory = tempFolder('jev-native-');
   const path = join(directory, 'state.json');
   const state = { schema: 'cua.appkit_task_state_v1', pid: 42, counter: 3, agreed: true, size: 'large', note_saved: 'n' };
   writeFileSync(path, JSON.stringify(state));

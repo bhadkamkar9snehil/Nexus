@@ -1,20 +1,20 @@
 import { test, after } from 'node:test';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { addPeer, deliverClaim, sendMessage, setPeer, readMailbox } from '../../peers.mjs';
 import { claimOutbound } from '../../peer-message-store.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 process.env.NEXUS_NOTIFY = '0';
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
 // Two installations on one machine: laptop A sends, laptop B receives over real HTTP and its agent waits on the mailbox.
-const rootA = await mkdtemp(join(tmpdir(), 'nexus-laptop-a-'));
-const rootB = await mkdtemp(join(tmpdir(), 'nexus-laptop-b-'));
+const rootA = tempFolder('nexus-laptop-a-');
+const rootB = tempFolder('nexus-laptop-b-');
 await mkdir(join(rootB, 'secrets'), { recursive: true });
 const { startWebhook } = await import('../../webhook.mjs');
 const receiver = await startWebhook(rootB, { host: '127.0.0.1', port: 0 });

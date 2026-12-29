@@ -42,6 +42,8 @@ $native = @(); $assets = @(); $macBuild = @()
 if ($Version -notmatch '^[A-Za-z0-9.-]+$') { throw 'Invalid version label.' }
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$runTemp = Open-RunTemp
+try {
 $stageRoot = Join-Path $env:TEMP ('harness-bundle-' + [guid]::NewGuid())
 $stage = Join-Path $stageRoot 'shared-computer-use'
 New-Item -ItemType Directory -Path $stageRoot -Force | Out-Null
@@ -131,5 +133,6 @@ Write-Host ('Build total: {0:N1}s' -f $total.Elapsed.TotalSeconds)
     # Unlink the shared packages first, so that deleting the stage cannot reach them.
     foreach ($step in $native + $assets + $macBuild) { if ($step -and -not $step.Process.HasExited) { & taskkill.exe /PID $step.Process.Id /T /F | Out-Null } }
     Remove-NodeModules (Join-Path $stage 'jev-use')
-    Remove-Item -LiteralPath $stageRoot -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Tree $stageRoot
 }
+} finally { Close-RunTemp $runTemp }

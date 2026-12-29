@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { searchEverything, everything, everythingPaths, folderFilter, IndexNotReady, parseRows, scanFolder, searchTerm } from '../everything.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const paths = { cli: 'es.exe', app: 'Everything.exe' };
 const stopped = () => Object.assign(new Error('stopped'), { code: 8 });
@@ -58,7 +58,7 @@ test('reads files, folders and an empty result', () => {
 test('folder search stays bounded, skips protected folders and refuses a drive root', async t => {
   process.env.NEXUS_FILE_ACCESS = 'limited'; // the owner's own sessions also see protected names
   t.after(() => { delete process.env.NEXUS_FILE_ACCESS; });
-  const root = mkdtempSync(join(tmpdir(), 'nexus-scan-'));
+  const root = tempFolder('nexus-scan-');
   try {
     for (const folder of ['sub', 'secrets']) { mkdirSync(join(root, folder)); writeFileSync(join(root, folder, 'plan.txt'), 'x'); }
     const found = await scanFolder(root, '*.txt', 'file', 10);

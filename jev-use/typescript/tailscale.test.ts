@@ -2,8 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Readable } from 'node:stream';
 import { cli, sharesOf, shareTarget, tailscale, tailscaleQuestion, type Run } from '../../tailscale.mjs';
@@ -11,6 +10,7 @@ import { broadcasts, deviceAction, offered, sendUpload, wakePacket, wakeTargets,
 import { admin, adminQuestion } from '../../tailscale-admin.mjs';
 import { addPeer } from '../../peers.mjs';
 import { createApprovals } from '../approvals.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const node = (name: string, last: number, more = {}) => ({ HostName: name, DNSName: name + '.net.ts.net.', OS: 'windows', UserID: 1, TailscaleIPs: ['100.64.0.' + last], Online: true, TaildropTarget: 1, LastSeen: '0001-01-01T00:00:00Z', ...more });
 const STATUS = { Version: '1.104.7-t1', BackendState: 'Running', CertDomains: ['pc.net.ts.net'], CurrentTailnet: { Name: 'net', MagicDNSEnabled: true }, Self: node('pc', 1, { CapMap: { 'https://tailscale.com/cap/is-admin': null } }),
@@ -78,7 +78,7 @@ test('the internet route, settings and files are checked before Tailscale is tol
   assert.deepEqual(last(), ['set', '--accept-dns=true', '--relay-server-port=40000', '--advertise-routes=192.168.1.0/24']);
   await assert.rejects(tailscale({ action: 'set', settings: { networks: ['--ssh'] } }, yes), /Unknown setting or value/);
   await assert.rejects(tailscale({ action: 'set', settings: { nonsense: true } }, yes), /Unknown setting/);
-  const file = join(await mkdtemp(join(tmpdir(), 'nexus-ts-')), 'a.txt'); await writeFile(file, 'x');
+  const file = join(tempFolder('nexus-ts-'), 'a.txt'); await writeFile(file, 'x');
   assert.deepEqual(await tailscale({ action: 'send_file', name: 'phone', path: file }, { run }), { sent: file, to: 'phone', bytes: 1 });
   await assert.rejects(tailscale({ action: 'send_file', name: 'server', path: file }, { run }), /only between your own devices/);
 });
@@ -105,7 +105,7 @@ test('each device offers only what works with it', () => {
 });
 
 test('actions on a paired computer go through Nexus, and it can be woken later', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-dev-')), calls: any[] = [], opened: string[] = [], woken: string[][] = [];
+  const root = tempFolder('nexus-dev-'), calls: any[] = [], opened: string[] = [], woken: string[][] = [];
   await addPeer(root, { name: 'macbook', url: 'http://100.64.0.2:8770', outbound: 'x'.repeat(24), own: true });
   let online = true;
   const list = async () => { const s = await tailscale({ action: 'status' }, { run: fake().run }); return { devices: s.devices.map((d: any) => d.name === 'mac' ? { ...d, online } : d) }; };
@@ -143,7 +143,7 @@ test('actions on a paired computer go through Nexus, and it can be woken later',
 });
 
 test('a share that waits for a page to be opened ends at once and leaves nothing running', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-wait-')), here = process.cwd(), began = Date.now();
+  const folder = tempFolder('nexus-wait-'), here = process.cwd(), began = Date.now();
   // node stands in for Tailscale: `node funnel` runs funnel.js.
   await writeFile(join(folder, 'funnel.js'), "console.log('Open https://login.tailscale.com/f/funnel?node=x');setTimeout(()=>require('fs').writeFileSync('late',''),2500)");
   process.chdir(folder);

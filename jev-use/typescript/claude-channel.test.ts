@@ -1,16 +1,15 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { emit } from '../../events.mjs';
 import { deliverHere } from '../../peer-message-store.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const Any = z.object({}).passthrough();
-const dir = await mkdtemp(join(tmpdir(), 'nexus-channel-'));
+const dir = tempFolder('nexus-channel-');
 process.env.NEXUS_EVENTS_DIR = dir;
 process.env.NEXUS_PEERS_DIR = dir;
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));

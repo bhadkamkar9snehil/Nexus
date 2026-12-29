@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { rm } from 'node:fs/promises';
 import { test } from 'node:test';
 import { callDevice } from '../devices.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('a call from another computer is refused, not run here, when it names a third one', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-hop-')), before = process.env.NEXUS_REMOTE_CALL;
+  const root = tempFolder('nexus-hop-'), before = process.env.NEXUS_REMOTE_CALL;
   process.env.NEXUS_REMOTE_CALL = '1';
   try {
     const answer = await callDevice(root, 'third-computer', 'get_time', {});

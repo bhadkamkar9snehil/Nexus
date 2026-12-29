@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Release-Mirror.ps1')
 . (Join-Path $PSScriptRoot 'Release-Dependencies.ps1')
 . (Join-Path $PSScriptRoot 'Cua-Driver.ps1')
+$runTemp = Open-RunTemp
+try {
 $api = $ciApi; $project = $env:CI_PROJECT_ID; $headers = @{ 'JOB-TOKEN' = $env:CI_JOB_TOKEN }
 $repo = 'bhadkamkar9snehil/Nexus'
 if (!$project -or !$env:CI_JOB_TOKEN -or !$env:CI_COMMIT_SHA -or $env:CI_COMMIT_BRANCH -ne $env:CI_DEFAULT_BRANCH) {
@@ -83,3 +85,4 @@ Sync-GithubRelease $repo $tag $build $description $base $headers $dist
 Write-Host "RELEASE VERIFIED: $tag on GitLab and GitHub with matching installer SHA256."
 # Fails on purpose: GitLab then reports the pipeline to the owner. The release above is complete.
 if ($held) { throw "$tag is published. These newer versions were held back and are tried again next time:`n$($held -join "`n")" }
+} finally { Close-RunTemp $runTemp }

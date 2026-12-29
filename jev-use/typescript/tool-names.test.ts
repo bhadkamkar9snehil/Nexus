@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { claudeSettings, codexSettings, moveToNewNames } from '../../apps.mjs';
@@ -9,6 +8,7 @@ import { addPeer } from '../../peers.mjs';
 import { callDevice } from '../devices.mjs';
 import { tools } from '../tool-catalog.js';
 import { SEARCH_HINTS } from '../tool-hints.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const wanted = { computer: { command: 'C:\\Nexus\\node.exe', args: ['C:\\Nexus\\start.mjs'] }, desktop: { command: 'C:\\Nexus\\cua.exe', args: ['mcp'] } };
 
@@ -43,7 +43,7 @@ test('the servers of 3.0 move to their new names in Claude and Codex, with setti
 });
 
 test('an update moves what is saved, once, and leaves an app that was never connected alone', async t => {
-  const home = await mkdtemp(join(tmpdir(), 'nexus-names-')), keys = ['USERPROFILE', 'HOME', 'LOCALAPPDATA', 'CODEX_HOME', 'HERMES_HOME'], before = keys.map(key => process.env[key]);
+  const home = tempFolder('nexus-names-'), keys = ['USERPROFILE', 'HOME', 'LOCALAPPDATA', 'CODEX_HOME', 'HERMES_HOME'], before = keys.map(key => process.env[key]);
   t.after(() => keys.forEach((key, i) => { if (before[i] === undefined) delete process.env[key]; else process.env[key] = before[i]; }));
   Object.assign(process.env, { USERPROFILE: home, HOME: home, LOCALAPPDATA: join(home, 'local'), CODEX_HOME: join(home, '.codex'), HERMES_HOME: join(home, 'hermes') });
   await mkdir(join(home, '.claude')); await mkdir(join(home, '.codex'));
@@ -61,7 +61,7 @@ test('an update moves what is saved, once, and leaves an app that was never conn
 });
 
 test('a computer with an older Nexus gets the old name, and a failed call is not repeated', async t => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-older-')), asked: string[] = [], real = globalThis.fetch;
+  const root = tempFolder('nexus-older-'), asked: string[] = [], real = globalThis.fetch;
   const { createServer } = await import('node:http');
   const server = createServer(async (request, response) => {
     let body = ''; for await (const piece of request) body += piece;

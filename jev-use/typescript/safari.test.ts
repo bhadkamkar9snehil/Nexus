@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createSafari, SAFARI_ACTIONS, SAFARI_READS } from '../safari.js';
 import { tools } from '../tool-catalog.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
-const picture = join(await realpath(await mkdtemp(join(tmpdir(), 'nexus-safari-'))), 'page.png');
+const picture = join(tempFolder('nexus-safari-'), 'page.png');
 const fake = (mode = 'on', idle?: number) => createSafari(process.execPath, [join(import.meta.dirname, '..', '..', 'tests', 'fake-safari.mjs'), picture, mode], idle);
 const said = (answer: any) => JSON.parse(answer.content);
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };

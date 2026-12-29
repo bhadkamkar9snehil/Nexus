@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { readDocument } from '../read-document.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 async function sandbox(run: (root: string) => Promise<void>) {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-doc-'));
+  const root = tempFolder('nexus-doc-');
   try { await run(root); } finally { await rm(root, { recursive: true, force: true }); }
 }
 

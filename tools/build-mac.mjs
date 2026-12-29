@@ -5,7 +5,7 @@
 // "worktree" takes the files as they are now). Writes dist/Nexus-Harness-Setup-<version>-macos-arm64.tar.gz and prints its SHA-256.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { latestCua } from '../cua-release.mjs';
@@ -22,7 +22,7 @@ const digest = (algorithm, bytes, encoding) => createHash(algorithm).update(byte
 /** Downloads once and checks the bytes at every use. */
 async function fetched(url, valid) {
   const file = join(cache, digest('sha256', url, 'hex').slice(0, 12) + '-' + basename(new URL(url).pathname));
-  if (existsSync(file) && valid(readFileSync(file))) return file;
+  if (existsSync(file) && valid(readFileSync(file))) { utimesSync(file, new Date(), new Date()); return file; }
   mkdirSync(cache, { recursive: true });
   for (let attempt = 0; ; attempt++) {
     const reply = await fetch(url).catch(() => null), bytes = reply?.ok && Buffer.from(await reply.arrayBuffer());
@@ -35,7 +35,16 @@ async function fetched(url, valid) {
     if (attempt > 2) throw new Error('Could not download ' + url);
   }
 }
+/** Downloads of versions that no build used for two weeks. */
+function removeUnused() {
+  for (const name of existsSync(cache) ? readdirSync(cache) : []) {
+    const file = join(cache, name);
+    if (/^[0-9a-f]{12}-/.test(name) && Date.now() - statSync(file).mtimeMs > 14 * 86_400_000) rmSync(file, { force: true });
+  }
+}
 const work = mkdtempSync(join(tmpdir(), 'nexus-mac-'));
+// Also when the build is stopped with Ctrl+C or by the script that started it.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => { rmSync(work, { recursive: true, force: true }); process.exit(1); });
 const ref = option('--ref') ?? 'HEAD', git = args => execFileSync('git', ['-C', repository, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const sourceFiles = () => git(ref === 'worktree' ? ['ls-files', '-co', '--exclude-standard', '-z'] : ['ls-tree', '-r', '--name-only', '-z', ref]).split('\0').filter(Boolean);
 function prepareStage() {
@@ -97,4 +106,5 @@ try {
   const output = join(folder, `Nexus-Harness-Setup-${version}-macos-arm64.tar.gz`);
   tar(['-czf', output, '-C', work, 'nexus']);
   console.log(`${basename(output)}: SHA256 ${digest('sha256', readFileSync(output), 'hex')}`);
+  removeUnused();
 } finally { rmSync(work, { recursive: true, force: true }); }

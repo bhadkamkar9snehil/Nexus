@@ -1,8 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
-import {mkdtemp,writeFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { writeFile, rm } from 'node:fs/promises';
 import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {Client} from '@modelcontextprotocol/client';
@@ -10,8 +9,9 @@ import {StdioClientTransport} from '@modelcontextprotocol/client/stdio';
 import {Driver} from './run.js';
 import {captureDesktop} from '../visual-capture.js';
 import sharp from 'sharp';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 test('live exact native window capture with a synthetic fixture',{skip:process.env.NEXUS_VISUAL_NATIVE_LIVE_TEST!=='1',timeout:45000},async()=>{
- const dir=await mkdtemp(join(tmpdir(),'nexus-native-fixture-'));
+ const dir=tempFolder('nexus-native-fixture-');
  const title='Nexus Visual Fixture '+randomUUID().slice(0,8);
  const script=join(dir,'fixture.ps1');
  await writeFile(script,`Add-Type -AssemblyName System.Windows.Forms

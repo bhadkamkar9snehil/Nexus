@@ -1,5 +1,6 @@
 # Restores the locked npm packages once per lockfile and links them into a checkout. Dot-source it.
 # npm ci writes about 25,000 files, which took 12 seconds in every build.
+. (Join-Path $PSScriptRoot 'Build-Cache.ps1')
 function Restore-NodeModules([string]$Package) {
     $env:NPM_CONFIG_CACHE = Join-Path $env:LOCALAPPDATA 'NexusBuildCache\npm'
     $identity = (& node --version) + (Get-FileHash -LiteralPath (Join-Path $Package 'package-lock.json') -Algorithm SHA256).Hash + (Get-FileHash -LiteralPath (Join-Path $Package 'package.json') -Algorithm SHA256).Hash
@@ -20,13 +21,16 @@ function Restore-NodeModules([string]$Package) {
         try {
             & npm.cmd ci --ignore-scripts --prefer-offline --no-audit --no-fund
             if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed.' }
-        } finally { Pop-Location }
+        } catch { Remove-Tree $part; throw } finally { Pop-Location }
         [IO.File]::WriteAllText((Join-Path $part 'files.txt'), [string][Linq.Enumerable]::Count([IO.Directory]::EnumerateFiles((Join-Path $part 'node_modules'), '*', 'AllDirectories')))
         if (Test-Path -LiteralPath $store) { Rename-Item -LiteralPath $store -NewName ("$key.invalid." + [guid]::NewGuid().ToString('N')) }
         # Another build may have finished the same packages first.
         try { Rename-Item -LiteralPath $part -NewName $key }
         catch { if (-not (Test-Path -LiteralPath $count)) { throw }; Remove-Item -LiteralPath $part -Recurse -Force }
     }
+    # A checkout that still links to a removed store gets it back here.
+    Set-Used $store
+    Remove-Unused $stores '^[0-9a-f]{24}(\..+)?$' 14
     $modules = Join-Path $Package 'node_modules'
     Remove-NodeModules $Package
     New-Item -ItemType Junction -Path $modules -Value (Join-Path $store 'node_modules') | Out-Null

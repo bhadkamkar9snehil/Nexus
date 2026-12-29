@@ -1,7 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
 import { createServer as createHttpServer } from 'node:http';
@@ -9,6 +8,7 @@ import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { searchLocal } from '../local-search.js';
 import { probeNetwork, subnetHosts } from '../network.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('subnet discovery requires an explicitly bounded IPv4 subnet', () => {
   assert.deepEqual(subnetHosts('127.0.0.0/30'), ['127.0.0.1', '127.0.0.2']);
@@ -16,7 +16,7 @@ test('subnet discovery requires an explicitly bounded IPv4 subnet', () => {
 });
 
 test('local search includes large files and reports bounded results', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'harness-search-'));
+  const dir = tempFolder('harness-search-');
   try {
     await writeFile(join(dir, 'large.txt'), 'a'.repeat(5 * 1024 * 1024) + '\nneedle\nneedle\n');
     const r = await searchLocal({ root: dir, pattern: 'needle', limit: 1 });

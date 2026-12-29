@@ -1,7 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,rm,utimes,writeFile,readdir,readFile} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import { rm, utimes, writeFile, readdir, readFile } from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
@@ -9,8 +8,9 @@ import {persistVisual,readVisualAsset} from '../visual-assets.js';
 import {visualRetention} from '../visual-retention.js';
 import {defineWorkflow,contractDefinition} from '../visual-workflows.js';
 import {semanticJudge} from '../semantic-intelligence.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 test('retention protects pinned and contract evidence and never deletes',async()=>{
- const root=await mkdtemp(join(tmpdir(),'nexus-retention-'));
+ const root=tempFolder('nexus-retention-');
  try{
   const ids=[];
   for(const color of ['red','blue','green']){

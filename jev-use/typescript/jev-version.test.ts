@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { checkNewVersion, noteVersion, readVersions, worse, writeVersions } from '../../jev-version.mjs';
@@ -8,9 +6,10 @@ import { measure } from '../jev-quality.js';
 import { CASES } from '../jev-quality-cases.js';
 import { infer, decodeVisual } from '../visual-intelligence.js';
 import { drawScreen } from '../jev-quality.js';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const quality = (correct: number, confident_mistakes = 0, at = '2026-01-01T00:00:00Z') => ({ at, cases: 49, correct, confident_mistakes, errors: 0 });
-async function install() { const root = await mkdtemp(join(tmpdir(), 'jev-version-')); process.env.NEXUS_DATA_DIR = root; return root; }
+async function install() { const root = tempFolder('jev-version-'); process.env.NEXUS_DATA_DIR = root; return root; }
 
 test('a new Jev version is measured once, and a drop is announced without blocking it', async () => {
   const root = await install(), said: string[] = [];

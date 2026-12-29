@@ -2,17 +2,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { whenChanged } from '../../coordination-lock.mjs';
 import { listAgentSessions, putAgentSession } from '../../peer-message-store.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const store = new URL('../../peer-message-store.mjs', import.meta.url).href;
 
 test('a write by another process that keeps the database open runs a service, and reads do not', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-idle-'));
+  const root = tempFolder('nexus-idle-');
   putAgentSession(root, 'first', {});
   const seen: string[][] = [];
   const stop = whenChanged(async () => { seen.push(listAgentSessions(root).map((s: any) => s.id)); }, { folders: [join(root, 'secrets')], ms: 60_000, onError: assert.fail });
@@ -34,7 +33,7 @@ test('a write by another process that keeps the database open runs a service, an
 });
 
 test('a service runs again when its next work is due, not before', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'nexus-due-')), start = Date.now();
+  const folder = tempFolder('nexus-due-'), start = Date.now();
   await wait(200); // the system may still report the new folder itself
   let due = 0, ran = 0;
   const stop = whenChanged(async () => {

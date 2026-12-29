@@ -1,17 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as z from 'zod';
 import { Client } from '@modelcontextprotocol/client';
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { emit } from '../../events.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const start = join(import.meta.dirname, '..', 'start.mjs');
 const Any = z.object({}).passthrough();
 const eventNames = ['gitlab.event', 'peer.delivery', 'peer.message', 'visual.watch'];
-process.env.NEXUS_EVENTS_DIR = await mkdtemp(join(tmpdir(), 'nexus-events-'));
+process.env.NEXUS_EVENTS_DIR = tempFolder('nexus-events-');
 
 const connect = async (options?: ConstructorParameters<typeof Client>[1]) => {
   const client = new Client({ name: 'nexus-modern-test', version: '1.0.0' }, options);

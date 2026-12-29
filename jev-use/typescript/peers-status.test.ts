@@ -1,13 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { addPeer, selfName, sendMessage } from '../../peers.mjs';
 import { handleApi } from '../../peers-api.mjs';
+import { tempFolder } from '../../tests/temp-folder.mjs';
 
 test('LAN peers report reachable Nexus, unreachable and unknown responses without changing pairing', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-status-'));
+  const root = tempFolder('nexus-status-');
   for (const name of ['online', 'offline', 'unknown']) await addPeer(root, { name, url: `http://${name}:8770`, outbound: 'x'.repeat(24) });
   const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
     assert.equal(init?.method, 'POST');
@@ -28,7 +26,7 @@ test('LAN peers report reachable Nexus, unreachable and unknown responses withou
 });
 
 test('Tailscale presence is retained and incomplete pairings are not probed', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-status-'));
+  const root = tempFolder('nexus-status-');
   await addPeer(root, { name: 'tailnet', url: 'http://100.64.0.2:8770', outbound: 'x'.repeat(24) });
   await addPeer(root, { name: 'pending', url: 'http://10.0.0.3:8770' });
   const run = async () => ({ Self: { HostName: 'self', UserID: 1, TailscaleIPs: ['100.64.0.1'] }, Peer: { a: { HostName: 'tailnet', UserID: 1, TailscaleIPs: ['100.64.0.2'], Online: true } } });
@@ -39,7 +37,7 @@ test('Tailscale presence is retained and incomplete pairings are not probed', as
 });
 
 test('Messages lists this computer and pages through a local agent exchange once per message', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-local-history-'));
+  const root = tempFolder('nexus-local-history-');
   const self = await selfName(root);
   const read = async (path: string) => (await handleApi(root, 'GET', new URL('http://localhost' + path), {}, { run: async () => null })).json;
   const query = await sendMessage(root, {
@@ -72,7 +70,7 @@ test('Messages lists this computer and pages through a local agent exchange once
 });
 
 test('a silent list probe aborts within its caller deadline', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'nexus-list-deadline-'));
+  const root = tempFolder('nexus-list-deadline-');
   await addPeer(root, { name: 'silent', url: 'http://100.64.0.9:8770', outbound: 'x'.repeat(24), own: true });
   const { callPeerTools } = await import('../../peer-tools.mjs');
   const started = performance.now();
