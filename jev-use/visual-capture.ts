@@ -1,17 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rmdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { playwrightCli as cli, playwrightFolder, sessionsFolder } from './browser-support.js';
-import { promisify } from 'node:util';
+import { alone, command, openSession } from './playwright-client.js';
 import {traceMeta} from './trace-context.js';
 import { Driver } from './typescript/run.js';
 import { driverArgs, driverExecutable } from './cua-driver.js';
 import { selectWindow } from './window-selection.js';
 import { withDesktopLock } from './desktop-lock.js';
 
-const execute=promisify(execFile);
 const MAX=16*1024*1024;
 export function screenshotBytes(result:any):Buffer {
   if(result?.isError)throw new Error('Window capture failed');
@@ -44,24 +41,19 @@ export async function captureDesktop(root:string,args:Record<string,any>){
 export async function captureBrowser(root:string,args:Record<string,any>){
   const browser=args.browser??'chrome';
   if(!['chrome','edge'].includes(browser)||typeof args.session!=='string'||!/^[a-zA-Z0-9_-]{1,40}$/.test(args.session))throw new Error('Invalid existing browser session');
-  const session='jev-'+browser+'-'+args.session, lock=join(sessionsFolder,session+'.lock');
-  await mkdir(sessionsFolder,{recursive:true});
-  try{await mkdir(lock);}catch(e){if((e as NodeJS.ErrnoException).code==='EEXIST')throw new Error('Browser session busy');throw e;}
-  let dir:string|undefined;
-  try{
-    dir=await mkdtemp(join(tmpdir(),'nexus-capture-'));
-    const call=async(...cmd:string[])=>{
-      const {stdout}=await execute(process.execPath,[cli,'-s='+session,...cmd,'--json'],{cwd:playwrightFolder(),timeout:15000,maxBuffer:2*1024*1024,windowsHide:true});
-      const result=JSON.parse(stdout);
-      if(result.isError)throw new Error('Browser screenshot command failed');
-      return result;
-    };
-    const list=await call('list');
-    if(!list.browsers?.some((b:any)=>b.name===session&&b.status==='open'))throw new Error('Browser session not open');
-    const path=join(dir,'capture.png');
-    await call('screenshot','--filename='+path,'--type=png');
-    const info=await stat(path);
-    if(!info.isFile()||info.size<1||info.size>MAX)throw new Error('Browser screenshot exceeds bounds');
-    return await readFile(path);
-  }finally{try{if(dir)await rm(dir,{recursive:true,force:true});}finally{await rmdir(lock);}}
+  const session='jev-'+browser+'-'+args.session;
+  const shot=await alone(session,async()=>{
+    const entry=await openSession(session);
+    if(!entry)throw new Error('Browser session not open');
+    const dir=await mkdtemp(join(tmpdir(),'nexus-capture-'));
+    try{
+      const path=join(dir,'capture.png');
+      await command(entry,['screenshot','--filename='+path,'--type=png'],15_000);
+      const info=await stat(path);
+      if(!info.isFile()||info.size<1||info.size>MAX)throw new Error('Browser screenshot exceeds bounds');
+      return await readFile(path);
+    }finally{await rm(dir,{recursive:true,force:true});}
+  });
+  if(!shot)throw new Error('Browser session busy');
+  return shot.value;
 }

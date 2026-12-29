@@ -47,3 +47,12 @@ test('a service runs again when its next work is due, not before', async () => {
     assert.ok(ran && ran < due + 400, `due at ${due} ms, ran at ${ran} ms`);
   } finally { stop(); }
 });
+
+test('no screen has an endless animation: it would keep the graphics card drawing', async () => {
+  const { readdir, readFile } = await import('node:fs/promises');
+  const folder = new URL('../../monitor-ui/', import.meta.url);
+  for (const name of await readdir(folder, { recursive: true })) {
+    if (!/\.(css|tsx?)$/.test(name) || /^dist|^\./.test(name)) continue;
+    assert.doesNotMatch(await readFile(new URL(name.replaceAll('\\', '/'), folder), 'utf8'), /animation[^;}]*\binfinite\b|--animate[^;}]*\binfinite\b|animate-(spin|pulse|ping|bounce)/, name);
+  }
+});

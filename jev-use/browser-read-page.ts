@@ -1,11 +1,6 @@
 import { createHash } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { mkdir, rmdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { playwrightCli as cli, playwrightFolder, sessionsFolder } from './browser-support.js';
-import { promisify } from 'node:util';
+import { alone, command, openSession } from './playwright-client.js';
 
-const execute = promisify(execFile);
 const validSession = /^[a-zA-Z0-9_-]{1,40}$/;
 const formats = ['markdown', 'text', 'html', 'links', 'metadata'] as const;
 
@@ -149,27 +144,12 @@ export async function browserReadPage(input: BrowserReadInput): Promise<string> 
   if (!Number.isSafeInteger(offsetChars) || offsetChars < 0) throw new Error('Invalid offset_chars');
   if (expectedSha256 !== undefined && !/^[0-9a-f]{64}$/.test(expectedSha256)) throw new Error('Invalid expected_sha256');
   const session = 'jev-' + choice + '-' + input.session;
-  const lock = join(sessionsFolder, session + '.lock');
-  await mkdir(sessionsFolder, { recursive: true });
-  try { await mkdir(lock); }
-  catch (e: any) {
-    if (e.code === 'EEXIST') return JSON.stringify({ status: 'blocked', reason: 'session_busy', session });
-    throw e;
-  }
-  const call = async (command: string, argument?: string) => {
-    const { stdout } = await execute(process.execPath, [cli, '-s=' + session, command, ...(argument ? [argument] : []), '--json'], {
-      cwd: playwrightFolder(), timeout: 20_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true,
-    });
-    const data = JSON.parse(stdout);
-    if (data.isError) throw new Error('Browser read failed');
-    return data;
-  };
-  try {
-    const browsers = (await call('list')).browsers ?? [];
-    if (!browsers.some((b: any) => b.name === session && b.status === 'open')) {
-      return JSON.stringify({ status: 'blocked', reason: 'session_not_open', session, next: "Open it first with browse_website, backend='playwright' and this session name; a cdp session cannot be read here. For a public page use read_web_page." });
+  const read = await alone(session, async () => {
+    const entry = await openSession(session);
+    if (!entry) {
+      return JSON.stringify({ status: 'blocked', reason: 'session_not_open', session, next: "Open it first with playwright and this session name; a cdp session cannot be read here. For a public page use read_web_page." });
     }
-    const result = await call('eval', EXTRACT_PAGE);
+    const result = await command(entry, ['eval', EXTRACT_PAGE]);
     if (typeof result.result !== 'string') throw new Error('Invalid browser extract response');
     const page = JSON.parse(result.result);
     const content = format === 'metadata' ? '' : format === 'links' ? JSON.stringify(page.links) : String(page[format] ?? '');
@@ -187,7 +167,6 @@ export async function browserReadPage(input: BrowserReadInput): Promise<string> 
       warnings: content.length || format === 'metadata' ? [] : ['empty_content'],
       links_count: Array.isArray(page.links) ? page.links.length : 0,
     });
-  } finally {
-    await rmdir(lock);
-  }
+  });
+  return read?.value ?? JSON.stringify({ status: 'blocked', reason: 'session_busy', session });
 }

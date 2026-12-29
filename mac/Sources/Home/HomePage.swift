@@ -1,4 +1,4 @@
-// Home: the bench with agents, this Mac and the other devices, then what needs the owner and what happened.
+// Home: the agents and the computers, then what needs the owner and what happened.
 // Native form of monitor-ui/home.tsx.
 import SwiftUI
 
@@ -10,20 +10,20 @@ func clientName(_ client: String) -> String {
 }
 
 /// An app whose agents use Nexus on this Mac.
-struct BenchAgent: Identifiable {
+struct HomeAgent: Identifiable {
     var name: String, query = "", calls = 0, last: Milliseconds = 0, busy = false
     var id: String { name }
-    static func all(_ runs: [Run], _ runtime: RuntimeReport?, _ now: Milliseconds) -> [BenchAgent] {
-        var found: [String: BenchAgent] = [:]
+    static func all(_ runs: [Run], _ runtime: RuntimeReport?, _ now: Milliseconds) -> [HomeAgent] {
+        var found: [String: HomeAgent] = [:]
         for run in runs where run.computer == nil && run.client != "shared-harness-cli" {
             let name = clientName(run.client ?? "")
-            var agent = found[name] ?? BenchAgent(name: name, query: run.client ?? "")
+            var agent = found[name] ?? HomeAgent(name: name, query: run.client ?? "")
             agent.calls += 1
             agent.last = max(agent.last, run.started)
             if run.recent(now) { agent.busy = true }
             found[name] = agent
         }
-        let idle = (runtime?.agents ?? []).filter { $0.registered && found[$0.name] == nil }.map { BenchAgent(name: $0.name) }
+        let idle = (runtime?.agents ?? []).filter { $0.registered && found[$0.name] == nil }.map { HomeAgent(name: $0.name) }
         return Array((found.values.sorted { $0.last > $1.last } + idle).prefix(5))
     }
 }
@@ -38,7 +38,7 @@ struct HomePage: View {
     @Local private var selected = ""
 
     var body: some View {
-        // Often enough for "Just now" and for a wire that calls pass through. The choice is read here: a change of it inside the
+        // Often enough for "Just now" and for an agent that is working. The choice is read here: a change of it inside the
         // timeline alone would only show at the next tick.
         let selected = selected
         TimelineView(.periodic(from: .now, by: 10)) { page($0.date.timeIntervalSince1970 * 1000, selected) }
@@ -51,18 +51,18 @@ struct HomePage: View {
         return ListDetail(detailWidth: 320, showsDetail: node != nil) {
             GeometryReader { room in
                 ScrollView {
-                    VStack(spacing: 0) {
-                        ScrollView(.horizontal) {
-                            Bench(name: net.value?.own.name ?? peers.value?.own?.name ?? "This computer", agents: BenchAgent.all(calls, runtime.value, now), nodes: nodes, runs: calls, now: now,
-                                  trouble: runtime.value?.checks.contains(where: \.unhealthy) == true, selected: $selected, width: max(900, room.size.width))
-                        }.scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                        let main = HomeList(title: "Lately", items: lately, now: now, all: true, empty: runs.value == nil && runs.error == nil ? "Loading…" : runs.value == nil ? runs.error ?? "" : "No calls yet")
-                        Group {
-                            if needed.isEmpty { main }
-                            else if room.size.width > 760 { HStack(alignment: .top, spacing: 16) { HomeList(title: "Needs you", items: needed, now: now); main } }
-                            else { VStack(spacing: 16) { HomeList(title: "Needs you", items: needed, now: now); main } }
-                        }.padding(16)
-                    }
+                    let wide = room.size.width > 760, columns = wide ? AnyLayout(HStackLayout(alignment: .top, spacing: 16)) : AnyLayout(VStackLayout(spacing: 16))
+                    let agents = HomeAgent.all(calls, runtime.value, now), trouble = runtime.value?.checks.contains(where: \.unhealthy) == true
+                    columns {
+                        VStack(spacing: 16) {
+                            if !needed.isEmpty { HomeList(title: "Needs you", items: needed, now: now) }
+                            HomeAgents(agents: agents, runs: calls, now: now)
+                        }
+                        VStack(spacing: 16) {
+                            HomeComputers(name: net.value?.own.name ?? peers.value?.own?.name ?? "This computer", nodes: nodes, runs: calls, now: now, trouble: trouble, selected: $selected)
+                            HomeList(title: "Lately", items: lately, now: now, all: true, empty: runs.value == nil && runs.error == nil ? "Loading…" : runs.value == nil ? runs.error ?? "" : "No calls yet")
+                        }
+                    }.padding(16)
                 }
             }
         } detail: { if let node { DeviceInspector(node: node, runs: calls, now: now) { self.selected = "" }.id(node.id) } }

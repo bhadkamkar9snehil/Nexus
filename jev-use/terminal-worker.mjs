@@ -2,13 +2,12 @@
 // Adapted from Desktop Commander's session buffering, paginated output and tree-kill design.
 // A session survives the initiating MCP adapter and is discoverable by other Nexus agents.
 import { spawn, execFile } from 'node:child_process';
-import { existsSync, appendFileSync, readFileSync, renameSync, writeFileSync, rmSync, mkdirSync, statSync } from 'node:fs';
+import { existsSync, watch, appendFileSync, readFileSync, renameSync, writeFileSync, rmSync, mkdirSync, statSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
 import {ledgerPath} from './task-state.mjs';
-import {periodic} from '../coordination-lock.mjs';
 
 const folder = process.argv[2];
 if (!folder) process.exit(2);
@@ -73,8 +72,8 @@ function appendOutput(text) {
   save();
 }
 // Heartbeat: readers treat a live-looking session with a stale heartbeat as a lost worker.
-let pulse, stopPoll;
-const beat = () => { try { writeFileSync(join(folder, 'heartbeat'), String(Date.now())); } catch { /* next beat */ } };
+let pulse, stopPoll, wake = async () => {}, beats = 0;
+const beat = () => { if (++beats % 5 === 0) void wake(); try { writeFileSync(join(folder, 'heartbeat'), String(Date.now())); } catch { /* next beat */ } };
 function recordRun() {
   try {
     let run = { kind: 'command', language: state.shell };
@@ -150,9 +149,9 @@ try {
     if (state.status !== 'running') return;
     state.timed_out = true;
     state.error = 'Stopped after the ' + launch.timeout_ms / 1000 + ' s limit';
-    writeFileSync(join(folder, 'stop'), '');
+    writeFileSync(join(folder, 'stop'), ''); void wake();
   }, launch.timeout_ms).unref();
-  stopPoll = periodic(async () => {
+  const look = async () => {
     if (state.status !== 'running') return;
     const stopFile = join(folder, 'stop');
     if (existsSync(stopFile) && !stopping) {
@@ -174,9 +173,20 @@ try {
         const input = readFileSync(file, 'utf8');
         if (child.stdin.writable && !child.stdin.destroyed) child.stdin.write(input);
         rmSync(file, { force: true });
-      } catch { /* retry unreadable in-flight input on next poll */ }
+      } catch { /* unreadable while it is being written: the next look reads it */ }
     }
-  }, 100, fail, 100);
+  };
+  // Input and a stop request arrive as files in the inbox. The system tells when one is there; every fifth heartbeat looks as well, for a missed notice.
+  let looking = false, again = false;
+  wake = async () => {
+    if (looking) { again = true; return; }
+    looking = true;
+    try { do { again = false; await look(); } while (again); } catch (error) { fail(error); } finally { looking = false; }
+  };
+  let watcher;
+  try { watcher = watch(inbox, wake).on('error', () => watcher.close()); watcher.unref(); } catch { /* the slow look alone */ }
+  stopPoll = () => watcher?.close();
+  void wake();
   const finish = (code, signal) => {
     if (state.ended_at) return;
     stopPoll();

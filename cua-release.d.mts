@@ -1,0 +1,10 @@
+export type CuaFile = { url: string; sha256: string };
+export type CuaRelease = { version: string; 'win-x64': CuaFile; 'darwin-arm64': CuaFile };
+export const SERVICE: Record<string, string[]>;
+export const AGENT: Record<string, string[]>;
+export function missing(tools: { name: string; inputSchema?: any }[], expected: Record<string, string[]>): string | undefined;
+export function newer(a: string, b: string): boolean;
+export function newestCua(releases: any[]): CuaRelease | undefined;
+export function latestCua(): Promise<CuaRelease>;
+export function toolsOf(exe: string, args: string[]): Promise<{ name: string; inputSchema?: any }[]>;
+export function refreshCua(root: string, options?: { latest?: () => Promise<any>; restart?: (root: string) => Promise<unknown> }): Promise<any>;

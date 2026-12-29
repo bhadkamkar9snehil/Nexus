@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import {promisify} from 'node:util';
 import {periodic} from './coordination-lock.mjs';
 import {installedOnMac} from './data-folder.mjs';
+import {refreshCua} from './cua-release.mjs';
 const exec=promisify(execFile);
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +20,12 @@ export async function checkForUpdate(root) {
 export function byClock(run, { firstMs, everyMs, now = Date.now }) {
   let next = now() + firstMs;
   return () => { if (now() < next) return; next = now() + everyMs; return run(); };
+}
+/** Keeps the driver of an installed Nexus on the newest Cua release, without waiting for a Nexus release. */
+export function startCuaRefresh(root,{log=()=>{},firstMs=60_000,everyMs=3_600_000}={}) {
+  if(process.platform!=='win32'||!updatable(root))return ()=>{};
+  const refresh=async()=>{const done=await refreshCua(root);if(done)log(`Cua Driver ${done.from} -> ${done.to}`)};
+  return periodic(byClock(refresh,{firstMs,everyMs}),Math.min(firstMs,everyMs),e=>log('Cua Driver check failed: '+e.message));
 }
 // Source checkouts are updated through Git, never the installer.
 export function startAutoUpdate(root, { log = () => {}, firstMs = 60_000, everyMs = 600_000 } = {}) {

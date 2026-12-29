@@ -20,7 +20,8 @@ export async function reconcileSession(dir){
  await saveJSON(join(dir,'state.json'),lost,0).catch(()=>{});
  return lost;
 }
-export const stopSession=dir=>writeFile(join(dir,'stop'),'',{flag:'w'});
+// The second file wakes the worker, which sleeps until something arrives in its inbox.
+export const stopSession=async dir=>{await writeFile(join(dir,'stop'),'',{flag:'w'});await writeFile(join(dir,'inbox','wake'),'').catch(()=>{});};
 export const validTaskId=id=>typeof id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
 export async function taskMeta(id){
  if(!validTaskId(id))throw Error('Task not found');

@@ -1,8 +1,18 @@
 # Checks and tests the Cua Driver that Nexus bundles. Dot-source it.
 . (Join-Path $PSScriptRoot 'Runtimes.ps1')
+# The newest driver release. It is looked up once; the programs started from here use the same one through NEXUS_CUA_RELEASE.
+function Get-CuaRelease([string]$Root) {
+    if (!$env:NEXUS_CUA_RELEASE) {
+        $found = [string](& node (Join-Path $Root 'cua-release.mjs'))
+        if ($LASTEXITCODE -ne 0 -or !$found) { throw 'The newest Cua Driver release could not be read from GitHub.' }
+        $env:NEXUS_CUA_RELEASE = $found
+    }
+    $release = $env:NEXUS_CUA_RELEASE | ConvertFrom-Json
+    return [pscustomobject]@{ name = 'cua'; version = [string]$release.version; url = [string]$release.'win-x64'.url; sha256 = [string]$release.'win-x64'.sha256 }
+}
 # The folder with cua-driver.exe, after checking the publisher's signature as well as the checksum.
 function Install-CuaDriver([string]$Root) {
-    $dir = Install-Runtime (Get-Runtime $Root 'cua') 'cua-driver.exe'
+    $dir = Install-Runtime (Get-CuaRelease $Root) 'cua-driver.exe'
     foreach ($name in 'cua-driver.exe', 'cua-driver-uia.exe') {
         $signature = Get-AuthenticodeSignature -LiteralPath (Join-Path $dir $name)
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notlike 'CN="Cua AI, Inc."*') { throw "$name is not signed by Cua AI, Inc." }

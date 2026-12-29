@@ -1,4 +1,5 @@
-// Keeps everything Nexus ships on its newest stable release: npm packages, Node, ripgrep, UFFS, the Cua driver and WebView2.
+// Keeps everything Nexus ships on its newest stable release: npm packages, Node, ripgrep, UFFS and WebView2.
+// The Cua driver is not listed here: cua-release.mjs always takes the newest one.
 // A release counts once it is a day old, which leaves time for a bad or hijacked one to be withdrawn.
 //   node tools/dependencies.mjs check                 table of installed and newest versions
 //   node tools/dependencies.mjs update                write the newest versions, lock file and checksums
@@ -57,8 +58,6 @@ const RUNTIMES = {
   },
   ripgrep: github('BurntSushi/ripgrep', /^(.+)$/, { 'win-x64': v => `ripgrep-${v}-x86_64-pc-windows-msvc.zip`, 'darwin-arm64': v => `ripgrep-${v}-aarch64-apple-darwin.tar.gz` }),
   uffs: github('skyllc-ai/UltraFastFileSearch', /^v(.+)$/, { 'win-x64': () => 'uffs-windows-x64-full.zip' }),
-  // Cua marks every driver release as a pre-release, so stable means a plain numbered tag.
-  cua: github('trycua/cua', /^cua-driver-rs-v(.+)$/, { 'win-x64': v => `cua-driver-rs-${v}-windows-x86_64-cli.zip`, 'darwin-arm64': v => `cua-driver-rs-${v}-darwin-arm64-cli.tar.gz` }),
 };
 
 const readState = () => ({ package: JSON.parse(readFileSync(files.package, 'utf8')), runtimes: JSON.parse(readFileSync(files.runtimes, 'utf8')), desktop: readFileSync(files.desktop, 'utf8') });

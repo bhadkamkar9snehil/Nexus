@@ -102,7 +102,7 @@ Map: monitor-ui/upstream/button.tsx
 
 ## Two interfaces, one product
 
-Windows shows the React pages in `monitor-ui`. The Mac app is native SwiftUI in `mac/Sources` and has no web view. Both have the same six tabs, the same features and words, and send the same requests to the local service. The content rules below (six tabs, the bench, show first, one pattern for each job, messages) hold for both; the sizes, tokens, fonts and class names belong to the React pages. On the Mac, macOS decides those: system font, standard controls, `Table`, sheets and the toolbar, and `Panel`, `More`, `StateLabel`, `Facts` and `ScrollPage` in `mac/Sources/Core/Components.swift` for the few things it does not have. A feature that changes on one side changes on the other in the same commit.
+Windows shows the React pages in `monitor-ui`. The Mac app is native SwiftUI in `mac/Sources` and has no web view. Both have the same six tabs, the same features and words, and send the same requests to the local service. The content rules below (six tabs, Home, show first, one pattern for each job, messages) hold for both; the sizes, tokens, fonts and class names belong to the React pages. On the Mac, macOS decides those: system font, standard controls, `Table`, sheets and the toolbar, and `Panel`, `More`, `StateLabel`, `Facts` and `ScrollPage` in `mac/Sources/Core/Components.swift` for the few things it does not have. A feature that changes on one side changes on the other in the same commit.
 
 ## Agent UI interaction rules
 
@@ -127,7 +127,7 @@ The layers follow Apple's Human Interface Guidelines (Color, Dark Mode, Sidebars
 
 There is no sidebar. One bar at the top holds the tabs: Home, Devices, Messages, Calls, Tools, Settings. Devices and Calls have views, chosen in the same bar on Windows and in a row below the toolbar on the Mac. `monitor-ui/routes.ts` lists the tabs and views and translates every earlier address, because the Mac menu, the Windows tray, notifications and saved links use them; `mac/Sources/Core/Router.swift` holds the same list.
 
-- **Home**: the bench. This computer, the other devices, the lines between them, and what needs the owner.
+- **Home**: the agents, the computers, what needs the owner, and what happened lately.
 - **Devices**: All, Sharing, Network, Access. Everything Tailscale offers for a device, and what paired computers may do here.
 - **Messages**: between the owner and agents, and among agents.
 - **Calls**: Calls, Commands, Review, Usage.
@@ -136,9 +136,11 @@ There is no sidebar. One bar at the top holds the tabs: Home, Devices, Messages,
 
 Nexus is a set of tools. Nothing in the window plans, assigns or supervises the work of agents. Add a tab only when it holds something nobody would look for in an existing one.
 
-## The bench
+## Home
 
-Home and an open device borrow from a test bench: each device is an instrument with a screen, joined by patch cables. The screen shows the calls recorded there. Everything on it comes from data the window already has; never read or poll only to animate the picture. A line moves only while calls pass. Corners are round; no cut corners, no coloured side bars.
+Plain rows in panels: Needs you and Agents on the left, Computers and Lately on the right. A row has an icon, a name, one line of words, the bars of the last hour and a state dot. No map, cables, textures or gradients.
+
+**Nothing moves by itself (owner direction 2026-12-29).** An endless animation makes the graphics card draw every frame: the earlier map with moving cables took 46% of a processor core while an agent worked. `idle.test.ts` refuses endless CSS animations. Measure a screen while agents work, not only when nothing happens.
 
 A device opens a panel at the right with its facts and only the actions it supports now. Actions that end something on the device ask first. Dropping a file on a device sends it.
 
@@ -167,7 +169,7 @@ Never draw a coloured bar down one side of anything: no card, message, row, quot
 
 ## Scale
 
-16px page title, 14px headings and message text, 13px controls, tables and forms, 12px notes, 11px only for labels on the bench. Controls are 30px high. Space comes in steps of 4px: 16px between panels, 14px inside them, 8px between controls. Corners are 8px on controls and 12px on panels. The page scrolls; a table scrolls inside its panel only to keep its header in view.
+16px page title, 14px headings and message text, 13px controls, tables and forms, 12px notes, 11px only for counts. Controls are 30px high. Space comes in steps of 4px: 16px between panels, 14px inside them, 8px between controls. Corners are 8px on controls and 12px on panels. The page scrolls; a table scrolls inside its panel only to keep its header in view.
 
 ## Messages
 

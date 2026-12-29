@@ -42,7 +42,7 @@ export const WORKFLOWS = {
   options: {
     file_lookup: 'Locate files or folders by name, path, size or metadata through find_files.',
     content_search: 'Find text inside a known local folder through search_files_by_meaning.',
-    browser_task: 'Interact with a website through browse_website.',
+    browser_task: 'Use or test a website through playwright, or give browse_website a goal.',
     desktop_task: 'Interact with an installed application through operate_app.',
     direct_api: 'Use an already known API, command or calculation without opening an application.',
   } as Record<string, string>,

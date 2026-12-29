@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { latestCua } from '../cua-release.mjs';
 
 const repository = join(import.meta.dirname, '..'), TARGET = 'darwin-arm64', windows = process.platform === 'win32';
 const [version] = process.argv.slice(2), option = name => { const at = process.argv.indexOf(name); return at < 0 ? undefined : process.argv[at + 1]; };
@@ -63,7 +64,7 @@ async function useMacPackages(modules, lock) {
   }
 }
 async function addRuntime(folder, stage) {
-  const runtimes = JSON.parse(readFileSync(join(stage, 'runtimes.json'), 'utf8'));
+  const runtimes = { ...JSON.parse(readFileSync(join(stage, 'runtimes.json'), 'utf8')), cua: await latestCua() };
   mkdirSync(folder);
   const unpack = async name => {
     const { url, sha256 } = runtimes[name][TARGET], place = join(work, name);

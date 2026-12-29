@@ -1,4 +1,5 @@
 import { playwrightBrowser } from '../playwright-browser.js';
+import { playwrightTool } from '../playwright-tool.js';
 import { browserReadPage } from '../browser-read-page.js';
 import { webScrape } from '../web-http.js';
 import type { ToolRegistry } from '../tool-registry.js';
@@ -20,6 +21,7 @@ export function registerBrowserTools(registry: ToolRegistry<ToolInvocation>) {
     offset_chars: args.offset_chars,
     expected_sha256: args.expected_sha256,
   }));
+  registry.bind('playwright', async ({ args }) => playwrightTool({ steps: args.steps, browser: args.browser, session: args.session, headed: args.headed }));
   registry.bind('browse_website', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
     let output: string;
     const url = new URL(required('url'));

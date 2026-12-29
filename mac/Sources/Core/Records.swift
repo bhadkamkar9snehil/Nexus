@@ -70,7 +70,7 @@ enum Feeds { // reads that several pages share
 /// How numbers, moments, tools and states read, the same on every page.
 enum Words {
     private static let tools: [String: String] = [
-        "browse_website": "Browser tasks", "operate_app": "App tasks", "find_files": "Find files & folders", "map_files": "Organize a file map", "search_files_by_meaning": "Search inside files with Jev",
+        "browse_website": "Browser tasks", "playwright": "Use a browser", "operate_app": "App tasks", "find_files": "Find files & folders", "map_files": "Organize a file map", "search_files_by_meaning": "Search inside files with Jev",
         "search_file_contents": "Local content search", "network_probe": "Network investigation", "file_index_status": "Search readiness", "suggest_workflow": "Select a workflow", "rank_results": "Rank search results",
         "diagnose_failure": "Classify a failure", "judge_result": "Verify an outcome", "start_process": "Start a process", "read_process_output": "Read process output", "interact_with_process": "Send process input",
         "list_sessions": "List terminal sessions", "force_terminate": "Terminate a session", "list_processes": "List processes", "kill_process": "Terminate a process", "read_file": "Read a text file",
@@ -81,7 +81,7 @@ enum Words {
     private static let groups: [(String, Set<String>)] = [
         ("Agents", ["pair_computers", "message_agents", "gitlab_webhooks", "poll_events", "list_devices", "peer_send", "peer_receive"]),
         ("Terminal", ["run_script", "list_runs", "run_long_task", "start_process", "read_process_output", "interact_with_process", "list_sessions", "force_terminate", "list_processes", "kill_process", "restart_application", "restart_status"]),
-        ("Browser", ["browse_website", "read_browser_tab", "read_web_page", "safari", "safari_read"]), ("Desktop", ["operate_app"]), ("Network", ["network_probe", "tailscale_network"]),
+        ("Browser", ["playwright", "browse_website", "read_browser_tab", "read_web_page", "safari", "safari_read"]), ("Desktop", ["operate_app"]), ("Network", ["network_probe", "tailscale_network"]),
         ("Search", ["find_files", "map_files", "search_files_by_meaning", "search_file_contents", "file_index_status", "start_search", "get_more_search_results", "stop_search", "list_searches", "list_directory", "get_file_info", "read_multiple_files",
                     "create_directory", "copy_file", "move_file", "read_file", "read_image", "read_document", "write_file", "append_file", "edit_file", "transfer_file", "upload_file"])]
 

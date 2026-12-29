@@ -7,6 +7,7 @@ $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'Use-BuildTools.ps1')
 . (Join-Path $PSScriptRoot 'Release-Mirror.ps1')
 . (Join-Path $PSScriptRoot 'Release-Dependencies.ps1')
+. (Join-Path $PSScriptRoot 'Cua-Driver.ps1')
 $api = $ciApi; $project = $env:CI_PROJECT_ID; $headers = @{ 'JOB-TOKEN' = $env:CI_JOB_TOKEN }
 $repo = 'bhadkamkar9snehil/Nexus'
 if (!$project -or !$env:CI_JOB_TOKEN -or !$env:CI_COMMIT_SHA -or $env:CI_COMMIT_BRANCH -ne $env:CI_DEFAULT_BRANCH) {
@@ -44,13 +45,22 @@ $reportFile = Join-Path $env:TEMP ('nexus-dependencies-' + [guid]::NewGuid() + '
 Invoke-Dependencies update --test "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File Test-Dependencies.ps1" --report $reportFile
 $report = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json
 $held = @(Get-HeldLines $report)
-$subjects = @(Get-ReleaseSubjects $subjects $report $dependenciesOnly)
+# Releases up to 3.3.0 name their driver in runtimes.json and take a newer one through the report above.
+$cua = if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'cua-release.mjs')) { (Get-CuaRelease $PSScriptRoot).version } else { '' }
+$cuaSubject = if ($cua) { Get-CuaSubject ([string]$previous.description) $cua } else { '' }
+$subjects = @(Get-ReleaseSubjects $subjects $report $dependenciesOnly $cuaSubject)
 if (!$subjects.Count) {
     if ($held) { throw "Nothing to release. These newer versions were held back and are tried again next time:`n$($held -join "`n")" }
     Write-Host 'Nothing to release: no waiting changes, and every dependency is on its newest version.'
     exit 0
 }
 . (Join-Path $PSScriptRoot 'Use-CITools.ps1') # Node and ripgrep may have changed
+if ($cua) {
+    # A release without new dependency versions starts from a checkout without libraries.
+    . (Join-Path $PSScriptRoot 'Node-Modules.ps1')
+    Restore-NodeModules (Join-Path $PSScriptRoot 'jev-use')
+    ./Test-Cua.ps1 -Root $PSScriptRoot -Required
+}
 $build = New-DependencyCommit $source $PSScriptRoot
 $version = Get-NextVersion $last $subjects
 $tag = "v$version"
@@ -61,7 +71,7 @@ $installers = "Nexus-Harness-Setup-$version-windows-x64.exe", "Nexus-Harness-Set
 $base = "$packages/$version"
 $dist = Join-Path $PSScriptRoot 'dist'
 Send-ReleaseFiles $dist ($installers + 'dependencies.zip') $base
-$description = Get-ReleaseDescription $subjects $held $dist $installers
+$description = Get-ReleaseDescription $subjects $held $dist $installers $cua
 $body = @{
     tag_name = $tag; ref = $source; name = "Nexus Harness $version"
     description = $description

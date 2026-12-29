@@ -19,6 +19,7 @@ export const SEARCH_HINTS: Record<string, string> = {
   network_probe: 'port firewall dns ping tls traceroute connectivity',
   read_web_page: 'fetch scrape url website markdown',
   browse_website: 'browser click fill form chrome edge automate',
+  playwright: 'browser open page click fill type form test website localhost snapshot screenshot console network chrome edge automate',
   operate_app: 'desktop window click type gui automate native app',
   visual_capture: 'screenshot window screen capture',
   list_processes: 'task manager cpu memory running programs',

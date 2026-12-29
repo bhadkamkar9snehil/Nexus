@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -20,6 +21,9 @@ if (process.argv.includes('--check')) {
   await import(pathToFileURL(join(modules, 'tsx/dist/loader.mjs')).href);
   const cli = spawnSync(process.execPath, [join(modules, '@playwright/cli/playwright-cli.js'), '--version'], { encoding: 'utf8', windowsHide: true });
   if (cli.status !== 0) throw new Error('The packed browser client does not start: ' + cli.stderr);
+  // The parts of it that playwright-client.ts talks through.
+  const parts = createRequire(join(modules, '@playwright/cli/package.json')), folder = join(parts.resolve('playwright-core/package.json'), '../lib/tools/cli-client');
+  if (typeof parts(join(folder, 'registry.js')).Registry?.load !== 'function' || typeof parts(join(folder, 'program.js')).parseArgs !== 'function' || !parts(join(folder, 'help.json')).commands?.goto) throw new Error('Playwright changed its client; review playwright-client.ts.');
   const names = JSON.parse(readFileSync(join(modules, '.packed/exports.json'), 'utf8'));
   for (const [name, expected] of Object.entries(names)) checkExports(name, await import(name), expected);
   console.log(`Packed libraries work: ${Object.keys(names).length} entry points, sharp, tsx and the browser client.`);

@@ -18,10 +18,22 @@ Use the tool schema exposed by the active Nexus connection for arguments and lim
 
 ## Browser and desktop
 
+Choose by what the task needs; both can be used in one task.
+
+| Need | Playwright (`playwright`) | Cua (`desktop`) |
+| --- | --- | --- |
+| Web page in a browser of your own, hidden, several at once | yes | isolated profile |
+| Page in the browser the user is signed in to | no | yes |
+| Native program, file dialog, system window | no | yes |
+| Console, network, page code, uploads, tracing | yes | no |
+| Screenshot | page, full page or one element | any app window |
+| Remote desktop or another picture-only screen | no | by coordinates |
+
+- `playwright` drives its own Chrome or Edge without a model in between. Send known steps together, such as `[["goto",url],["fill","#name","Ada"],["click","text=Save"],["find","Saved"]]`. Take refs from `snapshot`, prefer `find` or `snapshot` with a target on large pages, and use `run-code` for loops and conditions. Give a `session` name when sign-ins must be kept. If a step fails, the steps before it have run: look at the page before repeating them. `close` when finished.
 - `read_web_page` reads public HTTP(S) content within tool limits and blocks private destinations. `read_browser_tab` reads an existing named session without navigating. For related browser actions reuse a named Playwright session. Supply form values under exact accessible labels. CDP workflows requiring generated text can use the optional helper documented by the installation.
 - `safari` and `safari_read` drive Safari on a Mac in its own automation window, without the user's tabs or sign-ins. `open` a URL, `safari_read` the page for node ids, then send all known steps in one `interact`. If the answer says Safari control is turned off, give the user the setting it names; do not change it. End with `quit`.
 - `operate_app` needs the exact app/window and a verifiable goal. Packaged apps can use `launch_aumid`; on a Mac give a bundle id there, and `save` to save the document at the end. If macOS does not allow control of that app yet, tell the person; do not try another route. Reuse existing drivers and browser sessions. Respect `session_busy` and desktop locks, and serialize legacy CDP operations. Check the owner before any lock recovery.
-- `desktop` is the fastest route when you decide the actions yourself. Call `apps({})`, then `apps({"select": PID})`.
+- `desktop`: call `apps({})`, then `apps({"select": PID})`.
   - Pages: `browser({})` returns text and controls without a screenshot. Put known steps in one `steps` call. Ask for `image` only for a visual question.
   - Native windows: `computer({})` returns a screenshot, numbered controls and a `view`. Send up to 12 `actions` with that `view` and end with `expect` to verify. An old `view` is refused, so use the newest one. `"format":"jpeg"` makes screenshots smaller.
   - "Sent" means the outcome is unconfirmed. Check the returned view before repeating an action, and never repeat a one-time action blindly.

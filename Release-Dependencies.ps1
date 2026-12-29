@@ -43,12 +43,18 @@ function New-DependencyCommit([string]$Ref, [string]$Folder, [switch]$Flat) {
     if ($tree -eq ([string](Invoke-ReleaseGit rev-parse "$commit^{tree}")).Trim()) { return $commit }
     return ([string](Invoke-ReleaseGit -c user.name=Nexus -c user.email=nexus@users.noreply.github.com commit-tree $tree -p $commit -m 'Use the newest dependency versions')).Trim()
 }
+# Empty when the last release already names this driver.
+function Get-CuaSubject([string]$LastDescription, [string]$Version) {
+    if ($LastDescription -match ('Cua Driver ' + [regex]::Escape($Version) + '(?![\d.]*\d)')) { return '' }
+    return "Updated Cua Driver to $Version"
+}
 # What to release: waiting changes together with newer dependencies, or only the latter for the weekly job.
-function Get-ReleaseSubjects([string[]]$Subjects, $Report, [bool]$DependenciesOnly) {
+function Get-ReleaseSubjects([string[]]$Subjects, $Report, [bool]$DependenciesOnly, [string]$Cua) {
     $updated = @($Report.updated | Where-Object { $_ })
     $lines = @()
     if (!$DependenciesOnly) { $lines += @($Subjects | Where-Object { $_ }) }
     if ($updated.Count) { $lines += 'Updated ' + (@($updated | ForEach-Object { "$($_.name) to $($_.to)" }) -join ', ') }
+    if ($Cua) { $lines += $Cua }
     return $lines
 }
 # One line per package that stays on its older version because the newer one breaks a check.
@@ -80,11 +86,12 @@ function Send-ReleaseFiles([string]$Folder, [string[]]$Names, [string]$PackageBa
     foreach ($process in $uploads) { $process.WaitForExit() }
     if (@($uploads | Where-Object { $_.ExitCode -ne 0 }).Count) { throw 'GitLab package upload failed.' }
 }
-function Get-ReleaseDescription([string[]]$Subjects, [string[]]$Held, [string]$Folder, [string[]]$Installers) {
+function Get-ReleaseDescription([string[]]$Subjects, [string[]]$Held, [string]$Folder, [string[]]$Installers, [string]$Cua) {
     $notes = ($Subjects | ForEach-Object { "- $_" }) -join [Environment]::NewLine
     if (-not [string]::IsNullOrWhiteSpace($env:NEXUS_RELEASE_NOTES)) { $notes = $env:NEXUS_RELEASE_NOTES.Trim() }
     $sums = $Installers | ForEach-Object { "- $($_): SHA256 " + (Get-FileHash -LiteralPath (Join-Path $Folder $_) -Algorithm SHA256).Hash.ToLowerInvariant() }
     $sections = @("## What's new", $notes)
     if ($Held) { $sections += @('', '## Held back', ($Held -join [Environment]::NewLine)) }
+    if ($Cua) { $sections += @('', '## Included', "- Cua Driver $Cua") }
     return ($sections + @('', '## Checksums', ($sums -join [Environment]::NewLine))) -join [Environment]::NewLine
 }

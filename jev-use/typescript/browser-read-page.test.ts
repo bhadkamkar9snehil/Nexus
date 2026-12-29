@@ -49,6 +49,6 @@ test('browser read does not create or navigate to a missing session', async () =
   const result = JSON.parse(await browserReadPage({ session: 'missing_fixture_session_00991' }));
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'session_not_open');
-  assert.match(result.next, /backend='playwright'/);
+  assert.match(result.next, /with playwright/);
   assert.equal(result.session, 'jev-chrome-missing_fixture_session_00991');
 });

@@ -1,4 +1,4 @@
-# The programs Nexus ships beside its own code (Node, ripgrep, UFFS, the Cua driver). runtimes.json names the version, address and
+# The programs Nexus ships beside its own code (Node, ripgrep, UFFS). The Cua driver is always the newest: see Cua-Driver.ps1. runtimes.json names the version, address and
 # checksum of each; tools/dependencies.mjs keeps it on the newest releases. Dot-source it.
 function Get-Runtime([string]$Root, [string]$Name) {
     $entry = (Get-Content -LiteralPath (Join-Path $Root 'runtimes.json') -Raw | ConvertFrom-Json).$Name

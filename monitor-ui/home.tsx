@@ -2,7 +2,7 @@ import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {Bot,ChevronRight,KeyRound,Laptop,MessagesSquare,Monitor,TriangleAlert,UserPlus,type LucideIcon} from 'lucide-react';
 import {usePoll,type Summary} from './mail';
 import {many,toolName,words,type Run,type Runtime} from './data';
-import {computerOf,daysLeft,deviceIcon,failed,isNode,sendFile,stateOf,traceOf,useNetwork,type Network,type Node} from './network';
+import {computerOf,daysLeft,deviceIcon,failed,isNode,sendFile,stateOf,traceOf,useNetwork,type Network,type Node,type Trace as Bars} from './network';
 import {Inspector} from './inspector';
 import {Panel} from './upstream/viz';
 import {Trace} from './trace';
@@ -20,47 +20,36 @@ export function useNow(runs:Run[]){
  return now;
 }
 
-// ---- The map: agents on this computer, this computer, and the other devices. The wires carry the recorded calls. -------------
-const AGENTS=5,DEVICES=8,HEIGHT=440,left=105,self=370;
-/** Two columns of four; with few devices one column is enough. */
-const place=(i:number,count:number):[number,number]=>count<=4?[800,HEIGHT/2+(i-(count-1)/2)*104]:i<4?[668,64+i*104]:[888,HEIGHT/2+(i-4-(count-5)/2)*104];
-const row=(i:number,count:number)=>HEIGHT/2+(i-(count-1)/2)*80;
-type Agent={name:string;query:string;rows:Run[];busy:boolean;connected:boolean};
+// ---- The agents on this computer, and the computers. The bars are the recorded calls of the last hour. ----------------------
+const AGENTS=5,DEVICES=8;
+type Agent={name:string;query:string;rows:Run[];busy:boolean};
 function agentsOf(runs:Run[],runtime:Runtime|null,now:number):Agent[]{
  const found=new Map<string,Run[]>();
  for(const r of runs)if(!computerOf(r)&&r.client!=='shared-harness-cli'){const name=clientName(r.client),rows=found.get(name);if(rows)rows.push(r);else found.set(name,[r]);}
- const used=[...found].map(([name,rows])=>({name,query:rows[0].client??'',rows,busy:rows.some(r=>recent(r,now)),connected:true})).sort((a,b)=>Math.max(...b.rows.map(r=>r.started))-Math.max(...a.rows.map(r=>r.started)));
- const idle=(runtime?.agents??[]).filter(a=>a.registered&&!found.has(a.name)).map(a=>({name:a.name,query:'',rows:[],busy:false,connected:true}));
+ const used=[...found].map(([name,rows])=>({name,query:rows[0].client??'',rows,busy:rows.some(r=>recent(r,now))})).sort((a,b)=>Math.max(...b.rows.map(r=>r.started))-Math.max(...a.rows.map(r=>r.started)));
+ const idle=(runtime?.agents??[]).filter(a=>a.registered&&!found.has(a.name)).map(a=>({name:a.name,query:'',rows:[],busy:false}));
  return [...used,...idle].slice(0,AGENTS);
 }
-/** A wire with square, rounded bends, in the map's own units. It stretches with the map, so nothing is measured. */
-function wire(x1:number,y1:number,bend:number,x2:number,y2:number){
- if(Math.abs(y2-y1)<2)return `M${x1} ${y1}H${x2}`;
- const r=Math.min(12,Math.abs(y2-y1)/2),q=y2>y1?1:-1;
- return `M${x1} ${y1}H${bend-r}Q${bend} ${y1} ${bend} ${y1+q*r}V${y2-q*r}Q${bend} ${y2} ${bend+r} ${y2}H${x2}`;
+const Line=({icon:Icon,title,text,trace,state}:{icon:LucideIcon;title:string;text:string;trace?:Bars;state:'on'|'warn'|'off'})=><>
+ <Icon/><span className="home-row-text"><strong>{title}</strong><small>{text}</small></span>{!!trace?.count&&<Trace trace={trace} step={3} height={22}/>}<i className="home-lamp" data-state={state}/></>;
+const callText=(n:number)=>n?many(n,'call')+' in the last hour':'Quiet';
+function Agents({agents,now}:{agents:Agent[];now:number}){
+ return <Panel title="Agents" pad="none"><ul className="home-rows">{agents.map(a=>{const trace=traceOf(a.rows,now);return <li key={a.name}><a className="home-row" href={a.query?callsOf(a.query):'#/calls'}><Line icon={Bot} title={a.name} text={a.busy?'Working':callText(trace.count)} trace={trace} state={a.rows.length?'on':'off'}/></a></li>;})}
+  {!agents.length&&<li><a className="home-row" href="#/settings/apps"><Bot/><span className="home-row-text"><strong>Connect an app</strong></span><ChevronRight/></a></li>}</ul></Panel>;
 }
-const at=(x:number,y:number)=>({left:x/10+'%',top:y});
 const warned=(n:Node,bad:number)=>{const days=n.device?daysLeft(n.device):null;return bad>0||days!=null&&days<14;};
-function Map_({nodes,agents,runs,now,selected,select,name,trouble}:{nodes:Node[];agents:Agent[];runs:Run[];now:number;selected:string;select:(id:string)=>void;name:string;trouble:number}){
- const [over,Over]=useState(''),[sent,Sent]=useState(''),shown=nodes.slice(0,nodes.length>DEVICES?DEVICES-1:DEVICES),count=Math.min(nodes.length,DEVICES);
- const traces=useMemo(()=>new Map(shown.map(n=>{const mine=runs.filter(r=>isNode(n,computerOf(r)));return [n.id,{trace:traceOf(mine,now),busy:mine.some(r=>recent(r,now))}];})),[nodes,runs,now]);
- const all=useMemo(()=>traceOf(runs.filter(r=>r.source!=='peer'),now),[runs,now]);
+function Computers({nodes,runs,now,selected,select,name,trouble}:{nodes:Node[];runs:Run[];now:number;selected:string;select:(id:string)=>void;name:string;trouble:number}){
+ const [over,Over]=useState(''),[sent,Sent]=useState(''),shown=nodes.slice(0,nodes.length>DEVICES?DEVICES-1:DEVICES);
+ const all=traceOf(runs.filter(r=>r.source!=='peer'),now);
  const drop=(n:Node,files:FileList)=>{const list=[...files];Over('');if(!list.length)return;Sent('Sending to '+n.id);void (async()=>{for(const f of list)await sendFile(n.id,f);})().then(()=>Sent(many(list.length,'file')+' sent to '+n.id)).catch(e=>Sent((e as Error).message));};
- return <div className="bench-scroll"><section className="bench" aria-label="Agents and computers">
-  <svg viewBox={`0 0 1000 ${HEIGHT}`} preserveAspectRatio="none" aria-hidden="true">
-   {agents.map((a,i)=>{const d=wire(left,row(i,agents.length),232,self,HEIGHT/2);return <g key={a.name}><path d={d}/>{a.busy&&<path d={d} className="live"/>}</g>;})}
-   {shown.map((n,i)=>{const [x,y]=place(i,count),d=i>=4&&count>4?wire(self,HEIGHT/2,518,560,HEIGHT-12).replace(/H560$/,'')+wire(518,HEIGHT-12,778,x,y).replace(/^M[\d.]+ [\d.]+/,''):wire(self,HEIGHT/2,518,x,y);return <g key={n.id}><path d={d} data-off={!n.online||undefined}/>{n.online&&traces.get(n.id)!.busy&&<path d={d} className="live"/>}</g>;})}
-  </svg>
-  {agents.map((a,i)=><a key={a.name} className="bench-node bench-agent" style={at(left,row(i,agents.length))} href={a.query?callsOf(a.query):'#/calls'} title={many(a.rows.length,'call')}><Bot/><b>{a.name}</b><i className="bench-lamp" data-off={!a.rows.length||undefined}/><i className="bench-port r"/></a>)}
-  {!agents.length&&<a className="bench-node bench-agent" style={at(left,HEIGHT/2)} href="#/settings/apps"><Bot/><b>Connect an app</b><i className="bench-port r"/></a>}
-  <a className="bench-node bench-self" style={at(self,HEIGHT/2)} href="#/settings/health"><span><Laptop/><b>{name}</b><i className="bench-lamp" data-warn={trouble>0||undefined}/></span><span className="bench-screen"><small>{all.count?many(all.count,'call'):'Quiet'}</small><Trace trace={all} step={6} height={64}/></span><i className="bench-port l"/><i className="bench-port r"/></a>
-  {shown.map((n,i)=>{const [x,y]=place(i,count),{trace}=traces.get(n.id)!,Icon=deviceIcon(n.os,n.id),takes=!!n.device?.takes_files;return <button key={n.id} type="button" className="bench-node" style={at(x,y)} data-off={!n.online||undefined} data-over={over===n.id||undefined} aria-pressed={selected===n.id} onClick={()=>select(selected===n.id?'':n.id)}
+ return <Panel title="Computers" pad="none" actions={sent?<span role="status" className="home-note">{sent}</span>:undefined}><ul className="home-rows">
+  <li><a className="home-row" href="#/settings/health"><Line icon={Laptop} title={name} text={trouble?'Needs attention':callText(all.count)} trace={all} state={trouble?'warn':'on'}/></a></li>
+  {shown.map(n=>{const trace=traceOf(runs.filter(r=>isNode(n,computerOf(r))),now),takes=!!n.device?.takes_files;return <li key={n.id}><button type="button" className="home-row" data-over={over===n.id||undefined} aria-pressed={selected===n.id} onClick={()=>select(selected===n.id?'':n.id)}
     onDragOver={e=>{if(takes){e.preventDefault();if(over!==n.id)Over(n.id);}}} onDragLeave={()=>Over('')} onDrop={e=>{if(takes){e.preventDefault();drop(n,e.dataTransfer.files);}}}>
-    <span><Icon/><b>{n.id}</b><i className="bench-lamp" data-off={!n.online||undefined} data-warn={n.online&&warned(n,trace.failed)||undefined}/></span><span className="bench-screen"><small>{!n.online?stateOf(n):trace.count?many(trace.count,'call'):'Quiet'}</small>{n.online&&<Trace trace={trace} step={2.6} height={22}/>}</span><i className="bench-port l"/></button>;})}
-  {nodes.length>DEVICES&&(()=>{const [x,y]=place(DEVICES-1,DEVICES);return <a className="bench-node bench-agent" style={at(x,y)} href="#/devices"><Monitor/><b>{nodes.length-shown.length} more</b></a>;})()}
-  {!nodes.length&&<a className="bench-node bench-agent" style={at(800,HEIGHT/2)} href="#/devices"><Monitor/><b>Pair a computer</b><i className="bench-port l"/></a>}
-  {sent&&<p role="status" className="bench-note">{sent}</p>}
- </section></div>;
+    <Line icon={deviceIcon(n.os,n.id)} title={n.id} text={n.online?callText(trace.count):stateOf(n)} trace={n.online?trace:undefined} state={!n.online?'off':warned(n,trace.failed)?'warn':'on'}/></button></li>;})}
+  {nodes.length>DEVICES&&<li><a className="home-row" href="#/devices"><Monitor/><span className="home-row-text"><strong>{nodes.length-shown.length} more</strong></span><ChevronRight/></a></li>}
+  {!nodes.length&&<li><a className="home-row" href="#/devices"><Monitor/><span className="home-row-text"><strong>Pair a computer</strong></span><ChevronRight/></a></li>}
+ </ul></Panel>;
 }
 
 // ---- What needs the owner, and what happened ---------------------------------------------------------------------------------
@@ -108,10 +97,15 @@ export function HomeView({runs,runtime,newer,loading,chosen}:{runs:Run[];runtime
   ...threads.filter(t=>!t.unread&&t.latest).map((t):Row=>({id:'read '+t.peer,href:'#/messages/'+encodeURIComponent(t.peer),icon:MessagesSquare,title:t.latest.box==='out'?'You wrote to '+t.peer:'Message from '+t.peer,text:t.latest.preview,at:t.latest.at}))]
   .sort((a,b)=>(b.at??0)-(a.at??0)).slice(0,8),[runs,threads]);
  return <div className="dv-page" data-open={!!node||undefined}><div className="dv-main">
-  <Map_ nodes={network.nodes} agents={agents} runs={runs} now={now} selected={selected} select={Select} name={network.net?.this_device.name??network.info?.self.name??'This computer'} trouble={trouble}/>
-  <div className="home-columns" data-one={!needed.length||undefined}>
-   {needed.length>0&&<Panel title="Needs you" pad="none"><Rows rows={needed} now={now}/></Panel>}
-   <Panel title="Lately" pad="none" actions={<a className="home-all" href="#/calls">All calls</a>}>{lately.length?<Rows rows={lately} now={now}/>:<p className="nx-empty">{loading?'Loading…':'No calls yet'}</p>}</Panel>
+  <div className="home-columns">
+   <div>
+    {needed.length>0&&<Panel title="Needs you" pad="none"><Rows rows={needed} now={now}/></Panel>}
+    <Agents agents={agents} now={now}/>
+   </div>
+   <div>
+    <Computers nodes={network.nodes} runs={runs} now={now} selected={selected} select={Select} name={network.net?.this_device.name??network.info?.self.name??'This computer'} trouble={trouble}/>
+    <Panel title="Lately" pad="none" actions={<a className="home-all" href="#/calls">All calls</a>}>{lately.length?<Rows rows={lately} now={now}/>:<p className="nx-empty">{loading?'Loading…':'No calls yet'}</p>}</Panel>
+   </div>
   </div></div>
   {node&&<Inspector key={node.id} node={node} network={network} runs={runs} now={now} close={()=>Select('')}/>}
  </div>;

@@ -1,45 +1,33 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdir, rmdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { playwrightChannel, playwrightCli as cli, playwrightFolder, sessionsFolder } from './browser-support.js';
+import { alone, command, openSession, startSession, type Entry } from './playwright-client.js';
 import { ACTION, LIMITS } from './jev-policy.js';
 import { jevClient,requireJevKey } from './key-routing.js';
 import { chooseBoundedWithTypeSafe } from './typescript/jev_adapter.js';
 
-const execute = promisify(execFile);
 type Node = { role?: string; name?: string; text?: string; ref?: string; disabled?: boolean; checked?: boolean; children?: Node[] };
 type Input = { goal: string; url: string; expect: string; browser: 'chrome' | 'edge'; session: string; maxSteps: number; fields: Record<string, string> };
 
 export async function playwrightBrowser(input: Input, addUsage: (usage: unknown) => void) {
   requireJevKey();
   const session = 'jev-' + input.browser + '-' + input.session;
-  const lock = join(sessionsFolder, session + '.lock');
-  await mkdir(sessionsFolder, { recursive: true });
-  try { await mkdir(lock); } catch (error: any) {
-    if (error.code === 'EEXIST') return JSON.stringify({ status: 'blocked', reason: 'session_busy', session, decisions: 0, steps: 0 });
-    throw error;
-  }
+  const done = await alone(session, () => work(session, input, addUsage));
+  return done?.value ?? JSON.stringify({ status: 'blocked', reason: 'session_busy', session, decisions: 0, steps: 0 });
+}
+async function work(session: string, input: Input, addUsage: (usage: unknown) => void) {
   const started = Date.now();
   const history: string[] = [];
   let decisions = 0;
   let reused = false;
+  let entry: Entry | undefined;
   const result = (status: string, reason?: string) => JSON.stringify({ status, reason, backend: 'playwright', session, reused, elapsed_ms: Date.now() - started, decisions, steps: history.length, history });
   const call = async (...args: string[]) => {
     if (Date.now() - started > 120_000) throw new Error('Task time limit');
-    const { stdout } = await execute(process.execPath, [cli, '-s=' + session, ...args, '--json'], {
-      cwd: playwrightFolder(), timeout: Math.min(20_000, 120_000 - (Date.now() - started)),
-      maxBuffer: 2 * 1024 * 1024, windowsHide: true,
-    });
-    const response = JSON.parse(stdout);
-    if (response.isError) throw new Error('Playwright command failed');
-    return response;
+    return command(entry!, args, Math.min(20_000, 120_000 - (Date.now() - started)));
   };
   try {
-    const existing = (await call('list')).browsers?.find((b: any) => b.name === session && b.status === 'open');
-    reused = Boolean(existing);
-    if (!existing) await call('open', input.url, '--browser=' + await playwrightChannel(input.browser), '--persistent', '--profile=' + join(sessionsFolder, session), '--idle-timeout=1800000');
-    else await call('goto', input.url);
+    entry = await openSession(session);
+    reused = Boolean(entry);
+    entry ??= await startSession(session, input.browser, { keep: true, idleMs: 1_800_000 });
+    await call('goto', input.url);
     const jev = jevClient(LIMITS.actionMs);
     for (let step = 0; step <= input.maxSteps; step++) {
       const snapshot = await call('snapshot');
@@ -74,7 +62,5 @@ export async function playwrightBrowser(input: Input, addUsage: (usage: unknown)
     return result('blocked', 'step_limit');
   } catch {
     return result('error', 'playwright_or_provider_failure');
-  } finally {
-    await rmdir(lock);
   }
 }

@@ -17,7 +17,7 @@ import { notify, tellApp } from './notify.mjs';
 import { followChanges, sendChanges } from './changes.mjs';
 import {startOutbox,wakePairedOutbox} from './peers.mjs';
 import { startRelay } from './relay-client.mjs';
-import { startAutoUpdate } from './auto-update.mjs';
+import { startAutoUpdate, startCuaRefresh } from './auto-update.mjs';
 import { announceVersion, installerFromPeer } from './peer-install.mjs';
 import { Readable } from 'node:stream';
 import { startVisualWatches } from './visual-watch.mjs';
@@ -233,6 +233,7 @@ createServer(async (req, res) => {
   if(managed){startOutbox(import.meta.dirname,{log:console.error});}
   if (process.platform === 'darwin' && managed) startMacParts(import.meta.dirname).catch(e => console.error(e.message));
   startAutoUpdate(import.meta.dirname, { log: console.error });
+  if(managed)startCuaRefresh(import.meta.dirname,{log:console.error});
   if(managed)void startVersionCheck(import.meta.dirname,{log:console.error});
   if(managed)setTimeout(()=>void announceVersion(import.meta.dirname).catch(()=>{}),5000).unref();
 });

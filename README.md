@@ -7,7 +7,7 @@ Nexus Harness is one set of tools for the agents you already use: Claude Code, C
 | I need to | Start with |
 |---|---|
 | Find files or inspect source on this machine | `find_files` for indexed names and `search_file_contents` for bounded content search |
-| Work in a browser or desktop app | Browser and desktop tools through `computer`, or Cua's fast tools directly through `desktop` |
+| Work in a browser or desktop app | Microsoft Playwright for web pages (`playwright`) and Cua for desktop apps (`desktop`), both bundled |
 | Run a script, or see how earlier runs ended | `run_script` and `list_runs` |
 | Run a build or another command that must survive reconnection | `run_long_task`, then `read_process_output` with its task ID |
 | Use another of your computers | Pass its name in `device` with any `computer` tool; `list_devices` shows them. See [USAGE.md](USAGE.md) |
@@ -17,7 +17,7 @@ Nexus Harness is one set of tools for the agents you already use: Claude Code, C
 
 ![Home](docs/screenshots/home-light.png)
 
-**Home** shows this computer, your other devices and the lines between them. A screen shows the calls that ran there, taken from the local run log; nothing is polled for the picture. Click a device to see its details and act on it. **Calls** has every recorded call with filters and details, the commands, a review of what to change, and usage by tool. No payload values are kept.
+**Home** shows what needs you, the agents, your computers and what happened lately. The bars are the calls of the last hour, taken from the local run log. Click a computer to see its details and act on it. **Calls** has every recorded call with filters and details, the commands, a review of what to change, and usage by tool. No payload values are kept.
 
 ![Calls](docs/screenshots/calls-light.png)
 
@@ -215,6 +215,7 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `restart_application` | Hand an explicitly authorized graceful application restart to an independent Windows scheduled task. |
 | `restart_status` | Read the persisted state of a requested restart after reconnecting. |
 | `map_files` | Build file maps, review pages and dry-run organization proposals; it does not move files. |
+| `playwright` | Drive a Chrome or Edge browser directly with Playwright commands, several steps per call and without a model. |
 | `browse_website` | Run a bounded Chrome or Edge task with an explicit goal and expected text. |
 | `read_browser_tab` | Read bounded Markdown, text, sanitized HTML, links, or metadata from an existing named Playwright session without interaction. Use hash-guarded page offsets for long content. |
 | `safari`, `safari_read` | On a Mac: open, use and inspect web pages in Safari's own automation window. See [Safari on a Mac](USAGE.md#safari-on-a-mac). |
@@ -412,7 +413,7 @@ dotnet build .\desktop\Nexus.Desktop.csproj --configuration Release
 
 For changes, run the relevant package, reference and UI checks; see [VALIDATION.md](VALIDATION.md). `Test-Package.ps1` checks TypeScript, monitor syntax and MCP discovery. `npm --prefix jev-use test` runs the reference/unit suite. `Publish-Desktop.ps1 -PayloadDir <folder>` publishes outside the source tree and checks the resulting assembly and copied payload for its startup and window classes; CI runs this check as well. Rendered monitor checks and live browser/desktop probes are separate and may interact with apps or spend API credit. Clean teammate-machine setup, real authenticated tasks from both agents, and signed-in browser persistence still require destination acceptance.
 
-Merge validated `dev` changes into `main` through GitLab. Every dependency (npm packages, Node, ripgrep, UFFS, the Cua driver, WebView2) stays on its newest stable release that is a day old: `node tools/dependencies.mjs check` shows them. Each release takes the newest versions that pass `Test-Dependencies.ps1`, and a weekly job publishes a release when only those changed. A version that breaks Nexus is held back alone, named in the release note, and tried again. To publish an approved release, run the protected main pipeline with `NEXUS_PUBLISH_RELEASE=1`, then start its manual `release` job after validation passes. See [CI configuration](.gitlab-ci.yml) for the job rules.
+Merge validated `dev` changes into `main` through GitLab. Every dependency (npm packages, Node, ripgrep, UFFS, WebView2) stays on its newest stable release that is a day old: `node tools/dependencies.mjs check` shows them. The Cua Driver is never pinned: every build takes its newest release after `Test-Cua.ps1`, and an installed Windows copy replaces its own driver within about an hour of a new one. Each release takes the newest versions that pass `Test-Dependencies.ps1`, and a weekly job publishes a release when only those changed. A version that breaks Nexus is held back alone, named in the release note, and tried again. To publish an approved release, run the protected main pipeline with `NEXUS_PUBLISH_RELEASE=1`, then start its manual `release` job after validation passes. See [CI configuration](.gitlab-ci.yml) for the job rules.
 
 The monitor checks published GitHub releases every ten minutes on installed copies, even when the desktop app is closed. It falls back to GitLab release metadata over Tailscale or the office network. With a saved GitLab token, it first tries downloading the matching public release installer over the office network and verifies it against the same published SHA-256 before use. The public download works without a GitLab token.
 

@@ -17,11 +17,11 @@ const ADDS = words(`map_files upload_file visual_extract visual_remember visual_
   append_file start_search stop_search judge_accuracy message_agents show_to_user`);
 /** Can replace, remove or end something, or run what the caller gives it. */
 const CHANGES = words(`start_process run_long_task interact_with_process force_terminate pair_computers tailscale_network gitlab_webhooks kill_process
-  restart_application write_file transfer_file edit_file browse_website operate_app move_file
+  restart_application write_file transfer_file edit_file browse_website playwright operate_app move_file
   run_script safari replace_in_files run_sql change_files`);
 /** Reaches beyond this computer: the web, another service, or whatever the given command reaches. */
 const OUTSIDE = new Set(words(`suggest_workflow rank_results diagnose_failure judge_result search_files_by_meaning judge_questions judge_accuracy
-  judge_candidates browse_website operate_app find_files network_probe read_web_page read_browser_tab visual_verify visual_compare visual_classify
+  judge_candidates browse_website playwright operate_app find_files network_probe read_web_page read_browser_tab visual_verify visual_compare visual_classify
   visual_route visual_grade visual_find visual_extract visual_search visual_contract visual_wait visual_watch visual_watch_manage visual_recipe
   visual_contract_registry visual_handover message_agents pair_computers tailscale_network run_script start_process run_long_task
   interact_with_process safari safari_read run_sql wait_for change_files`));

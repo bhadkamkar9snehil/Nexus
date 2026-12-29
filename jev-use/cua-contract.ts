@@ -9,6 +9,7 @@ import { parseWindowState } from './typescript/native.js';
 import { Driver } from './typescript/run.js';
 import { NativeAccessibilitySource } from './typescript/sources.js';
 import { screenshotBytes } from './visual-capture.js';
+import { AGENT, SERVICE, missing } from '../cua-release.mjs';
 
 const exe = process.argv[2];
 if (!exe) throw new Error('Usage: cua-contract.ts <cua-driver.exe>');
@@ -18,26 +19,11 @@ const title = 'Nexus Cua contract ' + id;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const check = (ok: unknown, message: string) => { if (!ok) throw new Error(message); };
 
-// Every tool and argument that shared.ts, visual-capture.ts and the accessibility source send.
-const SERVICE: Record<string, string[]> = {
-  list_windows: ['session'],
-  launch_app: ['aumid', 'session'],
-  get_window_state: ['pid', 'window_id', 'full_output', 'include_accessibility_tree', 'include_screenshot', 'session'],
-  click: ['pid', 'window_id', 'element_token', 'delivery_mode', 'session'],
-  set_value: ['pid', 'window_id', 'element_token', 'value', 'session'],
-  press_key: ['pid', 'window_id', 'key', 'modifiers', 'delivery_mode', 'session'],
-};
-const AGENT: Record<string, string[]> = { apps: ['select'], browser: ['steps', 'query'], computer: ['view', 'actions'] };
-
 async function connect(args: string[], expected: Record<string, string[]>) {
   const client = new Client({ name: 'nexus-cua-contract', version: '1.0.0' });
   await client.connect(new StdioClientTransport({ command: exe, args: ['mcp', ...args], stderr: 'ignore' }));
-  const { tools } = await client.listTools();
-  for (const [name, properties] of Object.entries(expected)) {
-    const schema = tools.find(tool => tool.name === name)?.inputSchema as { properties?: object } | undefined;
-    check(schema, `Tool removed: ${name}`);
-    for (const property of properties) check(property in (schema!.properties ?? {}), `Argument removed: ${name}.${property}`);
-  }
+  const gone = missing((await client.listTools()).tools, expected);
+  check(!gone, gone!);
   return client;
 }
 

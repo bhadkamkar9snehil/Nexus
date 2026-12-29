@@ -273,11 +273,11 @@ private struct NetworkView: View {
         return HStack(spacing: 12) {
             stop(me.id, me.symbol); cable; stop(middle?.id ?? "Local network", middle?.symbol ?? "wifi.router"); cable; stop("Internet", "globe")
         }
-        .padding(.horizontal, 28).padding(.vertical, 20).background(Bench.mat, in: .rect(cornerRadius: 12)).foregroundStyle(.white)
+        .padding(.horizontal, 28).padding(.vertical, 20).background(Color.group, in: .rect(cornerRadius: 12))
         .accessibilityElement(children: .combine).accessibilityLabel("Way to the internet")
     }
     private func stop(_ name: String, _ symbol: String) -> some View { VStack(spacing: 6) { Image(systemName: symbol).font(.title2); Text(name).font(.callout.weight(.semibold)).lineLimit(1) }.layoutPriority(1) }
-    private var cable: some View { Capsule().fill(Bench.wire).frame(height: 3).frame(maxWidth: .infinity) }
+    private var cable: some View { Capsule().fill(.tertiary).frame(height: 2).frame(maxWidth: .infinity) }
 
     private func connections(_ busy: Bool) -> some View {
         Panel("Connections") {

@@ -16,10 +16,10 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   const registry = new ToolRegistry<object>(tools);
   assert.equal(registry.list().length, 0);
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.equal(tools.length, 91);
+  assert.equal(tools.length, 92);
   // 3.1 gave the tools plain names and descriptions that start with their use.
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
-  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['safari','safari_read','build_diagram','judge_accuracy','judge_candidates','read_browser_tab','read_web_page','transfer_file','upload_file','run_long_task','get_time','tailscale_network','list_recent_calls','get_call_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','append_file','start_search','get_more_search_results','stop_search','list_searches','read_image','judge_questions','run_script','list_runs','review_my_calls','query_data','replace_in_files','run_sql','wait_for','find_session','change_files','show_to_user'].includes(tool.name));
+  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['safari','safari_read','build_diagram','judge_accuracy','judge_candidates','read_browser_tab','read_web_page','transfer_file','upload_file','run_long_task','get_time','tailscale_network','list_recent_calls','get_call_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','append_file','start_search','get_more_search_results','stop_search','list_searches','read_image','judge_questions','run_script','list_runs','review_my_calls','query_data','replace_in_files','run_sql','wait_for','find_session','change_files','show_to_user','playwright'].includes(tool.name));
   // #38 adds one optional request key; every pre-existing field and tool order remains unchanged.
   const mail = originalCatalog.find(tool => tool.name === 'message_agents')!;
   assert.deepEqual(mail.inputSchema.properties.request_key,{type:'string',minLength:16,maxLength:128,description:'Stable idempotency key; reuse only for the same logical message'});
