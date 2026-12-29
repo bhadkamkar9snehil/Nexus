@@ -9,7 +9,7 @@ struct AgentWork: Identifiable {
     var title: String { Words.plain(client.replacingOccurrences(of: "-", with: " ")) + (folder.map { " in " + $0 } ?? "") }
 
     private static let rest: Milliseconds = 30 * 60_000
-    private static let changes: Set<String> = ["write_file", "edit_file", "append_file", "copy_file", "move_file", "create_directory", "upload_file", "transfer_file", "replace_in_files", "map_files", "build_diagram"]
+    private static let changes: Set<String> = ["write_file", "edit_file", "append_file", "copy_file", "move_file", "create_directory", "upload_file", "transfer_file", "replace_in_files", "change_files", "map_files", "build_diagram"]
 
     init(stream: String, runs: [Run]) {
         let agent = runs.last { $0.agentId != nil }?.agentId

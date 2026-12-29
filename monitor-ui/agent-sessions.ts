@@ -2,7 +2,7 @@
 import type {Run} from './data';
 export const REST=30*60000;
 export type Work={id:string;client:string;agent?:string;folder?:string;runs:Run[];started:number;ended:number;failed:number;running:boolean;computers:string[];changed:{path:string;tool:string;at:number;device?:string}[];messages:number};
-const CHANGES=new Set(['write_file','edit_file','append_file','copy_file','move_file','create_directory','upload_file','transfer_file','replace_in_files','map_files','build_diagram']);
+const CHANGES=new Set(['write_file','edit_file','append_file','copy_file','move_file','create_directory','upload_file','transfer_file','replace_in_files','change_files','map_files','build_diagram']);
 export const isBad=(r:Run)=>r.status==='error'||r.status==='blocked';
 const appOf=(agent:string)=>agent.replace(/-[0-9a-f]{6}$/,'');
 const endOf=(r:Run)=>r.started+(r.ms??0);

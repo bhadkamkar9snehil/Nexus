@@ -13,6 +13,7 @@ names.run_long_task='Start managed task';
 names.run_script='Run a script';
 names.query_data='Query a data file';
 names.replace_in_files='Replace in many files';
+Object.assign(names,{run_sql:'Run SQL',wait_for:'Wait until ready',find_session:'Find a session',change_files:'Change several files',show_to_user:'Show to the user'});
 names.list_runs='Script and command runs';
 names.safari='Use Safari';
 names.safari_read='Look at Safari';

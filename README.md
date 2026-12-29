@@ -181,6 +181,11 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `read_document` | Read text from Word, Excel and PDF files, paged by line, row (per sheet) or page. |
 | `write_file` | Create or (with `overwrite` and an optional content hash) replace a text file atomically at any path, creating missing folders. |
 | `query_data` | Filter, sort, count and group rows of JSON, JSONL, CSV and Excel files. |
+| `run_sql` | Query SQL Server or run a script over a saved connection: read-only unless asked, with a trial run and a before/after comparison. |
+| `wait_for` | Wait until a file, port, website, program, pipeline or SQL result is ready. |
+| `find_session` | Find an earlier Claude or Codex session and see where it stopped. |
+| `change_files` | Different edits in several files as one step, with a check and undo. |
+| `show_to_user` | Open a file or a text on the user's screen. |
 | `replace_in_files` | Replace text or a pattern in many files after a preview, only when the count matches. |
 | `edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
 | `search_files_by_meaning` | Find scoped text and send selected excerpts to Jev for ranking. |

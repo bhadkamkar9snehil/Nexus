@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const GITHUB_FEED = 'https://api.github.com/repos/bhadkamkar9snehil/Nexus/releases/latest';
-const GITLAB_HOSTS = ['http://10.2.6.112:8080', 'http://100.110.236.122:8080'];
+export const GITLAB_HOSTS = ['http://10.2.6.112:8080', 'http://100.110.236.122:8080'];
 const GITLAB_PATH = '/api/v4/projects/ssm%2Fshared-computer-use/releases?per_page=1';
 const CACHE_MS = 30 * 60_000;
 let cached;
