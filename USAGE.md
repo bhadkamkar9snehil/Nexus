@@ -196,6 +196,8 @@ Device status uses Tailscale presence when the saved address matches a Tailscale
 
 **Other people (teammates) and computers outside the tailnet pair with a code**, like AnyDesk: *Make a code* shows `nexus-...` (it carries this computer's name and addresses; single use, valid ten minutes), the other person enters it beside that button, and both sides are paired. The same exists as `nexus_peers`: `add` / `set` with `outbound_token` for the manual two-step flow, and `list`, `set` (`enabled`, `allow_mail`, `allow_chat`) and `remove`. Switched-off or denied peers are refused in both directions; tokens live in `secrets\peers.json` and are never listed.
 
+**Local agent conversations.** Open Messages and select **This computer** to read exchanges between agents on your computer, including replies to messages sent with `nexus_mail`. The same page lets you send a message to a local agent.
+
 **Remote tools (use one of your computers from another):** `shared_jev` runs its tools on any of your computers. Pass the computer's name in `device`; without it the tool runs on this one. `list_devices` shows each computer, whether it is online and why it refuses. Paths and commands are for the named computer.
 
 Nexus must run on both computers. The first time, Tailscale must be connected to the same account on both, so that they pair by themselves; later calls also work without it. Start with `list_devices`.

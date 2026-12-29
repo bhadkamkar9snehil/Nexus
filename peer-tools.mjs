@@ -14,13 +14,16 @@ const reached = new Map(); // address -> {at, ok}: whether a direct connection w
 /** The ways to run tools on this computer, best first. LAN is left out: plain HTTP must not carry remote control. */
 export const toolRoutes = peer => ['tailscale', 'relay'].map(kind => candidates(peer).find(url => routeOf(url) === kind)).filter(Boolean);
 
-function answers(url) {
+function answers(url, signal) {
   const { hostname: host, port } = new URL(url);
   return new Promise(resolve => {
     const socket = connect({ host, port: Number(port) });
-    const end = ok => { socket.destroy(); clearTimeout(timer); resolve(ok); };
+    const end = ok => { socket.destroy(); clearTimeout(timer); signal?.removeEventListener('abort', abort); resolve(ok); };
+    const abort = () => end(false);
     const timer = setTimeout(end, PROBE_MS, false);
     socket.once('connect', () => end(true)).once('error', () => end(false));
+    if (signal?.aborted) abort();
+    else signal?.addEventListener('abort', abort, { once: true });
   });
 }
 async function direct(url, probe) {
@@ -39,21 +42,22 @@ const broken = (name, error) => error.name === 'TimeoutError' ? gone(name, true)
   : Error(`${name} connection failed (${error.cause?.code ?? error.message}). If this was a call, check whether it ran before repeating it.`);
 
 /** A slow line is not a silent one: the time limit starts again with every piece of the answer that arrives. */
-export function patient(ms, fetcher, silence = ANSWER_MS) {
+export function patient(ms, fetcher, silence = ANSWER_MS, deadline) {
   const stop = new AbortController(), give = () => stop.abort(new DOMException('No answer in time', 'TimeoutError'));
   let timer = setTimeout(give, ms);
   const again = () => { clearTimeout(timer); timer = setTimeout(give, silence); };
   const fetchPatiently = async (url, init) => {
-    const reply = await fetcher(url, { ...init, signal: stop.signal });
+    const signal = deadline ? AbortSignal.any([stop.signal, deadline]) : stop.signal;
+    const reply = await fetcher(url, { ...init, signal });
     again();
     return new Response(reply.body?.pipeThrough(new TransformStream({ transform(piece, out) { again(); out.enqueue(piece); } })) ?? null, { status: reply.status });
   };
   return { fetchPatiently, done: () => clearTimeout(timer) };
 }
 /** One request over one route. Returns {status, json}; throws when no answer came. */
-async function ask({ url, peer, body, started, left }, fetcher) {
+async function ask({ url, peer, body, started, left, deadline }, fetcher) {
   const hold = Math.min(started ? HOLD_MS : FIRST_HOLD_MS, left);
-  const { fetchPatiently, done } = patient(hold + ANSWER_MS, fetcher);
+  const { fetchPatiently, done } = patient(hold + ANSWER_MS, fetcher, ANSWER_MS, deadline);
   try {
     const response = await peerFetch(url + '/peer/tools', { method: 'POST', redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + peer.outbound }, body: JSON.stringify({ ...body, hold_ms: hold, started }) }, fetchPatiently);
@@ -62,29 +66,31 @@ async function ask({ url, peer, body, started, left }, fetcher) {
   } finally { done(); }
 }
 /** After a failure: the same route if that computer is only slow, the relay instead of a direct route, or the relay again. Undefined when there is nothing left to try. */
-async function nextRoute(url, routes, failures, alive) {
+async function nextRoute(url, routes, failures, alive, deadline) {
   if (routeOf(url) !== 'relay') {
     if (alive && failures < RETRIES && await alive(url)) return url; // the same id, so the call still runs once
     reached.set(url, { at: Date.now(), ok: false });
     return routes.find(route => routeOf(route) === 'relay');
   }
   if (failures >= RETRIES) return undefined;
-  await pause(500 * failures);
+  await pause(500 * failures, undefined, { signal: deadline });
   return url;
 }
 async function remember(root, peer, address) {
   if (address && !candidates(peer).includes(address)) await updateRoutes(root, peer.name, { addresses: [...candidates(peer), ...cleanAddresses([address])] });
 }
 
-export async function callPeerTools(root, name, request, fetcher = fetch, probe = answers) {
+export async function callPeerTools(root, name, request, fetcher = fetch, probe = answers, options = {}) {
   const peer = (await toolPeers(root)).find(p => p.name === name), routes = peer ? toolRoutes(peer) : [];
   if (!routes.length) throw Error('Unknown device ' + name + '. Call list_devices.');
+  const deadline = options.signal;
   const body = { ...request, id: randomBytes(16).toString('hex') }, end = Date.now() + (request.action !== 'call' ? LIST_MS : TOTAL_MS);
-  let url = await firstRoute(routes, probe), started = false, failures = 0, failure, silent;
+  const checkRoute = url => probe(url, deadline);
+  let url = await firstRoute(routes, checkRoute), started = false, failures = 0, failure, silent;
   while (url && Date.now() < end) {
     let answer;
     silent = false;
-    try { answer = await ask({ url, peer, body, started, left: end - Date.now() }, fetcher); }
+    try { answer = await ask({ url, peer, body, started, left: end - Date.now(), deadline }, fetcher); }
     catch (error) { failure = broken(name, error); silent = error.name === 'TimeoutError'; }
     if (answer?.status === 202) { started = true; failures = 0; continue; }
     // 503 and 504 with no JSON come from the relay itself: nobody is listening there, or no answer came back.
@@ -95,8 +101,10 @@ export async function callPeerTools(root, name, request, fetcher = fetch, probe 
     }
     if (answer) failure = gone(name, started);
     if (answer?.status === 503 && !started && failures) break;
-    url = await nextRoute(url, routes, ++failures, silent && probe);
+    deadline?.throwIfAborted();
+    url = await nextRoute(url, routes, ++failures, silent && checkRoute, deadline);
   }
+  deadline?.throwIfAborted();
   throw failure ?? gone(name, started);
 }
 

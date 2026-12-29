@@ -58,6 +58,7 @@ export function mailFor(root, app, agents, { all = false, sinceAt = Date.now() -
   const live = new Set(connected(root).map(s => s.agent));
   return mail.filter(message => reaches(message, app, agents, live));
 }
+const SUMMARY_PREVIEW = 240;
 const sender = m => m.peer + (m.fromAgent ? '/' + m.fromAgent : '');
 export const heading = m => ({ message_id: m.messageId, from: sender(m), to: m.toAgent, subject: m.subject ?? '' });
 /** A picture in a message is a long text no agent can read. It becomes a file, and the message names it. */
@@ -66,23 +67,29 @@ export const withPictures = body => body.replace(/data:image\/(png|jpe?g|gif|web
   mkdirSync(folder, { recursive: true, mode: 0o700 }); writeFileSync(path, bytes, { mode: 0o600 });
   return path;
 });
-const shown = m => ({ ...heading(m), at: new Date(m.at).toISOString(), body: withPictures(m.body), ...(m.inReplyTo ? { in_reply_to: m.inReplyTo } : {}), ...(m.readBy ? { read_by: m.readBy } : {}) });
+const shown = (m, summary = false) => {
+  const base = { ...heading(m), at: new Date(m.at).toISOString(), ...(m.inReplyTo ? { in_reply_to: m.inReplyTo } : {}), ...(m.readBy ? { read_by: m.readBy } : {}) };
+  if (!summary) return { ...base, body: withPictures(m.body) };
+  const text = String(m.body ?? ''), bytes = Buffer.byteLength(text);
+  const preview = text.length > SUMMARY_PREVIEW ? text.slice(0, SUMMARY_PREVIEW) + '...' : text;
+  return { ...base, body_preview: preview, body_bytes: bytes, truncated: text.length > SUMMARY_PREVIEW };
+};
 const mine = (root, options) => me ? mailFor(root, me.app, [me.agent], options) : [];
 
 /** The messages for this agent. Those it returns are read: no other agent gets them as new. */
-export function readMine(root, { all = false, limit = 20, only = () => true } = {}) {
+export function readMine(root, { all = false, limit = 20, summary = false, only = () => true } = {}) {
   const messages = mine(root, { all }).filter(only).slice(all ? -limit : 0, all ? undefined : limit);
   const taken = new Set(takeMail(root, messages.filter(m => !m.readBy).map(m => m.id), me?.agent));
-  return messages.filter(m => m.readBy || taken.has(m.id)).map(shown);
+  return messages.filter(m => m.readBy || taken.has(m.id)).map(m => shown(m, summary));
 }
 const stamp = root => statSync(signalOf(join(peersFolder(root), 'peer-messages.sqlite')), { throwIfNoEntry: false })?.mtimeMs;
-export async function waitMine(root, { answerTo, ms }) {
+export async function waitMine(root, { answerTo, ms, summary = false }) {
   const end = Date.now() + Math.min(Math.max(ms, 1000), 55_000), only = answerTo ? m => m.inReplyTo === answerTo : undefined;
   for (let seen; ; await new Promise(resolve => setTimeout(resolve, 250))) {
     const now = stamp(root);
     if (seen === undefined || now !== seen) {
       seen = now ?? 0;
-      const messages = readMine(root, { only });
+      const messages = readMine(root, { only, summary });
       if (messages.length) return messages;
     }
     if (Date.now() >= end) return [];

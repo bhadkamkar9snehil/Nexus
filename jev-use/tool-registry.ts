@@ -51,6 +51,10 @@ export class ToolRegistry<Context> {
     return this.definitions.has(name) && this.handlers.has(name);
   }
 
+  get(name: string): ToolDefinition | undefined {
+    return this.definitions.get(name);
+  }
+
   list(): ToolDefinition[] {
     return [...this.definitions.values()].filter(tool => this.handlers.has(tool.name));
   }

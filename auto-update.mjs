@@ -15,8 +15,13 @@ export async function checkForUpdate(root) {
   else await (await import('./mac/updates.mjs')).checkForUpdate(root);
 }
 
+/** Runs `run` when it is due by the clock. A timer stands still while a computer sleeps, so a Mac that sleeps often would hardly ever check. */
+export function byClock(run, { firstMs, everyMs, now = Date.now }) {
+  let next = now() + firstMs;
+  return () => { if (now() < next) return; next = now() + everyMs; return run(); };
+}
 // Source checkouts are updated through Git, never the installer.
 export function startAutoUpdate(root, { log = () => {}, firstMs = 60_000, everyMs = 600_000 } = {}) {
   if (!updatable(root)) return () => {};
-  return periodic(()=>checkForUpdate(root),everyMs,e=>log('Automatic update check failed: '+(String(e.stderr??'').trim()||e.message)),firstMs);
+  return periodic(byClock(()=>checkForUpdate(root),{firstMs,everyMs}),Math.min(firstMs,everyMs),e=>log('Automatic update check failed: '+(String(e.stderr??'').trim()||e.message)));
 }

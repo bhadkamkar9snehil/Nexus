@@ -30,7 +30,11 @@ public partial class App : System.Windows.Application
                 NexusNotifications.Show(title, body, view);
                 Shutdown();
             }
-            catch { Shutdown(1); }
+            catch (Exception error)
+            {
+                try { Console.Error.WriteLine($"{error.GetType().Name} (0x{error.HResult:X8}): {error.Message}"); } catch { }
+                Shutdown(1);
+            }
             return;
         }
         NexusNotifications.EnsureProtocolRegistered();

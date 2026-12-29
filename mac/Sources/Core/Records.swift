@@ -35,6 +35,8 @@ struct VersionInfo: Codable, Sendable { var version: String?, source: String?, l
 struct Peer: Codable, Identifiable, Hashable, Sendable {
     struct Allow: Codable, Hashable, Sendable { var chat: Bool?, mail: Bool?, tools: Bool? }
     var name: String, enabled: Bool, paired: Bool, own: Bool?, online: Bool?, route: String?, url: String?, os: String?, allow: Allow?
+    var local: Bool? = nil
+    var label: String { local == true ? "This computer" : name }
     var id: String { name }
     var status: String { !enabled ? "Disabled" : !paired ? "Pairing" : online == nil ? "Paired" : online! ? "Online" : "Offline" }
     var routeName: String? { ["lan": "local network", "tailscale": "Tailscale", "relay": "the internet relay"][route ?? ""] }

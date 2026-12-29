@@ -12,6 +12,7 @@ struct RunningAgents: Decodable, Sendable {
     func on(_ name: String) -> [Agent] { computers?.first { $0.computer == name }?.agents ?? [] }
 }
 extension Feeds {
+    @MainActor static var messagePeers: Feed<PeerInfo> { .at("/api/peers?view=inbox") }
     @MainActor static func conversation(_ peer: String) -> Feed<MailThread> { .at("/api/mail?peer=" + API.part(peer), every: .seconds(2)) }
     @MainActor static var running: Feed<RunningAgents> { .at("/api/agents", every: .seconds(30)) }
 }
@@ -25,7 +26,7 @@ struct MessagesPage: View {
     /// The conversation shown when the address names none. It stays, so that new mail never switches it under a draft.
     @Local private var pinned = ""
     @AppStorage("nexus.saved-messages") private var savedText = "[]"
-    private let peers = Feeds.peers, mail = Feeds.mail, running = Feeds.running
+    private let peers = Feeds.messagePeers, mail = Feeds.mail, running = Feeds.running
 
     var body: some View {
         Group {

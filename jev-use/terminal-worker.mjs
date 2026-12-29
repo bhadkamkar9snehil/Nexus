@@ -3,6 +3,7 @@
 // A session survives the initiating MCP adapter and is discoverable by other Nexus agents.
 import { spawn, execFile } from 'node:child_process';
 import { existsSync, appendFileSync, readFileSync, renameSync, writeFileSync, rmSync, mkdirSync, statSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { randomUUID } from 'node:crypto';
@@ -41,7 +42,7 @@ function save() {
   replaceFile(temp, stateFile);
 }
 const errorFile = join(folder, 'stderr.log');
-let outputBytes = 0, errorBytes = 0;
+let outputBytes = 0, outputFileBytes = 0, errorBytes = 0;
 // A separate copy of stderr, so a failure stays readable after a long output. Bounded: the end of a run is in output.log.
 function appendError(text) {
   if (!text || errorBytes > 1024 * 1024) return;
@@ -50,9 +51,11 @@ function appendError(text) {
 }
 function appendOutput(text) {
   if (!text) return;
-  outputBytes += Buffer.byteLength(text);
+  const bytes = Buffer.byteLength(text);
+  outputBytes += bytes;
+  outputFileBytes += bytes;
   appendFileSync(outputFile, text, 'utf8');
-  if (statSync(outputFile).size <= LOG_MAX) return;
+  if (outputFileBytes <= LOG_MAX) return;
   const raw = readFileSync(outputFile);
   let start = raw.length - LOG_KEEP;
   const nextLine = raw.indexOf(10, start);
@@ -62,9 +65,11 @@ function appendOutput(text) {
   for (const b of lost) if (b === 10) count++;
   state.evicted_lines += count || 1;
   state.output_limited = true;
+  const kept = raw.subarray(start);
   const temp = outputFile + '.' + randomUUID() + '.tmp';
-  writeFileSync(temp, raw.subarray(start));
+  writeFileSync(temp, kept);
   replaceFile(temp, outputFile);
+  outputFileBytes = kept.length;
   save();
 }
 // Heartbeat: readers treat a live-looking session with a stale heartbeat as a lost worker.
@@ -161,8 +166,8 @@ try {
         rmSync(stopFile, { force: true });
       }
     }
-    const entries = (await import('node:fs/promises')).readdir(inbox).then(x => x.sort());
-    for (const name of await entries) {
+    const entries = (await readdir(inbox)).sort();
+    for (const name of entries) {
       if (!name.endsWith('.txt')) continue;
       const file = join(inbox, name);
       try {

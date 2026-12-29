@@ -1,5 +1,5 @@
 export type Heading = { message_id: string; from: string; to: string | null; subject: string };
-export type Shown = Heading & { at: string; body: string; in_reply_to?: string; read_by?: string };
+export type Shown = Heading & { at: string; body?: string; body_preview?: string; body_bytes?: number; truncated?: boolean; in_reply_to?: string; read_by?: string };
 export function agentName(value: unknown): string | undefined;
 export function appOf(agent: string): string;
 export function appName(client: unknown): string | undefined;
@@ -9,6 +9,6 @@ export function publicAgents(root: string): { agent: string; app: string; folder
 export function agentsIn(root: string, app: string, cwd: string): string[];
 export function mailFor(root: string, app: string, agents: string[], options?: { all?: boolean; sinceAt?: number }): import('./peer-message-store.mjs').AgentMessage[];
 export function withPictures(body: string): string;
-export function readMine(root: string, options?: { all?: boolean; limit?: number }): Shown[];
-export function waitMine(root: string, options: { answerTo?: string; ms: number }): Promise<Shown[]>;
+export function readMine(root: string, options?: { all?: boolean; limit?: number; summary?: boolean }): Shown[];
+export function waitMine(root: string, options: { answerTo?: string; ms: number; summary?: boolean }): Promise<Shown[]>;
 export function newsForMe(root: string): Heading[];

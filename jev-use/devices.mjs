@@ -43,20 +43,40 @@ async function request(root, device, body) {
   return callPeerTools(root, device, body);
 }
 
+const LIST_PROBE_MS = 4000, LIST_FAIL_COOLDOWN_MS = 30_000;
+const probeCache = new Map();
+async function inspectDevice(root, peer, routes, callPeerTools, signal) {
+  const key = JSON.stringify([root, peer.name, routes]);
+  const cached = probeCache.get(key);
+  if (cached && Date.now() - cached.at < LIST_FAIL_COOLDOWN_MS) return cached.result;
+  try {
+    const { status, json, route } = await callPeerTools(root, peer.name, { action: 'list' }, undefined, undefined, { signal });
+    if (status === 200 && Array.isArray(json.tools)) return { online: true, remote_tools: true, route, tool_count: json.tools.length };
+    return { online: true, remote_tools: false, reason: status === 404 ? 'Nexus on that computer is too old for remote tools; update it.' : json?.error ?? (status === 200 ? 'Invalid tools list' : 'HTTP ' + status) };
+  } catch (error) {
+    const result = { online: false, remote_tools: false, reason: signal.aborted ? 'Nexus did not answer within 4 seconds.' : error.message };
+    const record = { at: Date.now(), result };
+    probeCache.set(key, record);
+    setTimeout(() => { if (probeCache.get(key) === record) probeCache.delete(key); }, LIST_FAIL_COOLDOWN_MS).unref();
+    return result;
+  }
+}
+
 export async function listDevices(root) {
-  const { tailnet, discoverAndPair, toolPeers, toolRoutes, routeOf, selfName } = await network();
-  const net = await tailnet();
-  if (net) await discoverAndPair(root);
-  const inspect = async peer => {
-    const online = Boolean(net?.devices.some(d => d.mine && d.online && toolRoutes(peer).some(url => new URL(url).hostname === d.ip)));
-    if (!online && !toolRoutes(peer).some(url => routeOf(url) === 'relay')) return { device: peer.name, online, remote_tools: false };
-    try {
-      const { status, json, route } = await request(root, peer.name, { action: 'list' });
-      if (status === 200) return { device: peer.name, online: true, remote_tools: true, route, tool_count: json.tools.length };
-      return { device: peer.name, online: true, remote_tools: false, reason: status === 404 ? 'Nexus on that computer is too old for remote tools; update it.' : json?.error ?? 'HTTP ' + status };
-    } catch (error) { return { device: peer.name, online, remote_tools: false, reason: error.message }; }
-  };
-  return text({ status: 'done', this_computer: await selfName(root), devices: await Promise.all((await toolPeers(root)).map(inspect)) });
+  const { tailnet, recentTailscale, toolPeers, toolRoutes, selfName, callPeerTools } = await network();
+  const signal = AbortSignal.timeout(LIST_PROBE_MS);
+  const presence = new Promise(resolve => {
+    const expired = () => resolve(null);
+    signal.addEventListener('abort', expired, { once: true });
+    tailnet(recentTailscale).then(resolve, expired).finally(() => signal.removeEventListener('abort', expired));
+  });
+  const devices = await Promise.all((await toolPeers(root)).map(async peer => {
+    const routes = toolRoutes(peer);
+    const [net, result] = await Promise.all([presence, inspectDevice(root, peer, routes, callPeerTools, signal)]);
+    const tailscale_online = net ? net.devices.some(d => d.mine && d.online && routes.some(url => new URL(url).hostname === d.ip)) : null;
+    return { device: peer.name, tailscale_online, ...result };
+  }));
+  return text({ status: 'done', this_computer: await selfName(root), devices });
 }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');

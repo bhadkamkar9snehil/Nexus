@@ -79,7 +79,9 @@ const routes = new Map([
       return { ...p, online, os: device?.os ?? null };
     }));
     if (url.searchParams.get('view') === 'inbox') {
-      return { status: 200, json: { peers, checking } };
+      const self = await selfName(root);
+      const local = { name: self, local: true, url: '', online: true, paired: true, enabled: true, own: true, allow: { chat: true, mail: true } };
+      return { status: 200, json: { peers: [local, ...peers.filter(p => p.name !== self)], checking } };
     }
     return { status: 200, json: { self: { name: await selfName(root), addresses: await localAddresses(run), tailscale: Boolean(net) }, peers, checking } };
   }],
@@ -90,7 +92,16 @@ const routes = new Map([
     const limit = Math.min(Math.max(Math.trunc(Number(url.searchParams.get('limit'))||settings.maxMessages),1),2000);
     const sinceAt = settings.retentionDays > 0 ? Date.now() - settings.retentionDays * 86_400_000 : 0;
     const raw=url.searchParams.get('before');const beforeSeq=raw===null?undefined:Number(raw);if(raw!==null&&(!Number.isSafeInteger(beforeSeq)||beforeSeq<1))return fail(400,'Invalid history cursor');
-    const all = [...await readMailbox(root, { box: 'in', peer, limit:limit+1, sinceAt,beforeSeq }), ...await readMailbox(root, { box: 'out', peer, limit:limit+1, sinceAt,beforeSeq })].sort((a,b)=>a.seq-b.seq);
+    const query = { peer, limit: limit + 1, sinceAt, beforeSeq };
+    // Local delivery stores two copies. The received copy carries the agent and owner read state.
+    const incoming = await readMailbox(root, { ...query, box: 'in' });
+    const local = peer === await selfName(root);
+    const outgoing = local ? [] : await readMailbox(root, { ...query, box: 'out' });
+    // The desktop composer has no agent sender. Show the owner's messages as "You".
+    if (local) for (const message of incoming) {
+      if (!message.fromAgent) message.box = 'out';
+    }
+    const all = [...incoming, ...outgoing].sort((a,b)=>a.seq-b.seq);
     const page=all.slice(-limit);return {status:200,json:{messages:page,hasMore:all.length>limit,nextBefore:all.length>limit?page[0].seq:null}};
   }],
   ['GET /api/mail/outbox', async ({ root, url }) => ({status:200,json:outboxStatus(root,{peer:url.searchParams.get('peer')||undefined,beforeSeq:Number(url.searchParams.get('before'))||undefined})})],

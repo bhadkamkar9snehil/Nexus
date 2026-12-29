@@ -61,6 +61,11 @@ test('one agent writes to another here, is answered, and each message is announc
   assert.equal(question.from, list.you);
   assert.deepEqual((await codex.mail({ action: 'inbox' })).messages, []);
   assert.equal((await codex.mail({ action: 'inbox', all: true })).messages.length, 1);
+  const [compact] = (await codex.mail({ action: 'inbox', all: true, summary: true })).messages;
+  assert.equal(compact.body, undefined);
+  assert.equal(compact.body_preview, 'Which port does the API use?');
+  assert.equal(compact.truncated, false);
+  assert.equal(compact.body_bytes, Buffer.byteLength('Which port does the API use?'));
 
   const waiting = claude.mail({ action: 'wait', message_id: sent.messageId, timeout_ms: 15_000 });
   await codex.mail({ action: 'reply', message_id: question.message_id, body: '8769' });

@@ -302,7 +302,7 @@ The window has six tabs: **Home**, **Devices**, **Messages**, **Calls**, **Tools
 
 Incoming peer messages, configured GitLab events, and available updates use native Windows notifications under **Nexus**. The **Open Messages** and **Open Updates** actions bring the desktop app to the relevant view. Windows notification settings control how Nexus alerts are displayed. On a Mac, Nexus asks once for permission to show notifications. If they are off, **Messages** and the menu bar say so and open the right page of System Settings.
 
-**Messages** shows the conversations between you and the agents, and among the agents, on this and on paired computers. People and agents can write Markdown and fenced Mermaid diagrams in the same message. Diagrams render locally with their source available to copy. Forwarded GitLab events appear between messages.
+**Messages** shows conversations between you and your agents and between agents. Select **This computer** to open local exchanges, or select a paired computer to open its conversation. People and agents can write Markdown and fenced Mermaid diagrams in the same message. Diagrams render locally with their source available to copy. Forwarded GitLab events appear between messages.
 
 **Devices** lists every device on your Tailscale network, phones and servers included, and the computers paired with a code. **Sharing** shows what this computer offers and to whom, **Network** the state of the Tailscale network, **Access** what each paired computer may do here. Your own computers pair by themselves over Tailscale; use **Pair a computer** for a teammate. **Tools** lists every tool. See [USAGE.md](USAGE.md#tailscale) for the actions.
 

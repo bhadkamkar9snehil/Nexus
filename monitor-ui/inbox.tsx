@@ -53,6 +53,18 @@ function useThreadScroll(peer:string,newest:string|undefined,visible:boolean,fil
  return {history,atBottom,jumpLatest,onScroll:sync,resetScroll};
 }
 
+const computerLabel = (peer: Peer) => peer.local ? 'This computer' : peer.name;
+
+function useActiveConversation(peers: Peer[], peer: string, summaries: Summary[]) {
+  const byPeer = new Map(summaries.map(summary => [summary.peer, summary]));
+  const recent = (computer: Peer) => byPeer.get(computer.name)?.latest.at ?? 0;
+  const ordered = [...peers].sort((a, b) => recent(b) - recent(a));
+  const opened = useRef('');
+  const active = peers.find(p => p.name === peer) ?? peers.find(p => p.name === opened.current) ?? ordered[0];
+  useEffect(() => { if (active) opened.current = active.name; }, [active]);
+  return { active, ordered, byPeer };
+}
+
 // A messaging page: the computers in a row, the open conversation below, and the composer stays put.
 export function InboxView({ peer, open }: { peer: string; open: (name: string) => void }) {
   const { info, error } = usePeerInfo('inbox');
@@ -69,11 +81,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
     e=>setSummaryError((e as Error).message),revision);
   usePoll('/api/agents',30000,r=>Agents(r.computers??[]));
 
-  const peers = info?.peers ?? [];
-  const byPeer = new Map(summaries.map(s => [s.peer, s]));
-  const recent = (p: Peer) => byPeer.get(p.name)?.latest.at ?? 0;
-  const ordered = [...peers].sort((a, b) => recent(b) - recent(a));
-  const active = peers.find(p => p.name === peer) ?? ordered[0];
+  const { active, ordered, byPeer } = useActiveConversation(info?.peers ?? [], peer, summaries);
   const activeName = active?.paired ? active.name : '';
   const messages = activeName && thread?.peer === activeName ? thread.messages : undefined;
   const { activeThread, setActiveThread, threads, selectedThread, threadMessages, createThread } = useConversationThreads(messages, activeName);
@@ -115,7 +123,7 @@ export function InboxView({ peer, open }: { peer: string; open: (name: string) =
     </header>
     {(filtering||narrowed)&&<FilterBar query={messageQuery} scope={scope} agent={agent} names={names} narrowed={narrowed} change={v=>{if(v.query!=null)setMessageQuery(v.query);if(v.scope)setScope(v.scope);if(v.agent!=null)setAgent(v.agent);}}/>}
     {statusError&&<p role="status" className="nx-notice nx-notice-bad">{statusError}</p>}
-    <ConversationHistory history={history} onScroll={onScroll} messages={threadMessages} shown={shown} activeName={activeName} name={active.name} mailError={mailError} presented={presented} saved={saved} toggleSaved={toggleSaved} onChange={()=>refreshMail(n=>n+1)}/>
+    <ConversationHistory history={history} onScroll={onScroll} messages={threadMessages} shown={shown} activeName={activeName} name={computerLabel(active)} mailError={mailError} presented={presented} saved={saved} toggleSaved={toggleSaved} onChange={()=>refreshMail(n=>n+1)}/>
     {!atBottom&&<div className="chat-jump"><button onClick={jumpLatest}>Jump to latest</button></div>}
     {activeName && <Compose key={activeName} peer={active} agents={running} selectedAgent={agent} activeThread={selectedThread} onSent={() => refreshMail(n => n + 1)} />}
   </section>;
@@ -131,7 +139,7 @@ function FilterBar({query,scope,agent,names,narrowed,change}:Filters&{names:stri
 }
 const scopes:[MessageScope,string][]=[['all','All messages'],['important','Important'],['saved','Saved'],['events','GitLab events'],['pending','Delivery problems']];
 function Computer({p,summary,active,open}:{p:Peer;summary?:Summary;active:boolean;open:()=>void}){
- return <button type="button" aria-current={active||undefined} title={peerStatus(p)} onClick={open}><i role="img" aria-label={peerStatus(p)} data-on={p.enabled&&!!p.online||undefined}/>{p.name}{!!summary?.unread&&<b aria-label={summary.unread+' unread'}>{summary.unread}</b>}</button>;
+ return <button type="button" aria-current={active||undefined} title={peerStatus(p)} onClick={open}><i role="img" aria-label={peerStatus(p)} data-on={p.enabled&&!!p.online||undefined}/>{computerLabel(p)}{!!summary?.unread&&<b aria-label={summary.unread+' unread'}>{summary.unread}</b>}</button>;
 }
 
 function ConversationHistory({history,onScroll,messages,shown,activeName,name,mailError,presented,saved,toggleSaved,onChange}:{history:RefObject<HTMLDivElement|null>;onScroll:()=>void;messages:Msg[]|undefined;shown:Msg[]|undefined;activeName:string;name:string;mailError:string;presented:Map<string,Presented>;saved:Set<string>;toggleSaved:(id:string)=>void;onChange:()=>void}){

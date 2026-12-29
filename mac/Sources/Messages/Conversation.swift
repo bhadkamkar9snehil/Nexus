@@ -9,14 +9,14 @@ struct ConversationPane: View {
 
     var body: some View {
         let feed = activeName.isEmpty ? nil : Feeds.conversation(activeName)
-        let problem = feed?.error ?? mail.error ?? Feeds.peers.error
+        let problem = feed?.error ?? mail.error ?? Feeds.messagePeers.error
         VStack(spacing: 0) {
             if model.filtering || model.filter.narrowed { ConversationFilterBar(peer: peer.name, model: model); Divider() }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(Color.dangerText)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 14).padding(.vertical, 6)
             }
-            ConversationHistory(model: model, name: peer.name, empty: emptyWords(feed), toggleSaved: toggleSaved) { await feed?.refresh() }
+            ConversationHistory(model: model, name: peer.label, empty: emptyWords(feed), toggleSaved: toggleSaved) { await feed?.refresh() }
             if !activeName.isEmpty {
                 Divider()
                 Composer(peer: peer, model: model) { await feed?.refresh(); await Feeds.mail.refresh() }.id(activeName)

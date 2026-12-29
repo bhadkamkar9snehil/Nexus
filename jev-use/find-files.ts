@@ -133,6 +133,30 @@ const FRESH_MS = 1500;
 /** A file that Nexus is still writing, under its temporary name. */
 const unfinished = (path: string) => /\.nexus-(?:[0-9a-f-]{36}\.tmp|part)$/i.test(path);
 const indexedDrives = new Set<string>(); // drives that Everything has shown files of; asked once, because it costs a second query
+const JUNK_PATH = /\\(?:System32\\DriverStore|WinSxS|AppData\\Local\\Temp|\\\$Recycle\.Bin|backup-\d{4}-\d{2}-\d{2})\\/i;
+const depthOf = (path: string) => (path.match(/[\\/]/g) ?? []).length;
+const queryTokens = (query: string) => [...new Set(query.toLowerCase().match(/[a-z0-9]{2,}/g) ?? [])];
+const fileExt = (name: string) => { const dot = name.lastIndexOf('.'); return dot > 0 ? name.slice(dot).toLowerCase() : ''; };
+export function preRankCandidates(rows: FileRow[], pattern: string, query: string): FileRow[] {
+  const cleanPattern = pattern.replace(/[*?]/g, '').toLowerCase();
+  const tokens = queryTokens(query);
+  const score = (row: FileRow) => {
+    const name = row.name.toLowerCase(), lower = row.path.toLowerCase();
+    let points = 0;
+    if (cleanPattern && name === cleanPattern) points += 40;
+    else if (cleanPattern && name.startsWith(cleanPattern)) points += 20;
+    for (const token of tokens) {
+      if (name.includes(token)) points += 12;
+      else if (lower.includes(token)) points += 4;
+    }
+    if (JUNK_PATH.test(row.path)) points -= 25;
+    if (noisyPath(row.path)) points -= 15;
+    if (row.isDirectory && tokens.some(t => t === 'repo' || t === 'repository' || t === 'folder' || t === 'source' || t === 'project')) points += 8;
+    if (!row.isDirectory && fileExt(name) && tokens.includes(fileExt(name).slice(1))) points += 6;
+    return points - depthOf(row.path);
+  };
+  return [...rows].sort((a, b) => score(b) - score(a) || a.path.localeCompare(b.path));
+}
 async function driveIndexed(drive: string, signal?: AbortSignal) {
   if (!indexedDrives.has(drive) && Number(await everything(['-get-result-count', ...folderFilter(drive + ':')], { signal })) > 0) indexedDrives.add(drive);
   return indexedDrives.has(drive);
@@ -145,7 +169,7 @@ async function findWithEverything(options: Options): Promise<Found> {
   const drive = (/^([A-Za-z]):/.exec(pathFilter)?.[1] ?? options.drive).toUpperCase();
   try {
     let rows = await searchEverything(options, { waitMs, signal });
-    if (rows.every(row => unfinished(row.path))) {
+    if (rows.length > 0 && rows.every(row => unfinished(row.path))) {
       await setTimeout(FRESH_MS, undefined, { signal }); // the index learns of a new file about a second later
       rows = await searchEverything(options, { waitMs, signal });
     }
@@ -161,16 +185,37 @@ async function findWithEverything(options: Options): Promise<Found> {
   }
 }
 
+type FileRanking = Awaited<ReturnType<typeof rankSearch>>['semantic'] | { status: 'not_requested' };
+
+export function displayRankedFiles(pool: FileRow[], limit: number, semantic: FileRanking) {
+  if (!('ranking' in semantic)) return { matches: pool.slice(0, limit), semantic };
+  const visible = (semantic.status === 'ranked'
+    ? semantic.ranking.map(({ index }) => index)
+    : pool.map((_, index) => index)).slice(0, limit);
+  const positions = new Map(visible.map((original, display) => [original, display]));
+  const ranking = semantic.ranking.flatMap(item => {
+    const index = positions.get(item.index);
+    return index === undefined ? [] : [{ ...item, index }];
+  });
+  return { matches: visible.map(index => pool[index]!), semantic: { ...semantic, ranking } };
+}
+
 export async function findFiles(options: Options, addUsage: (usage: unknown) => void) {
   const started = Date.now();
-  const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (mac ? findWithSpotlight(options) : usesEverything() ? findWithEverything(options) : findWithUffs(options));
+  // When Jev ranks candidates, fetch wider first so good matches are not truncated away before ranking.
+  const fetchLimit = options.query ? Math.max(options.limit, LIMITS.rankedFiles) : options.limit;
+  const searchOptions = fetchLimit === options.limit ? options : { ...options, limit: fetchLimit };
+  const { engine, rows, coverage, notice, partial = false, status = 'done' } = await (mac ? findWithSpotlight(searchOptions) : usesEverything() ? findWithEverything(searchOptions) : findWithUffs(searchOptions));
   const limited = partial || rows.length > options.limit;
   // Names ranked by Jev leave this computer. Otherwise generated folders only move to the end.
   const visible = rows.filter(r=>!unfinished(r.path)&&!(options.query ? protectedPath : hiddenPath)(r.path));
-  const matches = [...visible.filter(r=>!noisyPath(r.path)), ...visible.filter(r=>noisyPath(r.path))].slice(0, options.limit);
+  const pool = options.query
+    ? preRankCandidates(visible, options.pattern, options.query).slice(0, LIMITS.rankedFiles)
+    : [...visible.filter(r=>!noisyPath(r.path)), ...visible.filter(r=>noisyPath(r.path))].slice(0, options.limit);
   const searchMs = Date.now() - started;
-  const ranked=options.query&&matches.length?await rankSearch(matches,options.query,LIMITS.rankedFiles,addUsage):
-    {best:null,semantic:{status:'not_requested'},ranked:0,decisions:0};
+  const ranked=options.query&&pool.length?await rankSearch(pool,options.query,LIMITS.rankedFiles,addUsage):
+    {best:null,semantic:{status:'not_requested' as const},ranked:0,decisions:0};
   const { ranked: rankedCandidates, ...choice } = ranked;
-  return JSON.stringify({ status, engine, coverage, notice, matches, ...choice, limited, rankedCandidates, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
+  const { matches, semantic } = displayRankedFiles(pool, options.limit, ranked.semantic);
+  return JSON.stringify({ status, engine, coverage, notice, ...choice, matches, semantic, limited, rankedCandidates, search_ms: searchMs, elapsed_ms: Date.now() - started, steps: 0 });
 }

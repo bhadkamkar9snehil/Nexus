@@ -31,13 +31,13 @@ struct ConversationBar: View {
         return Button { model.thread = ""; if !chosen { open(peer.name) } } label: {
             HStack(spacing: 6) {
                 Circle().fill(peer.enabled && peer.online == true ? Color.green : Color.secondary.opacity(0.45)).frame(width: 7, height: 7).accessibilityHidden(true)
-                Text(peer.name).fontWeight(chosen ? .semibold : .regular).lineLimit(1).frame(maxWidth: 200).fixedSize(horizontal: true, vertical: false)
+                Text(peer.label).fontWeight(chosen ? .semibold : .regular).lineLimit(1).frame(maxWidth: 200).fixedSize(horizontal: true, vertical: false)
                 if unread > 0 { UnreadMark(count: unread) }
             }
             .padding(.horizontal, 10).padding(.vertical, 5).background(chosen ? Color.accentColor.opacity(0.16) : .clear, in: .rect(cornerRadius: 7)).contentShape(.rect)
         }
-        .buttonStyle(.plain).help(peer.name + ", " + peer.status)
-        .accessibilityLabel("\(peer.name), \(peer.status)" + (unread > 0 ? ", \(unread) unread" : "")).accessibilityAddTraits(chosen ? .isSelected : [])
+        .buttonStyle(.plain).help(peer.label + ", " + peer.status)
+        .accessibilityLabel("\(peer.label), \(peer.status)" + (unread > 0 ? ", \(unread) unread" : "")).accessibilityAddTraits(chosen ? .isSelected : [])
     }
 
     private var topics: some View {

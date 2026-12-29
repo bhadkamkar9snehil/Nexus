@@ -4,7 +4,7 @@ import { follow } from './changes';
 import { cn } from './utils';
 
 export type Kind = 'chat' | 'mail';
-export type Peer = { name: string; url: string; enabled: boolean; paired: boolean; own: boolean; route?: 'lan' | 'tailscale' | 'relay'; online: boolean | null; allow: Record<Kind, boolean> & {tools?:boolean} };
+export type Peer = { name: string; local?: boolean; url: string; enabled: boolean; paired: boolean; own: boolean; route?: 'lan' | 'tailscale' | 'relay'; online: boolean | null; allow: Record<Kind, boolean> & {tools?:boolean} };
 export type Info = { self: { name: string; addresses: string[]; tailscale: boolean }; peers: Peer[] };
 type InboxPeerInfo = Pick<Info, 'peers'>;
 export type Msg = { id: string; trace?:string;thread?:string;project?:string;messageId?:string;inReplyTo?:string;requestKey?:string;deliveryState?:string;confirmation?:string;attempts?:number;nextAttemptAt?:number;lastError?:string;expiresAt?:number;box:'in'|'out';at:number;kind:Kind|'conversation';subject?:string;body:string;read:boolean;fromAgent?:string;toAgent?:string;readBy?:string };

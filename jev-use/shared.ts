@@ -314,7 +314,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   const identity=String(client?.name??'Unknown').slice(0,100);
   const clientVersion=String(client?.version??'').slice(0,60);
   const requestBytes=Buffer.byteLength(JSON.stringify(params.arguments??{}));
-  const requestFields=fields(params.arguments,Object.keys(registry.list().find(t=>t.name===params.name)?.inputSchema.properties??{}));
+  const requestFields=fields(params.arguments,Object.keys(registry.get(params.name)?.inputSchema.properties??{}));
   const usageSamples:{atMs:number;inputTokens:number;outputTokens:number}[]=[];
   let executionMs:number|undefined;
   let preparationMs:number|undefined;

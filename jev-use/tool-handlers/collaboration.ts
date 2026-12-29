@@ -61,12 +61,20 @@ export function registerCollaborationTools(registry: ToolRegistry<ToolInvocation
         if (!message || message.box !== 'in') throw new Error('No received message has this message_id');
         return write(message.peer + (message.fromAgent ? '/' + message.fromAgent : ''), { inReplyTo: message.messageId, thread: message.thread });
       }
-      case 'inbox': return done({ messages: readMine(root, { all: args.all === true, limit: args.limit as number | undefined }) });
+      case 'inbox': return done({ messages: readMine(root, { all: args.all === true, limit: args.limit as number | undefined, summary: args.summary === true }) });
       case 'wait': {
-        const messages = await waitMine(root, { answerTo: args.message_id as string | undefined, ms: (args.timeout_ms as number | undefined) ?? 30_000 });
+        const messages = await waitMine(root, { answerTo: args.message_id as string | undefined, ms: (args.timeout_ms as number | undefined) ?? 30_000, summary: args.summary === true });
         return done({ result: messages.length ? 'message' : 'timeout', messages });
       }
-      case 'status': { const sent = delivery(); return done({ delivery: sent, answers: sent ? answersTo(root, sent.messageId).map(m => ({ message_id: m.messageId, from: m.peer + (m.fromAgent ? '/' + m.fromAgent : ''), body: m.body })) : [] }); }
+      case 'status': {
+        const sent = delivery(), compact = args.summary === true;
+        return done({ delivery: sent, answers: sent ? answersTo(root, sent.messageId).map(m => {
+          const base = { message_id: m.messageId, from: m.peer + (m.fromAgent ? '/' + m.fromAgent : '') };
+          if (!compact) return { ...base, body: m.body };
+          const text = String(m.body ?? '');
+          return { ...base, body_preview: text.length > 240 ? text.slice(0, 240) + '...' : text, body_bytes: Buffer.byteLength(text), truncated: text.length > 240 };
+        }) : [] });
+      }
       case 'outbox': return done({ outbox: outboxStatus(root, { peer: args.to as string | undefined, limit: args.limit as number | undefined, beforeSeq: args.before_seq as number | undefined }) });
       case 'retry': return done({ delivery: retryOutbound(root, required('message_id')) });
       case 'cancel': return done({ delivery: cancelOutbound(root, required('message_id')) });

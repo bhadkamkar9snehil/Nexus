@@ -220,6 +220,18 @@ function retryDelay(response,now){
  const seconds=Number(value);return Number.isFinite(seconds)?Math.max(0,seconds*1000):Math.max(0,Date.parse(value)-now)||0;
 }
 const transientStatus=s=>s===408||s===429||s>=500;
+function peerErrorType(state,error,httpStatus){
+ if(state==='delivered')return undefined;
+ const text=String(error??'');
+ if(/deadline|timed? ?out/i.test(text)||httpStatus===408)return 'timeout';
+ if(/unreachable|network response lost/i.test(text))return 'connection';
+ if(/receipt/i.test(text))return 'receipt_invalid';
+ if(/protocol|claim expired/i.test(text))return 'protocol_error';
+ if(/grant|pairing|older Nexus/i.test(text))return 'policy_refused';
+ if(Number.isInteger(httpStatus)&&httpStatus>=500)return 'http_server_error';
+ if(Number.isInteger(httpStatus)&&httpStatus>=400)return 'http_refused';
+ return state==='failed'?'refused':'transport_error';
+}
 export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,random=Math.random}={}){
  const {wire,peer:to,message_id:messageId}=claim,kind=wire.kind;
  const span=beginPeerSpan(root,'peer_send',{peer:to,kind,trace:wire.trace,parent:wire.parentSpanId,messageId,agentId:wire.fromAgent,bytes:Buffer.byteLength(wire.body)});
@@ -228,7 +240,7 @@ export async function deliverClaim(root,claim,{fetcher=fetch,clock=Date.now,rand
  const settle=(state,error,extra={})=>{
   if(state==='failed'&&priorAmbiguous)state='uncertain';
   const receipt=settleOutbound(root,claim,{state,error,now:clock(),random,...extra});
-  span.finish(state==='delivered'?'passed':state==='failed'?'blocked':'error',state==='delivered'?'delivered':state==='failed'?'refused':'transport_error',{httpStatus});
+  span.finish(state==='delivered'?'passed':state==='failed'?'blocked':'error',state==='delivered'?'delivered':state==='failed'?'refused':'transport_error',{httpStatus,errorType:peerErrorType(state,error,httpStatus)});
   return receipt;
  };
  if(claim.fleet)return settle('failed','Written by an older Nexus for its agent jobs');

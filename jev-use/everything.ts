@@ -25,13 +25,18 @@ export class IndexNotReady extends Error {
 const appFolders = (env: NodeJS.ProcessEnv) => [join(env.ProgramFiles ?? '', 'Everything'), join(env['ProgramFiles(x86)'] ?? '', 'Everything')];
 export const everythingInstalled = (env = process.env) => appFolders(env).some(folder => existsSync(join(folder, 'Everything.exe')));
 
+const PATH_CACHE_MS = 60_000;
+let cachedPaths: { at: number; paths: Paths } | undefined;
 export function everythingPaths(env = process.env): Paths | undefined {
+  if (env === process.env && cachedPaths && Date.now() - cachedPaths.at < PATH_CACHE_MS) return cachedPaths.paths;
   const locate = (file: string, folders: string[]) => folders.filter(isAbsolute).map(folder => join(folder, file)).find(existsSync);
   if (process.platform === 'darwin') return undefined;
   const local = env.LOCALAPPDATA ?? '', path = (env.PATH ?? env.Path ?? '').split(';');
   const cli = locate('es.exe', [join(import.meta.dirname, '..', 'runtime'), join(local, 'Microsoft', 'WindowsApps'), join(local, 'Microsoft', 'WinGet', 'Links'), ...appFolders(env), ...path]);
   const app = locate('Everything.exe', [...appFolders(env), ...path]);
-  return cli && app ? { cli, app } : undefined;
+  const found = cli && app ? { cli, app } : undefined;
+  if (env === process.env && found) cachedPaths = { at: Date.now(), paths: found };
+  return found;
 }
 
 const runCli: Run = async (cli, args, timeout, signal) =>
@@ -50,7 +55,7 @@ export async function everything(args: string[], control: Control = {}) {
     } catch (error) {
       signal?.throwIfAborted();
       const { code, killed } = error as { code?: unknown; killed?: boolean };
-      if (code !== NOT_RUNNING && code !== QUERY_FAILED && !killed) throw new Error(`Everything search failed (es.exe ${code ?? 'error'})`);
+      if (code !== NOT_RUNNING && code !== QUERY_FAILED && !killed) throw new Error(`Everything search unavailable (es.exe ${code ?? 'error'})`);
       if (attempt === 0 && code === NOT_RUNNING && waitMs > 0) start(paths.app);
       if (Date.now() + retryMs > deadline) throw new IndexNotReady(code === NOT_RUNNING);
       await pause(retryMs, undefined, { signal });

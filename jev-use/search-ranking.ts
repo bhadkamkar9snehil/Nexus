@@ -39,7 +39,7 @@ export async function rankSearch<T extends { path: string; line?: number }>(matc
   const ranked = await optionalJev(() => rankOptions(options, query, addUsage, client ?? jevClient()));
   if (ranked.status === 'unavailable') return { best: null, confidence: null, semantic: ranked, ranked: 0, decisions: 0 };
   const { fit, selected, confidence, probabilities, model } = ranked.result, p = probabilities[selected] ?? 0;
-  const order = Object.keys(options).map((name, index) => ({ index, probability: probabilities[name] ?? 0 })).sort((a, b) => b.probability - a.probability);
+  const order = Object.keys(options).map(name => ({ index: candidates.indexOf(options[name]!), probability: probabilities[name] ?? 0 })).sort((a, b) => b.probability - a.probability);
   const best = fit >= THRESHOLDS.fits && p >= THRESHOLDS.best ? options[selected]! : null;
   return { best, confidence, semantic: { status: best ? 'ranked' : 'uncertain', model, fit, probability: p, ranking: order }, ranked: candidates.length, decisions: 1 };
 }

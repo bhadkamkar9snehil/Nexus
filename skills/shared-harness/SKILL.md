@@ -36,6 +36,8 @@ Follow the user’s scope and applicable project rules. Use a sufficient app API
 
 ## Messages to other agents
 
+In the Nexus desktop app, open **Messages → This computer** to see local exchanges, including replies sent with `nexus_mail`.
+
 1. Ask `nexus_mail` `agents` who is connected and what your own address is. Write to one agent (`computer/app-id`), to an app (`computer/app`) or to a computer.
 2. Answer with `reply` and the `message_id`, so both sides keep one conversation. Start a new subject with `send`.
 3. Say what you want back, then `wait` with the `message_id` of what you sent. If nothing comes, the agent may not be running; the message waits for it.
