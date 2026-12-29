@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addPeer, listPeers, markRead, readMailbox, receive, sendMessage, setPeer } from '../../peers.mjs';
 import { peerDelivery } from '../../tests/peer-delivery-fixture.mjs';
-import { advanceClaim, claimMessage, consumerConfig, consumptionView } from '../../peer-message-store.mjs';
+import { advanceClaim, claimMessage, consumerConfig, consumptionView, dueReceipts } from '../../peer-message-store.mjs';
 
 async function pair() {
   const a = await mkdtemp(join(tmpdir(), 'nexus-a-'));
@@ -60,4 +60,16 @@ test('unknown tokens are rejected and tokens are never listed', async () => {
   const { b } = await pair();
   assert.equal(await receive(b, 'Bearer nope', { kind: 'mail', body: 'x' }, undefined), 401);
   assert.ok(!JSON.stringify(await listPeers(b)).includes('inbound'));
+});
+
+test('a message that stays unprocessed is asked about ever more rarely', async () => {
+  const { a, fetcher } = await pair();
+  await sendMessage(a, { to: 'mahesh', subject: 'Pipeline passed', body: 'Done' }, fetcher);
+  const day = 24 * 3600_000;
+  let now = Date.now(), asked = 0;
+  const end = now + day;
+  for (; now < end; now += 10_000) asked += dueReceipts(a, now).length;
+  assert.ok(asked > 20 && asked < 80, `asked ${asked} times in a day`);
+  assert.equal(dueReceipts(a, now + 6 * 3600_000).length, 1);
+  assert.equal(dueReceipts(a, now + 7 * 3600_000).length, 0);
 });

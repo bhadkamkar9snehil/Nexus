@@ -4,7 +4,7 @@
 
 ## Platform
 
-web
+web on Windows, native macOS on the Mac
 
 ## Users
 
@@ -16,11 +16,11 @@ Nexus provides a shared computer-use harness and a desktop workspace for multi-a
 
 ## Positioning
 
-Use the same tools, communication and recorded work across supported agent runtimes and paired devices. The native desktop app (Windows, and the Mac menu bar app with the same screens) is the user-facing workspace; its internal loopback monitor is not a separate browser product.
+Use the same tools, communication and recorded work across supported agent runtimes and paired devices. The desktop app is the user-facing workspace: on Windows, and as a native menu bar app with the same places and features on the Mac; its internal loopback monitor is not a separate browser product.
 
 ## Operating Context
 
-Windows x64 with PowerShell 5.1 setup, and Apple silicon Macs. The desktop app renders the existing React interface through WebView2 on Windows and WebKit on the Mac. The Node monitor serves its prebuilt assets, and TypeScript MCP exposes the existing tools. Browser, desktop and fast file/content search use installed executors. Jev supplies bounded judgments. Codex and Claude are established agent runtimes; Antigravity and optional Hermes are additional integrations, subject to actual availability. Local Ollama is optional.
+Windows x64 with PowerShell 5.1 setup, and Apple silicon Macs. On Windows the desktop app renders the React interface through WebView2, from prebuilt assets that the Node monitor serves. On the Mac the interface is SwiftUI, without any web view, and reads the same local API. TypeScript MCP exposes the existing tools. Browser, desktop and fast file/content search use installed executors. Jev supplies bounded judgments. Codex and Claude are established agent runtimes; Antigravity and optional Hermes are additional integrations, subject to actual availability. Local Ollama is optional.
 
 ## Capabilities and Constraints
 
@@ -36,7 +36,7 @@ Nexus uses the established Chitragupta-derived theme and components. Preserve li
 
 ## Evidence on Hand
 
-The repository contains monitor-ui/PROVENANCE.md, monitor-ui/operations-design.md, docs/screenshots and the actual React/CSS source. Screenshots use fixture data and do not establish live provider capability. GitLab issues describe remaining work; do not present unimplemented collaboration features as complete.
+The repository contains monitor-ui/PROVENANCE.md, DESIGN.md, docs/screenshots, the React/CSS source and the SwiftUI source in mac/Sources. Screenshots use fixture data and do not establish live provider capability. GitLab issues describe remaining work; do not present unimplemented collaboration features as complete.
 
 ## Product Principles
 

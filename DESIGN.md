@@ -2,31 +2,27 @@
 name: Nexus
 description: Compact desktop workspace for multi-agent coordination and harness operations.
 colors:
-  brand: "#4ceea8"
-  background: "oklch(1 0 0)"
-  foreground: "oklch(0.12 0 0)"
-  canvas: "oklch(0.945 0 0)"
-  surface: "oklch(1 0 0)"
-  surface-2: "oklch(0.965 0 0)"
-  surface-3: "oklch(0.925 0 0)"
-  muted-foreground: "oklch(0.42 0 0)"
-  subtle-foreground: "oklch(0.52 0 0)"
-  border: "oklch(0.9 0 0)"
-  border-strong: "oklch(0.82 0 0)"
-  warning: "oklch(0.52 0.13 60)"
-  destructive: "oklch(0.57 0.2 25)"
-  dark-background: "oklch(0.235 0 0)"
-  dark-foreground: "oklch(0.96 0 0)"
-  dark-canvas: "oklch(0.18 0 0)"
-  dark-surface: "oklch(0.215 0 0)"
-  dark-surface-2: "oklch(0.25 0 0)"
-  dark-surface-3: "oklch(0.29 0 0)"
-  dark-muted-foreground: "oklch(0.74 0 0)"
-  dark-subtle-foreground: "oklch(0.64 0 0)"
-  dark-border: "oklch(0.275 0 0)"
-  dark-border-strong: "oklch(0.36 0 0)"
-  dark-warning: "oklch(0.83 0.13 80)"
-  dark-destructive: "oklch(0.7 0.17 25)"
+  brand: "#0088ff"
+  background: "#ffffff"
+  foreground: "#1d1d1f"
+  canvas: "#f6f6f6"
+  surface: "#ffffff"
+  surface-2: "#f4f4f5"
+  surface-3: "#e9e9eb"
+  muted-foreground: "#636366"
+  subtle-foreground: "#6e6e73"
+  warning: "#a85400"
+  destructive: "#d70015"
+  dark-background: "#1e1e1e"
+  dark-foreground: "#e6e6e6"
+  dark-canvas: "#282828"
+  dark-surface: "#1e1e1e"
+  dark-surface-2: "#2a2a2a"
+  dark-surface-3: "#3a3a3b"
+  dark-muted-foreground: "#a9a9ad"
+  dark-subtle-foreground: "#98989d"
+  dark-warning: "#ff9f3d"
+  dark-destructive: "#ff6b6e"
 typography:
   collaboration-heading:
     fontFamily: "Geist, ui-sans-serif, system-ui, sans-serif"
@@ -74,69 +70,108 @@ spacing:
 components:
   panel:
     backgroundColor: "{colors.surface}"
-    rounded: "{rounded.square}"
-    padding: "8px"
+    rounded: "12px"
+    padding: "14px"
   button:
-    rounded: "{rounded.square}"
+    rounded: "{rounded.md}"
     height: "36px"
     padding: "0 12px"
   button-small:
-    rounded: "{rounded.square}"
+    rounded: "{rounded.md}"
     height: "32px"
-    padding: "0 8px"
+    padding: "0 10px"
+    fontSize: "13px"
   navigation-rail:
-    width: "48px"
-  workspace-header:
-    height: "40px"
-  workflow-progress:
-    height: "16px"
+    width: "80px"
+  page-bar:
+    height: "52px"
+  control:
+    height: "30px"
 ---
 
 # Design
 
 <!-- impeccable:design-map -->
 Name: Nexus
-Colors: brand #4ceea8, background oklch(0.975 0 0), foreground oklch(0.2 0 0), canvas oklch(0.945 0 0), surface oklch(1 0 0), surface-2 oklch(0.965 0 0), surface-3 oklch(0.925 0 0), muted-foreground oklch(0.42 0 0) (+17 more in the frontmatter)
+Colors: brand #0088ff, background #ffffff, foreground #1d1d1f, canvas #f6f6f6, surface #ffffff, surface-2 #f4f4f5, surface-3 #e9e9eb, muted-foreground #636366 (+13 more in the frontmatter)
 Fonts: Geist (collaboration-heading, collaboration-body, collaboration-label, collaboration-metadata); GeistMono (identifier)
 Spacing: unit 4px, compact 8px, normal 12px, spacious 16px
 Radius: square 0px, sm 6px, md 8px, lg 10px, xl 14px, 2xl 18px
 Map: monitor-ui/PROVENANCE.md
-Map: monitor-ui/operations-design.md
 Map: monitor-ui/upstream/globals.css
 Map: monitor-ui/upstream/viz.tsx
 Map: monitor-ui/upstream/button.tsx
-Full: .impeccable/design-full.md (read a section when you need its detail)
+
+## Two interfaces, one product
+
+Windows shows the React pages in `monitor-ui`. The Mac app is native SwiftUI in `mac/Sources` and has no web view. Both have the same five places and tabs, the same features and words, and send the same requests to the local service. The content rules below (five places, show first, one pattern for each job, messages, work) hold for both; the sizes, tokens, fonts and class names belong to the React pages. On the Mac, macOS decides those: system font, standard controls, `Table`, sheets, the toolbar and the sidebar, and `Panel`, `More`, `StateLabel`, `Facts` and `ScrollPage` in `mac/Sources/Core/Components.swift` for the few things it does not have. A feature that changes on one side changes on the other in the same commit.
 
 ## Agent UI interaction rules
 
-Use the global Knowns UI, Emil design engineering, Impeccable and Ponytail skills as design references. Use readable text, neutral surfaces, one accent and visible keyboard focus. Use existing Nexus components and telemetry. Do not import a second run store or a component library when a smaller implementation preserves behavior. Keep frequent controls instantaneous; reserve motion for necessary feedback and respect reduced motion. Test extreme tool names, missing values, empty data, keyboard operation, light and dark themes, narrow widths and disconnected states. Use a shared time axis for trace bars; overlap is concurrency, not causality. Missing duration stays unknown. Never expose payload values that Nexus does not retain. Work serially without subagents.
+Use the global Knowns UI, Emil design engineering, Impeccable and Ponytail skills as design references. Use readable text, neutral surfaces, one accent and visible keyboard focus. Use existing Nexus components and telemetry. Do not import a second run store or a component library when a smaller implementation preserves behavior. Keep frequent controls instantaneous; reserve motion for necessary feedback and respect reduced motion. Test extreme tool names, missing values, empty data, keyboard operation, light and dark themes, narrow widths and disconnected states. Missing duration stays unknown. Never expose payload values that Nexus does not retain. Work serially without subagents.
 
 References: https://github.com/emilkowalski/skills and https://knowns-ui.com/docs/trace-waterfall.
 
-## Operational height and density
+## Colour
 
-All operational KPI strips are one non-wrapping row; narrow windows scroll horizontally. Metric values use 19 px and labels 12 px. Supporting text remains visible. Primary record tables cap at 640 px and shrink with viewport height; secondary record lists and tables cap at 480 px and shrink with viewport height. Use the shared nexus-kpis and nexus-scroll classes. Keep table headers sticky, preserve keyboard scrolling and avoid stretching short lists. Full-height Workboard and Conversations retain their existing bounded workspace scroll regions.
+The layers follow Apple's Human Interface Guidelines (Color, Dark Mode, Sidebars, Materials) with the values macOS 27 reports for its system colours. Windows uses the same ones. Every colour is a token at the top of `monitor-ui/upstream/globals.css`.
 
-## Shared desktop layout contract
+- **Window**: content lies directly on white, or #1e1e1e in dark. No tinted page behind cards.
+- **Sidebar**: the rail, and the list of conversations share one neutral layer, #f6f6f6 or #282828.
+- **Liquid Glass**: only where macOS itself puts it on the Mac, the sidebar and the toolbar. Apple keeps glass for navigation, so content, tables and messages stay solid. Windows shows the solid sidebar colour.
+- **Groups**: settings and forms are neutral fills without a border; tables have a hairline. Neutrals are never tinted.
+- **Accent**: system blue unless another is chosen. It is for the one filled button, the selection, unread counts, focus, links and own messages. Fills carry white text (`--signal-fill`); words and lines use `--signal`.
+- **Status**: green and blue are only dots. Amber and red also colour their words, because somebody has to act.
+- Icons and agent names stay neutral. Text keeps at least 4.5:1 in both themes and with every accent on offer.
+- The theme is Automatic, Light or Dark; Automatic follows the system while Nexus is open.
 
-All primary screens use PageFrame from monitor-ui/layout.tsx. The compact 48px navigation is the default; the explicit expanded preference persists across routes. Keep workspace-specific split panes where interaction requires them. Use the shared Panel, Button, MetricStrip and ScrollRegion components. Use one KPI strip without wrapping, 12px panel spacing, 12px metadata, 13px table text, 16px page titles and 8px corners on controls. ScrollRegion owns the data height cap, sticky table header and focus behavior. Primary regions use a larger viewport cap and fill regions use the bounded workspace height. Preserve light and dark themes.
+## Five places
 
-## Command centre
+The rail has five places, each with an icon and a word: Home, Messages, Work, Agents, Settings. A place has at most five tabs, shown in the one bar at the top of every page. `monitor-ui/routes.ts` lists the places and tabs and translates every earlier address, because the Mac menu, the Windows tray, notifications and saved links use them; `mac/Sources/Core/Router.swift` holds the same list for the Mac, where the tabs are in the toolbar. Below 768px the rail becomes a bar at the bottom.
 
-One operational route with Activity & traces, Usage & cost, and Runtime health tabs. The time window and call snapshot are shared. Health observations remain live even when calls are paused. One bounded trace table replaces the two old call tables; retain the full inspector and advanced filters. Usage groups reported records by tool and links individual calls to the inspector. Health uses a compact check table and a detail inspector. Secondary diagnostics collapse. Use the existing shell, palette, component primitives and telemetry, not another library or run store.
+- **Home**: Overview, Calls, Review, Usage, Health. Overview is the first page: a map of the agents that use Nexus here, this computer and the other computers, then what needs the owner, then the latest work. It groups calls into pieces of work; a list of single calls belongs under Calls. The filled accent marks this computer only, lines move only while calls pass, and an empty section is left out.
+- **Messages**: conversations with other computers and their agents.
+- **Work**: Tasks, Workflows, Commands.
+- **Agents**: Agents, Automation, Knowledge, Tools, Rules & limits.
+- **Settings**: General, Devices, Updates, Keys, Guide.
 
-## Conversation content hierarchy
+Add a tab only when it holds something nobody would look for in an existing one. Never add a second navigation inside a page.
 
-Place incoming messages on the left with the remote agent and device name. Place outgoing messages on the right, labeled You for manual sends and Local agent for automation. Use alignment, author text and icons to preserve the distinction in both themes and on narrow windows. GitLab events sit between messages across the transcript.
+## Show first, disclose the rest
 
-Every message is a bordered card: incoming messages sit on the raised surface with a strong border, outgoing messages are signal-tinted with a signal-tinted border, so neither blends into the chat canvas in either theme. Across the application, use spacing and light surface changes to group work, with borders reserved for structural divisions and interactive fields. Keep operational tables compact and page headers visually distinct from their content. Rich messages support fenced Mermaid with an inline preview and readable source.
+A page shows what most visits need. Everything else waits in a `More` disclosure with a title and a short note that says what is inside. Before adding anything, ask which existing element it replaces. Do not repeat a fact that is already on the screen, do not explain what a label already says, and do not show an identifier when a name exists (`toolName`, `words` in data.ts).
 
-The composer uses the same renderer for draft preview and sent messages. Fleet puts goal, acceptance criteria, task kind and target first. Keep policy and context under Routing options, and show the route decision before dispatch.
+## Pictures first on the Mac
 
-Conversations distinguish ordinary chat, mail, forwarded GitLab events, assignments, agent results and delivery or processing problems. Use readable authored headings and bold text. Show recorded state in text, not a decorative badge or colored rail. Give failures and warnings stronger ink; keep routine events compact. Show task metadata only when reported, and never infer success from message delivery. Preserve the original message text for copy. Important includes task assignments and results, releases, recorded failures or uncertain states, and explicitly authored important/warning callouts. Saved is a local-device bookmark, not shared state. Search and filters apply only to the loaded conversation. Long code defaults to a six-line preview; expand or copy the original block. Tables and code scroll inside bounded regions. Keep the composer fixed and preserve scroll position when reading older messages. Hide the optional work inspector when the window becomes narrow.
+A Mac page that shows a set of records opens with a picture of them, and the full list is one click behind it (`ShowingPicker` in mac/Sources/Core/Visuals.swift). One sentence above the picture says what it shows. A mark is a control: clicking it shows what is behind it. The same data looks the same on every page, in the colours of Visuals.swift with words or a legend. Where looking up is the whole job, such as forms, settings and knowledge records, a list stays a list. This follows Apple's guidance on charting data.
 
-## Pickers, threads and Work context (owner order 2026-12-02)
+Never draw a coloured bar down one side of anything: no card, message, row, quote or note (owner direction 2026-12-29). A state is a dot and words, a leading icon or a quiet tint of the whole element.
 
-Configuration uses selections, not typing: Segmented for one of a few choices, ChipSet for several (typing only to add a new value), Toggle for on/off, selects for long lists (monitor-ui/pickers.tsx). Free text stays only for goals, criteria and identifiers. Automation is one page with tabs: Schedules and triggers (templates, mode Off/Test/Live, Repeat/time/timezone selectors), Team workflows, Project knowledge, Grouped chat. The Workboard has List, Board (Queued, Running, Needs you, Done), Dependencies, Timeline and Evidence.
+## One pattern for each job
 
-A thread is one topic inside one project: `thread` plus `project`; no topic means the project General thread; the subject never creates a thread; new threads require a project. Agents follow skills/shared-harness/SKILL.md section Threads. Work context shows the open thread: device, project, thread, agents seen, plus tasks of that project, and says so when a device reports no agent list.
+- `PageFrame` draws the bar: title, tabs, and the page's own controls (`PageActions`) at the right. There is one filled button for a page, and it is there.
+- `Panel` holds one table or one form. No panel or bordered box inside a panel. Records that are not a table are flat `.nx-entry` rows; a list of disclosures is an `.nx-group`.
+- `.nx-toolbar` holds search and filters above the list they act on. Rarely used filters open from one button.
+- A list opens its details in a column at the right, closed with the same `Close` control everywhere. Below 1100px the details come above the list.
+- Forms are at most 720px wide and start at the left edge like everything else.
+- A state is a small coloured dot and words (`State`). Never use colour without the word, and never show a raw state name. See Colour.
+- Tables share one style: sticky header, tabular figures, numbers at the right with `.num`. `.nx-wide` columns disappear on narrow windows.
+- `time()` writes every moment the same way, durations and sizes are written for people, and a fact that was not recorded is left out.
+- Choices are picked, not typed: Segmented for one of a few, ChipSet for several, Toggle for on and off, a select for long lists (pickers.tsx).
+- Before the first answer say "Loading…"; when there is nothing, say what would appear and how to start. When Nexus does not answer, one notice at the top says so, and nothing below repeats it.
+
+## Scale
+
+16px page title, 14px headings and message text, 13px controls, tables and forms, 12px notes, 11px only for the words in the rail. Controls are 30px high. Space comes in steps of 4px: 16px between panels, 14px inside them, 8px between controls. Corners are 8px on controls and 12px on panels. The page scrolls; a table scrolls inside its panel only to keep its header in view.
+
+## Messages
+
+One list: the computers, and under the open one its threads grouped by project. A thread is one topic inside one project; no topic means the project's General thread; the subject never creates a thread; a new thread needs a project. Agents follow the Threads section of skills/shared-harness/SKILL.md.
+
+Incoming messages are at the left, outgoing ones at the right on the accent tint. The header of a message says who, to which agent and when; delivery and processing are shown only while something is unfinished or has failed, and are otherwise in the tooltip of the time. GitLab events sit between messages, quiet unless they are important; a pipeline or merge request is one line with its newest state, and the filters show every update. Never infer success from delivery, and keep the original text for Copy.
+
+The conversation bar switches between Messages, Calls, Call graph and Evidence and opens filters and related work. The composer is one box: text, then one row with attach, formatting, subject, preview, agent and Send. Delivery (sent, received by agents, grouped) is its own view behind one button. Long code shows six lines first; tables and code scroll inside bounded areas. Reading older messages keeps its place.
+
+## Work
+
+Tasks combine workflow steps and single agent tasks. The list is the default; Board, Dependencies, Timeline and Evidence are other views of the same records. A decision that waits for a person is shown at the top of the details, on the warning tint, with its buttons. A new task asks for the goal, how to know it is done, the agent and the kind of work; the chosen agent is shown before anything starts.

@@ -12,6 +12,7 @@ Use the tool schema exposed by the active Nexus connection for arguments and lim
 ## Browser and desktop
 
 - `web_scrape` reads public HTTP(S) content within tool limits and blocks private destinations. `browser_read_page` reads an existing named session without navigating. For related browser actions reuse a named Playwright session. Supply form values under exact accessible labels. CDP workflows requiring generated text can use the optional helper documented by the installation.
+- `safari` and `safari_read` drive Safari on a Mac in its own automation window, without the user's tabs or sign-ins. `open` a URL, `safari_read` the page for node ids, then send all known steps in one `interact`. If the answer says Safari control is turned off, give the user the setting it names; do not change it. End with `quit`.
 - `jev_desktop` needs the exact app/window and a verifiable goal. Packaged apps can use `launch_aumid`; on a Mac give a bundle id there, and `save` to save the document at the end. If macOS does not allow control of that app yet, tell the person; do not try another route. Reuse existing drivers and browser sessions. Respect `session_busy` and desktop locks, and serialize legacy CDP operations. Check the owner before any lock recovery.
 - `shared_cua` is the fastest route when you decide the actions yourself. Call `apps({})`, then `apps({"select": PID})`.
   - Pages: `browser({})` returns text and controls without a screenshot. Put known steps in one `steps` call. Ask for `image` only for a visual question.

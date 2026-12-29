@@ -9,7 +9,8 @@ import { driverSocket, holdCuaService, startCuaService } from '../../cua-service
 
 test('the driver runs while someone holds the service, and is reached directly', { skip: process.platform === 'win32' }, async () => {
   const folder = await mkdtemp(join(tmpdir(), 'nxs-')), socket = join(folder, 'c.sock'), driver = join(folder, 'driver');
-  await writeFile(driver, `#!${process.execPath}\nrequire('node:net').createServer(c => c.on('error', () => {}).end('driver')).listen(process.argv.at(-1));`, { mode: 0o755 });
+  // Through sh, because a first line with the path of Node breaks where that path has a space.
+  await writeFile(driver, `#!/bin/sh\nexec "${process.execPath}" -e "require('node:net').createServer(c => c.on('error', () => {}).end('driver')).listen(process.argv.at(-1))" -- "$@"\n`, { mode: 0o755 });
   const service = await startCuaService({ driver, socket, unusedMs: 100 });
   try {
     const first = await holdCuaService(socket), second = await holdCuaService(socket);

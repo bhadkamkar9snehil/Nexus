@@ -1,31 +1,31 @@
-import {ScrollRegion} from './layout';
-import {useEffect,useMemo,useState} from 'react';
-import {Activity,ArrowDown,ArrowUp,Bot,ChevronLeft,ChevronRight,Globe,HeartPulse,Monitor,RefreshCw,Search,ShieldCheck,Wrench,X} from 'lucide-react';
-import {Panel,IconTile,SegmentBar} from './upstream/viz';
+import {Close,ScrollRegion} from './layout';
+import {useEffect,useState} from 'react';
+import {Panel} from './upstream/viz';
 import {Button} from './upstream/button';
-import {Run,Runtime,Tool,apiUrl,names,group,seconds,number,money,quantile} from './data';
-import {Facts,State} from './widgets';
-import {cn} from './utils';
-const control='h-8 min-w-0 rounded-none border bg-surface px-2 text-xs text-foreground placeholder:text-subtle-foreground';
-export function ToolsView({tools,runs,runtime,error}:{tools:Tool[];runs:Run[];runtime:Runtime|null;error:string}) {
- const [q,Q]=useState(''),[category,C]=useState('All'),[selected,Select]=useState('');
- const visible=tools.filter(t=>(category==='All'||group(t.name)===category)&&(t.name+' '+t.description+' '+(names[t.name]??'')).toLowerCase().includes(q.toLowerCase()));
- const chosen=visible.find(t=>t.name===selected)??visible.find(t=>t.name==='jev_browse')??visible[0];
- return <div className="space-y-3"><div className="grid gap-3 sm:grid-cols-2">{(runtime?.agents??[{name:'Codex',registered:false},{name:'Claude Code',registered:false}]).map(a=><section className="flex items-center gap-3 rounded-xl border bg-surface px-4 py-3" key={a.name}><IconTile icon={Bot}/><div className="min-w-0 flex-1"><h2 className="text-sm font-semibold">{a.name}</h2><p className="text-xs text-muted-foreground">Same local tools · shared automation services</p></div><State value={a.registered?'configured':'unknown'} label={a.registered?'Registered':'Not detected'}/></section>)}</div>
-  <Panel icon={Wrench} title="Capability catalog" meta={`${tools.length} available tools · registration does not prove an authenticated agent task`} pad="none" actions={<label className="flex items-center gap-2"><Search className="size-4 text-subtle-foreground"/><input className={cn(control,'w-44')} aria-label="Search capabilities" placeholder="Search capabilities" value={q} onChange={e=>Q(e.target.value)}/></label>}>
-<div className="flex flex-wrap gap-1 border-b p-2" role="group" aria-label="Tool categories">{['All','Browser','Desktop','Terminal','Search','Network','Decisions'].map(g=><button key={g} onClick={()=>{C(g);Select('');}} aria-pressed={category===g} className={cn('rounded-lg px-3 py-1.5 text-xs',category===g?'bg-foreground text-background':'text-muted-foreground hover:bg-surface-2')}>{g}<span className="ml-2 tabular-nums opacity-70">{g==='All'?tools.length:tools.filter(t=>group(t.name)===g).length}</span></button>)}</div>
-   {error?<p role="alert" className="p-5 text-sm text-destructive">{error}</p>:<div className="grid min-h-80 lg:grid-cols-5"><div className="scrollbar-thin max-h-[560px] overflow-y-auto border-b p-2 lg:col-span-2 lg:border-b-0 lg:border-r">{visible.map(t=>{const activity=runs.filter(r=>r.tool===t.name);return <button key={t.name} onClick={()=>Select(t.name)} className={cn('mb-1 w-full rounded-lg px-2 py-1.5 text-left hover:bg-surface-2',chosen?.name===t.name&&'bg-surface-2')} aria-pressed={chosen?.name===t.name}><div className="flex items-center justify-between gap-3"><span className="text-sm font-medium">{names[t.name]??t.name}</span><span className="text-2xs tabular-nums text-subtle-foreground">{activity.length} calls</span></div><p className="mt-1 font-mono text-2xs text-subtle-foreground">{t.name}</p><div className="mt-2 flex items-center gap-2"><span className="text-2xs text-muted-foreground">{group(t.name)}</span><span className="h-1 min-w-0 flex-1 rounded bg-surface-3"><span className="block h-full rounded bg-signal" style={{width:activity.length?Math.max(4,activity.length/Math.max(1,runs.length)*100)+'%':'0%'}}/></span></div></button>})}{!visible.length&&<p className="p-5 text-sm text-muted-foreground">No capabilities match this filter.</p>}</div>
-    <div className="min-w-0 p-4 lg:col-span-3">{chosen&&visible.some(t=>t.name===chosen.name)?<><div className="flex items-start justify-between gap-3"><div><h3 className="text-base font-semibold">{names[chosen.name]??chosen.name}</h3><p className="mt-1 font-mono text-xs text-subtle-foreground">{chosen.name}</p></div><State value="ready" label="Available"/></div><p className="mt-3 max-w-prose text-meta leading-6 text-muted-foreground">{chosen.description}</p><div className="mt-3"><Facts items={[{label:'Recorded calls',value:runs.filter(r=>r.tool===chosen.name).length},{label:'Median duration',value:(()=>{const p=quantile(runs.filter(r=>r.tool===chosen.name&&r.ms!=null).map(r=>r.ms!),.5);return p==null?'No samples':seconds(p);})()}]}/></div><h4 className="mb-2 mt-5 text-sm font-medium">Inputs</h4><ScrollRegion aria-label="Recorded data"><table className="w-full text-left text-xs"><thead className="text-subtle-foreground"><tr>{['Parameter','Value','Required'].map(v=><th className="border-b py-2 pr-4 font-medium" key={v}>{v}</th>)}</tr></thead><tbody>{Object.entries(chosen.inputSchema.properties).map(([key,p])=><tr key={key} className="border-b last:border-0"><td className="py-2.5 pr-3 font-mono text-2xs">{key}</td><td className="py-2.5 pr-3 text-muted-foreground">{p.enum?p.enum.join(' · '):({string:'Text',integer:'Whole number',number:'Number',object:'Named values',array:'List',boolean:'Yes / no'} as Record<string,string>)[p.type??'']??'Value'}</td><td className="py-2.5">{chosen.inputSchema.required?.includes(key)?'Required':'Optional'}</td></tr>)}</tbody></table>{!Object.keys(chosen.inputSchema.properties).length&&<p className="py-3 text-xs text-muted-foreground">No arguments needed.</p>}</ScrollRegion><p className="mt-4 text-2xs text-subtle-foreground">Call this tool through the agent’s shared_jev connection. This catalog does not execute tasks.</p></>:<p className="text-sm text-muted-foreground">Select a capability to inspect its inputs.</p>}</div>
-   </div>}
-  </Panel><Sessions/></div>;
+import {Run,Runtime,Tool,toolName,group,many,quantile,seconds,number} from './data';
+import {api,useLastAnswers} from './mail';
+const groups=['Browser','Desktop','Terminal','Search','Network','Agents','Decisions','Visual','Nexus'];
+const valueName=(p:Tool['inputSchema']['properties'][string])=>p.enum?p.enum.join(', '):({string:'Text',integer:'Whole number',number:'Number',object:'Named values',array:'List',boolean:'Yes or no'} as Record<string,string>)[p.type??'']??'Value';
+export function ToolsView({runs,runtime}:{runs:Run[];runtime:Runtime|null}){
+ const [tools,Tools]=useState<Tool[]|null>(null),[error,ErrorText]=useState(''),[query,Query]=useState(''),[kind,Kind]=useState(''),[selected,Select]=useState('');
+ useLastAnswers({'/tools':r=>Tools(r.tools)});
+ useEffect(()=>{api('/tools').then(r=>Tools(r.tools)).catch(()=>ErrorText('The list of tools is not available right now.'));},[]);
+ const visible=(tools??[]).filter(t=>(!kind||group(t.name)===kind)&&(t.name+' '+t.description+' '+(toolName(t.name))).toLowerCase().includes(query.toLowerCase()));
+ const chosen=tools?.find(t=>t.name===selected),calls=(name:string)=>runs.filter(r=>r.tool===name),agents=runtime?.agents.filter(a=>a.registered).map(a=>a.name)??[];
+ return <div className={chosen?'nx-split':'min-w-0'}>
+  <section className="nexus-panel" aria-label="Tools">
+   <div className="nx-toolbar"><input type="search" className="nx-input flex-1" aria-label="Search tools" placeholder={tools?'Search '+tools.length+' tools':'Search tools'} value={query} onChange={e=>Query(e.target.value)}/><select className="nx-input" aria-label="Kind" value={kind} onChange={e=>Kind(e.target.value)}><option value="">All kinds</option>{groups.map(g=><option key={g}>{g}</option>)}</select></div>
+   <ScrollRegion primary aria-label="Tool list"><table className="w-full"><thead><tr><th>Tool</th><th>Kind</th><th className="num">Calls</th></tr></thead><tbody>{visible.map(t=><tr key={t.name} aria-selected={t.name===selected}><td><button className="nx-open" onClick={()=>Select(t.name)}>{toolName(t.name)}</button></td><td>{group(t.name)}</td><td className="num">{number(calls(t.name).length)}</td></tr>)}</tbody></table>
+    {!visible.length&&<p className="nx-empty">{error||(tools?'No matching tools.':'Loading tools…')}</p>}</ScrollRegion>
+   {agents.length>0&&<p className="nx-foot">Used by {agents.join(' and ')}</p>}
+  </section>
+  {chosen&&<ToolDetails tool={chosen} runs={calls(chosen.name)} close={()=>Select('')}/>}
+ </div>;
 }
-// Terminal sessions are rarely wanted and slow to list: nothing is fetched until the owner opens them.
-function Sessions() {
- const [open,Open]=useState(false);
- return <div><button onClick={()=>Open(!open)} aria-expanded={open} className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted-foreground hover:bg-surface-2 hover:text-foreground"><ChevronRight className={cn('size-3.5 transition-transform duration-200',open&&'rotate-90')} aria-hidden/>Terminal sessions</button>{open&&<div className="mt-2"><SessionsPanel/></div>}</div>;
-}
-function SessionsPanel() {
- const [sessions,SetSessions]=useState<{session_id:string;pid:number|null;shell:string;state:string;started_at:number;ended_at:number|null;exit_code:number|null}[]|null>(null),[sessionError,SetSessionError]=useState(false);
- useEffect(()=>{let stopped=false;let timer:ReturnType<typeof setTimeout>;const refresh=async()=>{try{const r=await fetch(apiUrl('/sessions'));if(!r.ok)throw new Error();const data=await r.json();if(!stopped){SetSessions(data.sessions);SetSessionError(false);}}catch{if(!stopped)SetSessionError(true);}if(!stopped)timer=setTimeout(refresh,10000);};refresh();return()=>{stopped=true;clearTimeout(timer);};},[]);
- return <Panel icon={Activity} title="Terminal sessions" meta="Registry state · refreshed every 10 seconds" pad="none">{sessionError?<p role="alert" className="p-4 text-sm text-destructive">Terminal sessions unavailable.</p>:sessions===null?<p className="p-4 text-sm text-muted-foreground">Checking sessions…</p>:sessions.length===0?<p className="p-4 text-sm text-muted-foreground">No terminal sessions.</p>:<ScrollRegion aria-label="Recorded data"><table className="w-full text-left text-xs"><thead><tr>{['Session','PID','Shell','State','Duration','Exit code'].map(v=><th className="border-b px-3 py-2 font-medium" key={v}>{v}</th>)}</tr></thead><tbody>{sessions.map(s=><tr key={s.session_id} className="border-b last:border-0"><td className="px-3 py-2 font-mono">{s.session_id.slice(0,8)}</td><td className="px-3 py-2">{s.pid??'—'}</td><td className="px-3 py-2">{s.shell}</td><td className="px-3 py-2"><State value={s.state}/></td><td className="px-3 py-2">{seconds(Math.max(0,(s.ended_at??Date.now())-s.started_at))}</td><td className="px-3 py-2">{s.exit_code??'—'}</td></tr>)}</tbody></table></ScrollRegion>}</Panel>;
+function ToolDetails({tool,runs,close}:{tool:Tool;runs:Run[];close:()=>void}){
+ const inputs=Object.entries(tool.inputSchema.properties),usual=quantile(runs.flatMap(r=>r.ms==null?[]:[r.ms]),.5);
+ return <Panel title={toolName(tool.name)} meta={[tool.name,runs.length&&many(runs.length,'call'),usual!=null&&'usually '+seconds(usual)].filter(Boolean).join(' · ')} pad="none" actions={<Close onClick={close}/>}>
+  <p className="nx-text">{tool.description}</p>
+  {inputs.length>0&&<ScrollRegion aria-label="Inputs"><table className="w-full"><thead><tr><th>Input</th><th>Value</th></tr></thead><tbody>{inputs.map(([key,p])=><tr key={key}><td className="font-mono">{key}{!tool.inputSchema.required?.includes(key)&&<span className="nw-muted font-sans"> optional</span>}</td><td>{valueName(p)}</td></tr>)}</tbody></table></ScrollRegion>}
+ </Panel>;
 }

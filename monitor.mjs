@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { existsSync } from 'node:fs';
+import { existsSync, watch } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import {readRunSnapshot} from './run-history.mjs';
 import { execFile } from 'node:child_process';
@@ -106,8 +106,11 @@ async function startMacParts(root){
   const { startCuaService } = await import('./cua-service.mjs'), { takeNotice } = await import('./mac/notices.mjs');
   const [driver, socket] = await macDriver();
   if (driver) startCuaService({ driver, socket, log: console.error }).catch(e => console.error('Desktop control not started: ' + e.message));
-  let told;
+  let told, calls;
+  // The window reads again when it hears of a change, so it does not have to ask all the time.
+  watch(peersFolder(root), { persistent: false }, (_, name) => { if (name === 'runs.jsonl') calls ??= setTimeout(() => { calls = undefined; tellApp('changed', { calls: true }); }, 1000); });
   whenChanged(async () => {
+    tellApp('changed', {});
     const unread = (await mailboxSummary(root)).reduce((sum, thread) => sum + thread.unread, 0);
     if (unread !== told) tellApp('state', { unread: told = unread });
     const notice = takeNotice();

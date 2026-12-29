@@ -16,9 +16,9 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   const registry = new ToolRegistry<object>(tools);
   assert.equal(registry.list().length, 0);
   assert.equal(new Set(tools.map(tool => tool.name)).size, tools.length);
-  assert.equal(tools.length, 83);
+  assert.equal(tools.length, 85);
   // Preserve the installed catalog in its original order. New tools must not change old contracts.
-  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['nexus_build_diagram','jev_quality','jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow','nexus_get_recent_calls','nexus_get_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_append_file','start_search','get_more_search_results','stop_search','list_searches','nexus_read_image','jev_ask','nexus_run_script','nexus_runs','nexus_review'].includes(tool.name));
+  const originalCatalog = tools.filter(tool => !tool.name.startsWith('visual_') && !['safari','safari_read','nexus_build_diagram','jev_quality','jev_semantic_judge','browser_read_page','web_scrape','nexus_transfer_file','nexus_upload_file','nexus_start_task','nexus_time','nexus_fleet','nexus_workflow','nexus_get_recent_calls','nexus_get_trace','list_directory','get_file_info','read_multiple_files','create_directory','copy_file','move_file','nexus_append_file','start_search','get_more_search_results','stop_search','list_searches','nexus_read_image','jev_ask','nexus_run_script','nexus_runs','nexus_review'].includes(tool.name));
   // #38 adds one optional request key; every pre-existing field and tool order remains unchanged.
   const mail = originalCatalog.find(tool => tool.name === 'nexus_mail')!;
   assert.deepEqual(mail.inputSchema.properties.request_key,{type:'string',minLength:16,maxLength:128,description:'Stable idempotency key; reuse only for the same logical message'});
@@ -31,6 +31,11 @@ test('core catalog has stable unique names and valid tool schemas', () => {
     if(!['nexus_mail','jev_desktop'].includes(tool.name))return tool;
     const {request_key,save,...properties}=tool.inputSchema.properties;
     return {...tool,inputSchema:{...tool.inputSchema,properties}};
+  }).map(tool=>{
+    // #170: without confirm Nexus asks the user where the client can, so it is no longer a required argument.
+    if(!['kill_process','restart_application'].includes(tool.name))return tool;
+    assert.ok(!tool.inputSchema.required.includes('confirm'));
+    return {...tool,inputSchema:{...tool.inputSchema,required:[...tool.inputSchema.required,'confirm']}};
   });
   // Owner-approved contract change of 2026-12-27: waits up to 50 s with until_exit, and file tools that reach any path.
   // Every argument accepted before is still accepted.

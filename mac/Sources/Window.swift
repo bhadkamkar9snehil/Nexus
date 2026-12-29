@@ -1,29 +1,48 @@
-// The Nexus screens in the app's own window. The web view exists only while the window is open.
+// The Nexus window. Its views and their reads exist only while it is open.
 import AppKit
-import WebKit
+import SwiftUI
 
-@MainActor final class ScreensWindow: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
-    private let service: Service
-    private var window: NSWindow?, web: WKWebView?, route = "", theme: NSKeyValueObservation?
+@MainActor final class ScreensWindow: NSObject, NSWindowDelegate {
+    private let service: Service, status = ServiceStatus()
+    let router = Router()
+    private var window: NSWindow?, appearance: NSKeyValueObservation?
     init(service: Service) {
         self.service = service
         super.init()
-        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(screenChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        for key in Self.iconStyle { UserDefaults.standard.addObserver(self, forKeyPath: key, context: nil) }
+        appearance = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in DispatchQueue.main.async { MainActor.assumeIsolated { self?.showDockIcon() } } }
     }
-    /// macOS draws the menu of a Dock app on the desktop of its window, so it stays invisible over another app's full screen.
-    /// Without its window on the screen in front, minimized included, Nexus is therefore only a menu bar app.
-    @objc private func screenChanged() {
-        guard let window else { return }
-        NSApp.setActivationPolicy(window.isVisible && !window.isMiniaturized && window.isOnActiveSpace ? .regular : .accessory)
+    /// The Dock keeps an old picture after an update brings a new icon, so it gets the current one. That picture is fixed:
+    /// it is made again when the icon style in System Settings > Appearance changes, or light turns to dark.
+    private func showDockIcon() {
+        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+        icon.size = NSSize(width: 512, height: 512) // without a size it is 32 points, and the Dock stretches that
+        NSApp.applicationIconImage = icon
     }
-    func windowDidMiniaturize(_ notification: Notification) { screenChanged() }
-    func windowDidDeminiaturize(_ notification: Notification) { screenChanged() }
+    private static let iconStyle = ["AppleIconAppearanceTheme", "AppleIconAppearanceTintColor", "AppleIconAppearanceCustomTintColor"]
+    nonisolated override func observeValue(forKeyPath keyPath: String?, of object: Any?, change: [NSKeyValueChangeKey: Any]?, context: UnsafeMutableRawPointer?) {
+        // macOS needs a moment to use the new style.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { [weak self] in self?.showDockIcon() } }
+    }
+    /// macOS draws the menu of a Dock app on the desktop of its window, so over another app's full screen it stays invisible.
+    /// Only then does Nexus leave the Dock, for as long as its menu is open. Changing desktops or minimizing leaves the Dock alone.
+    func leaveDockForMenu() -> Bool {
+        guard let window, NSApp.activationPolicy() == .regular, !NSApp.isActive, window.isMiniaturized || !window.isOnActiveSpace, Self.fullScreenInFront() else { return false }
+        NSApp.setActivationPolicy(.accessory)
+        return true
+    }
+    func returnToDock() { if window != nil { NSApp.setActivationPolicy(.regular) } }
+    /// A normal desktop shows its wallpaper in a window behind everything; a full-screen app has none.
+    private static func fullScreenInFront() -> Bool {
+        let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+        let wallpaper = Set(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.wallpaper.agent").map(\.processIdentifier))
+        return !windows.isEmpty && !windows.contains { wallpaper.contains($0[kCGWindowOwnerPID as String] as? pid_t ?? 0) }
+    }
 
     /// `route` is a page such as `inbox` or `settings`; empty shows the page that was open.
     func open(_ route: String = "") {
         if window == nil { create() }
-        if !route.isEmpty { self.route = route }
-        load()
+        if !route.isEmpty { router.open(address: route) }
         // Over another app's full screen macOS shows only an auxiliary window, and only while the app is not in the Dock yet.
         if window?.isVisible != true || window?.isOnActiveSpace != true {
             window?.orderOut(nil) // a window that stays on its desktop would pull the screen there
@@ -33,10 +52,7 @@ import WebKit
         if window?.isMiniaturized == true { window?.deminiaturize(nil) }
         window?.makeKeyAndOrderFront(nil)
         NSApp.setActivationPolicy(.regular)
-        // The Dock keeps an old picture after an update brings a new icon, so it gets the current one.
-        let icon = NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        icon.size = NSSize(width: 512, height: 512) // without a size it is 32 points, and the Dock stretches that
-        NSApp.applicationIconImage = icon
+        showDockIcon()
         NSApp.activate()
         // Opened from the Dock, macOS can move to another desktop just after this; the window goes along.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { [weak self] in
@@ -44,107 +60,64 @@ import WebKit
         } }
     }
 
-    /// Shows the screens as soon as the service answers.
-    func serviceChanged() { if window != nil, service.state == .running, web?.url == nil { load() } }
+    /// An update ends the app and starts the new one. The window comes back on the same page, and takes the keyboard only if it had it.
+    func remember() {
+        guard let window else { return }
+        UserDefaults.standard.set(["at": Date(), "page": router.route.address, "front": NSApp.isActive, "minimized": window.isMiniaturized], forKey: "window")
+    }
+    func openAgain() {
+        let last = UserDefaults.standard.dictionary(forKey: "window")
+        UserDefaults.standard.removeObject(forKey: "window")
+        guard let last, let at = last["at"] as? Date, -at.timeIntervalSinceNow < 120 else { return }
+        let page = last["page"] as? String ?? ""
+        if last["front"] as? Bool == true { return open(page) }
+        create()
+        router.open(address: page)
+        if last["minimized"] as? Bool == true { window?.miniaturize(nil) } else { window?.orderBack(nil) }
+        returnToDock()
+        showDockIcon()
+    }
+
+    func serviceChanged() {
+        if service.state == .running, status.state != .running { Changes.shared.announce() }
+        status.state = service.state
+    }
+
+    /// Puts the cursor in the search field of the page, if it has one.
+    func find() {
+        guard let window, let field = window.toolbar?.items.lazy.compactMap({ $0 as? NSSearchToolbarItem }).first else { return NSSound.beep() }
+        field.beginSearchInteraction()
+    }
 
     private func create() {
-        let settings = WKWebViewConfiguration()
-        settings.websiteDataStore = .default()
-        // The same calls the Windows app offers its screens (WebView2), so both use the same pages.
-        settings.userContentController.addUserScript(WKUserScript(source: """
-        (() => { const listeners = new Set(); window.chrome = { ...window.chrome, webview: {
-          postMessage: message => webkit.messageHandlers.nexus.postMessage(JSON.stringify(message)),
-          addEventListener: (_, listener) => listeners.add(listener), removeEventListener: (_, listener) => listeners.delete(listener) } };
-          window.nexusReply = data => listeners.forEach(listener => listener({ data })); })();
-        """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
-        settings.userContentController.add(self, name: "nexus")
-        let web = WKWebView(frame: .zero, configuration: settings)
-        web.customUserAgent = "Nexus NexusDesktop/1.0"
-        web.navigationDelegate = self
-        web.uiDelegate = self
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        status.restart = { [weak self] in self?.service.restart() }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.title = "Nexus"
-        window.minSize = NSSize(width: 720, height: 520)
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenPrimary]
-        window.contentView = web
+        window.toolbarStyle = .unified
+        let content = NSHostingController(rootView: MainView(router: router, status: status))
+        content.sizingOptions = [.minSize]
+        content.sceneBridgingOptions = [.all] // the title and the toolbar of the view become those of the window
+        window.contentViewController = content
+        window.setContentSize(NSSize(width: 1240, height: 820))
         window.delegate = self
         window.center()
         window.setFrameAutosaveName("Nexus")
         self.window = window
-        self.web = web
-        // The title bar follows the theme that was chosen in the page.
-        theme = web.observe(\.underPageBackgroundColor) { [weak window] web, _ in
-            MainActor.assumeIsolated {
-                let light = web.underPageBackgroundColor.usingColorSpace(.deviceGray)?.whiteComponent ?? 1
-                window?.appearance = NSAppearance(named: light < 0.5 ? .darkAqua : .aqua)
-            }
-        }
+        Changes.shared.visible = true
     }
 
-    private func load() {
-        guard let web, service.state == .running else { return }
-        if web.url == nil { web.load(URLRequest(url: URL(string: Installation.address + "/" + (route.isEmpty ? "" : "#/" + route))!)) }
-        else if !route.isEmpty, let page = try? JSONEncoder().encode("#/" + route) { web.evaluateJavaScript("location.hash = \(String(decoding: page, as: UTF8.self))") }
-        route = ""
-    }
-
+    /// Nothing is read for a window nobody can see.
+    func windowDidChangeOcclusionState(_ notification: Notification) { Changes.shared.visible = window?.occlusionState.contains(.visible) == true }
     func windowWillClose(_ notification: Notification) {
-        web?.configuration.userContentController.removeAllScriptMessageHandlers()
-        web?.stopLoading()
-        window?.contentView = nil
+        window?.contentViewController = nil // ends the reads of the page
         window?.delegate = nil
-        web = nil; window = nil
+        window = nil
         NSApp.setActivationPolicy(.accessory)
-    }
-
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == "127.0.0.1", let text = message.body as? String,
-              let request = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return }
-        if request["type"] as? String == "service.start" {
-            service.restart()
-            return reply(#"{"id":\#(request["id"] as? Int ?? 0),"ok":true,"message":"Service started."}"#)
-        }
-        // Keys and tokens go through standard input, never through an argument.
-        let process = Installation.process("mac/host.mjs"), input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        _ = LineReader(output.fileHandleForReading) { [weak self] in self?.reply($0) }
-        do {
-            try process.run()
-            try input.fileHandleForWriting.write(contentsOf: Data(text.utf8))
-            try input.fileHandleForWriting.close()
-        } catch { reply(#"{"id":\#(request["id"] as? Int ?? 0),"ok":false,"message":"Nexus could not run this action."}"#) }
-    }
-    private func reply(_ json: String) { web?.evaluateJavaScript("window.nexusReply(\(json))") }
-
-    // Links to other places open in the browser; the window shows Nexus only.
-    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        guard let url = action.request.url, action.targetFrame?.isMainFrame != false else { return decisionHandler(.allow) }
-        if url.absoluteString.hasPrefix(Installation.address + "/") && action.targetFrame != nil { return decisionHandler(.allow) }
-        openOutside(url)
-        decisionHandler(.cancel)
-    }
-    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url { openOutside(url) }
-        return nil
-    }
-    private func openOutside(_ url: URL) { if ["http", "https", "mailto"].contains(url.scheme) { NSWorkspace.shared.open(url) } }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in MainActor.assumeIsolated { if self?.web?.url == nil { self?.load() } } }
-    }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
-    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (Bool) -> Void) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.addButton(withTitle: "OK")
-        alert.addButton(withTitle: "Cancel")
-        completionHandler(alert.runModal() == .alertFirstButtonReturn)
-    }
-    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
-        completionHandler(panel.runModal() == .OK ? panel.urls : nil)
+        // The pages leave more than half of their memory reserved but unused; macOS gets it back once they are gone.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { MainActor.assumeIsolated { [weak self] in
+            if self?.window == nil { URLCache.shared.removeAllCachedResponses(); malloc_zone_pressure_relief(nil, 0) }
+        } }
     }
 }

@@ -6,7 +6,7 @@ import ApplicationServices
 enum Installation {
     static let data = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Application Support/Nexus")
     static let log = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Nexus/service.log")
-    static let address = "http://127.0.0.1:8769"
+    static let address = "http://127.0.0.1:" + (ProcessInfo.processInfo.environment["NEXUS_MONITOR_PORT"] ?? "8769")
     /// Resolved each time: an update changes it while the app runs.
     static var payload: URL { data.appending(path: "versions/current").resolvingSymlinksInPath() }
     static var node: URL { payload.appending(path: "runtime/node") }

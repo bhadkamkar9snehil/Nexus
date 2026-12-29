@@ -71,8 +71,7 @@ export function IconTile({ icon: Icon, active, className }: { icon: LucideIcon; 
   );
 }
 
-export function Panel({ icon, title, meta, actions, children, className, pad = "default", as: Tag = "section" }: {
-  icon?: LucideIcon;
+export function Panel({ title, meta, actions, children, className, pad = "default", as: Tag = "section" }: {
   title: ReactNode;
   meta?: ReactNode;
   actions?: ReactNode;
@@ -85,14 +84,13 @@ export function Panel({ icon, title, meta, actions, children, className, pad = "
   return (
     <Tag className={cn("nexus-panel", className)}>
       <header className="nexus-panel-head">
-        {icon && <IconTile icon={icon} className="size-6 rounded-none border-none"/>}
-        <div className="min-w-0 flex-1">
+        <div className="min-w-36 flex-1">
           <h2 className="truncate text-sm font-semibold tracking-tight">{title}</h2>
           {meta && <p className="line-clamp-2 text-xs text-subtle-foreground">{meta}</p>}
         </div>
         {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
       </header>
-      <div className={cn("nexus-panel-body", pad === "default" && "p-2", pad === "tight" && "p-1.5")}>{children}</div>
+      <div className={cn("nexus-panel-body", pad !== "none" && "nexus-panel-pad")}>{children}</div>
     </Tag>
   );
 }

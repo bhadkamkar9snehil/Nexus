@@ -31,7 +31,12 @@ import { restoreWindow } from './restore-window.js';
 import { driverArgs, driverExecutable } from './cua-driver.js';
 import { browserProgram, profileFolder, type BrowserChoice } from './browser-support.js';
 import { callDevice, listDevices, LIST_DEVICES, ownDevices, withDevice } from './devices.mjs';
-import { NOT_ON_MAC } from './tool-catalog.js';
+import { NOT_ON_MAC, ONLY_ON_MAC } from './tool-catalog.js';
+import { annotationsOf } from './tool-annotations.js';
+import { OUTPUTS, structured } from './tool-outputs.js';
+import { clientCapabilities } from './client-capabilities.js';
+import { createApprovals } from './approvals.js';
+import { attachApps, showsApps, viewOf } from './apps-extension.js';
 import { callStatus, errorCode, runOutcome } from './call-outcome.js';
 import { createCoreRegistry } from './tool-handlers/index.js';
 
@@ -203,7 +208,7 @@ const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start wi
 const withTips = <T extends { content?: unknown[] }>(result: T, tips: unknown[]): T => tips.length && Array.isArray(result.content) ? { ...result, content: [...result.content, ...tips] } : result;
 async function formatToolResult(name:string,output:string,metrics:any,id:string,envelope:unknown,meta:unknown){
     if(name==='nexus_start_task'&&metrics.task_id&&supportsTasks(envelope,meta))return await taskHandle(metrics.task_id) as any;
-    if(name==='nexus_read_image'&&typeof metrics.blob==='string'){
+    if(['nexus_read_image','safari_read'].includes(name)&&typeof metrics.blob==='string'){
       const {blob,...summary}=metrics;
       return {content:[{type:'text' as const,text:JSON.stringify(summary)},{type:'image' as const,mimeType:'image/jpeg',data:blob}]};
     }
@@ -221,7 +226,7 @@ const ALWAYS_VISIBLE = new Set(['nexus_run_script', 'read_process_output', 'find
 // Some clients show only the first 200 characters, so the most useful habit comes first.
 const NEXUS_INSTRUCTIONS = `Looking for a file? Call find_files first, not ${mac ? 'mdfind or find' : 'Get-ChildItem or dir'}: it searches this whole computer at once, and with query (what the file should be) Jev picks the right one of several. Nexus also works on the owner\'s other computers (pass device, see list_devices; paths and commands are then for that computer). Use it for: a passage by its meaning (jev_search_content) instead of reading many files, searching inside files (search_local), running and waiting for scripts in one call (nexus_run_script), ` +
   'Office and PDF files (nexus_read_document), text in screenshots (visual_ocr), browser pages (browser_read_page, web_scrape, jev_browse), desktop apps (jev_desktop), work on or messages to other computers and agents (nexus_peers, nexus_mail, nexus_fleet), long tasks that survive this session (nexus_start_task). ' +
-  'If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
+  'Set a confirm argument only when the user agreed; leave it out and Nexus asks them where the client can. If a tool is not listed, search for it by these names. After a long piece of work call nexus_review: it shows which of your calls failed or were avoidable, and the fix. ';
 
 /** Remembers this connection's calls: a keyed fingerprint tells repeated calls apart without logging arguments, and each kind of tip is given once. */
 function callWatch() {
@@ -249,6 +254,11 @@ async function otherComputer(params: { name: string; arguments?: Record<string, 
   return answer;
 }
 
+/** A tool with everything a client can use to present it: what it may change, the shape of its answer, its view and whether to keep it in sight. */
+function described(tool:any,apps:boolean){
+ const _meta={...(ALWAYS_VISIBLE.has(tool.name)?{'anthropic/alwaysLoad':true}:{}),...(apps?viewOf(tool.name):{})};
+ return {annotations:annotationsOf(tool.name),...tool,...(OUTPUTS[tool.name]?{outputSchema:OUTPUTS[tool.name]}:{}),...(Object.keys(_meta).length?{_meta}:{})};
+}
 function createServer(era: 'legacy' | 'modern') {
 const calls = callWatch();
 const registry = createCoreRegistry();
@@ -259,17 +269,27 @@ server.registerCapabilities({extensions:{[FILES]:files.capabilities}});
 const fields=(obj:unknown,allowed:readonly string[])=>{if(!obj||typeof obj!=='object')return [];return allowed.filter(k=>Object.hasOwn(obj,k)).slice(0,24).map(k=>{const v=(obj as Record<string,unknown>)[k];return {name:k,type:v===null?'null':Array.isArray(v)?'array':typeof v,...(typeof v==='string'?{bytes:Buffer.byteLength(v)}:Array.isArray(v)?{count:v.length}:{})};});};
 attachEvents(server, root);
 attachTasks(server);
+attachApps(mcp);
+const approve=createApprovals();
 // Claude Code delivers channel messages only on the 2025-era handshake; 2026-07-28 connections use the Events extension.
 if (era === 'legacy') attachClaudeChannel(server, root);
 server.setRequestHandler('tools/list', async (request,ctx) => {
  const extension=filesCapability(ctx.mcpReq.envelope,request.params?._meta);
- const remote=ownDevices(root).length>0,tools=registry.list().filter(t=>(t.name!=='nexus_upload_file'||extension)&&!(mac&&Object.hasOwn(NOT_ON_MAC,t.name)));
- return {tools:[...(remote?[LIST_DEVICES]:[]),...tools.map(t=>remote?withDevice(t):t)].map(t=>ALWAYS_VISIBLE.has(t.name)?{...t,_meta:{'anthropic/alwaysLoad':true}}:t)};
+ const remote=ownDevices(root).length>0,tools=registry.list().filter(t=>(t.name!=='nexus_upload_file'||extension)&&!(mac?Object.hasOwn(NOT_ON_MAC,t.name):!remote&&ONLY_ON_MAC.has(t.name)));
+ return {tools:[...(remote?[LIST_DEVICES]:[]),...tools.map(t=>remote?withDevice(t):t)].map(t=>described(t,showsApps(clientCapabilities(server,ctx.mcpReq.envelope,request.params?._meta))))};
 });
 server.setRequestHandler('tools/call', async ({ params },ctx) => {
  setFlagsFromString('--semi-space-growth-factor=2'); // start.mjs holds it at 1 while loading
- const elsewhere=await otherComputer(params);
- if(elsewhere)return elsewhere as any;
+ const approval=approve(params.name,params.arguments??{},clientCapabilities(server,ctx.mcpReq.envelope,params._meta),ctx.mcpReq.inputResponses,ctx.mcpReq.requestState());
+ if('ask' in approval)return approval.ask as any;
+ if('refused' in approval){
+  const client=String((ctx.mcpReq.envelope as any)?.clientInfo?.name??server.getClientVersion()?.name??'Unknown').slice(0,100);
+  appendRun(root,{id:randomUUID(),tool:params.name,at:Date.now(),source:'mcp',client,era,conn:calls.id,status:'blocked',errorType:'declined',ms:0});
+  return {isError:true,content:[{type:'text',text:approval.refused}]};
+ }
+ params.arguments=approval.args;
+ const elsewhere=await otherComputer(params as any);
+ if(elsewhere)return structured(params.name,elsewhere as any);
  const trace=traceContext(params._meta);
  return withTrace(trace,()=>withToolKey(params.name, async () => {
   const {traceId,parentSpanId,spanId}=trace;
@@ -341,7 +361,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     const tips=calls.tips({tool:params.name,at:started,key:argKey,failed:status==='error',session:metrics.session_id},params.arguments);
     if(fileResult)return fileResult as any;
     const result=await formatToolResult(params.name,output,metrics,id,envelope,params._meta);
-    return withTips(result,tips);
+    return structured(params.name,withTips(result,tips));
   } catch (error) {
     record({ status: 'error', ms: Math.round(performance.now()-monotonicStart), preparationMs, executionMs, errorType:errorCode(error), ...usageMetrics() });
     if(error instanceof ProtocolError)throw error;

@@ -23,7 +23,7 @@ import AppKit
         showState()
         UNUserNotificationCenter.current().delegate = self
         // launchd and updates end the app with SIGTERM; the updater asks for a new service with SIGHUP.
-        for (number, action) in [(SIGTERM, { [weak self] in self?.service.stop { exit(0) } }), (SIGHUP, { [weak self] in self?.service.restart() })] as [(Int32, () -> Void)] {
+        for (number, action) in [(SIGTERM, { [weak self] in self?.screens.remember(); self?.service.stop { exit(0) } }), (SIGHUP, { [weak self] in self?.service.restart() })] as [(Int32, () -> Void)] {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             source.setEventHandler(handler: action)
@@ -31,6 +31,7 @@ import AppKit
             signals.append(source)
         }
         service.start()
+        screens.openAgain()
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { screens.open(); return false }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -42,41 +43,103 @@ import AppKit
 
     // MARK: Icon
 
+    private var motion: Timer?, shownUnread = 0
+
     private func showState() {
-        let (symbol, text): (String, String) = switch service.state {
-        case .problem(let reason): ("exclamationmark.triangle", "Nexus: \(reason)")
-        case .starting: ("point.3.connected.trianglepath.dotted", "Nexus is starting")
-        case .running: ("point.3.connected.trianglepath.dotted", service.unread > 0 ? "Nexus: \(service.unread) unread" : "Nexus is running")
+        let text = switch service.state {
+        case .problem(let reason): "Nexus: \(reason)"
+        case .starting: "Nexus is starting"
+        case .running: service.unread > 0 ? "Nexus: \(service.unread) unread" : "Nexus is running"
         }
-        item.button?.image = icon(symbol, badge: service.unread > 0 && service.state == .running, description: text)
         item.button?.toolTip = text
         item.button?.setAccessibilityLabel(text)
-        item.button?.appearsDisabled = service.state == .starting
+        let still = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, unread = service.state == .running ? service.unread : 0
+        item.button?.appearsDisabled = service.state == .starting && still
+        motion?.invalidate()
+        motion = nil
+        switch service.state {
+        case .problem:
+            item.button?.image = NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: text)?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium))
+        case .starting where !still: // a signal travels between the computers until the service answers
+            animate(every: 0.12) { step in (Self.mark(lit: step % 7), false) }
+        case .running where unread > shownUnread && !still: // the dot pops in once
+            animate(every: 1 / 30) { step in
+                let time = min(1, Double(step) / 12), back = time - 1
+                return (Self.mark(badge: 1 + 2.7 * back * back * back + 1.7 * back * back), time == 1)
+            }
+        default: item.button?.image = Self.mark(badge: unread > 0 ? 1 : 0)
+        }
+        shownUnread = unread
     }
-    /// A template image, so macOS draws it for the light and the dark menu bar. Unread adds a dot with a gap around it.
-    private func icon(_ symbol: String, badge: Bool, description: String) -> NSImage? {
-        guard let base = NSImage(systemSymbolName: symbol, accessibilityDescription: description)?.withSymbolConfiguration(.init(pointSize: 14, weight: .medium)) else { return nil }
-        let size = NSSize(width: 20, height: 18)
-        let image = NSImage(size: size, flipped: false) { bounds in
-            base.draw(in: NSRect(x: (bounds.width - base.size.width) / 2, y: (bounds.height - base.size.height) / 2, width: base.size.width, height: base.size.height))
-            if badge {
-                NSGraphicsContext.current?.compositingOperation = .clear
-                NSBezierPath(ovalIn: NSRect(x: 11, y: 9, width: 9, height: 9)).fill()
-                NSGraphicsContext.current?.compositingOperation = .sourceOver
-                NSBezierPath(ovalIn: NSRect(x: 12.5, y: 10.5, width: 6, height: 6)).fill()
+    /// Shows one picture per step until `frame` says it was the last.
+    private func animate(every interval: TimeInterval, frame: @escaping @MainActor (Int) -> (NSImage, last: Bool)) {
+        var step = 0
+        item.button?.image = frame(0).0
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.motion?.isValid == true else { return }
+                step += 1
+                let (image, last) = frame(step)
+                self.item.button?.image = image
+                if last { self.motion?.invalidate(); self.motion = nil }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common) // also while the menu is open
+        motion = timer
+    }
+    /// Three computers and the signals between them; the app icon (mac/AppIcon.icon) shows the same three rings, linked. A template image, so macOS draws it for the light and the dark menu bar.
+    /// `lit` is the signal that shines while the others are dim. `badge` is the size of the unread dot, 1 when it rests; a gap keeps it apart.
+    private static func mark(lit: Int? = nil, badge: Double = 0, color: NSColor = .black) -> NSImage {
+        let image = NSImage(size: NSSize(width: 20, height: 18), flipped: false) { _ in
+            let left = NSPoint(x: 5.1, y: 13), right = NSPoint(x: 14.9, y: 13), bottom = NSPoint(x: 10, y: 5)
+            func dot(_ center: NSPoint, _ radius: Double, _ operation: NSCompositingOperation = .copy) {
+                NSGraphicsContext.current?.compositingOperation = operation
+                NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)).fill()
+            }
+            // Clockwise from the top left.
+            let signals = [(left, right, 0.33), (left, right, 0.5), (left, right, 0.67), (right, bottom, 0.4), (right, bottom, 0.6), (bottom, left, 0.4), (bottom, left, 0.6)]
+            for (index, (from, to, way)) in signals.enumerated() {
+                let behind = lit.map { ($0 - index + signals.count) % signals.count } ?? 0
+                color.withAlphaComponent([1, 0.6, 0.25][min(behind, 2)]).set()
+                dot(NSPoint(x: from.x + (to.x - from.x) * way, y: from.y + (to.y - from.y) * way), lit != nil && behind == 0 ? 0.9 : 0.65)
+            }
+            color.set()
+            for computer in [left, right, bottom] { dot(computer, 2.35); dot(computer, 1.05, .clear) }
+            if badge > 0 {
+                let corner = NSPoint(x: 15.5, y: 13.5)
+                dot(corner, 4.5 * badge, .clear)
+                dot(corner, 3 * badge)
             }
             return true
         }
-        image.isTemplate = true
-        image.accessibilityDescription = description
+        image.isTemplate = color == .black
         return image
     }
 
     // MARK: Menu
 
+    private var leftDock: Timer?
+
     func menuWillOpen(_ menu: NSMenu) {
+        if leftDock == nil, screens.leaveDockForMenu() { // invisible here; macOS needs a moment before it draws the next one over the full screen
+            menu.cancelTracking()
+            returnToDock(after: 2)
+            // A timer, not the main queue: that would stand still while the menu is open, and with it the facts the menu loads.
+            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in MainActor.assumeIsolated { _ = self?.item.button?.performClick(nil) } }
+            return
+        }
+        if leftDock != nil { returnToDock(after: 600) } // the menu is open: menuDidClose decides
         build()
         Task { await refresh(); build() }
+    }
+
+    /// A moment later, so that a window opened from the menu still comes up over the full screen.
+    func menuDidClose(_ menu: NSMenu) { if let leftDock, leftDock.fireDate.timeIntervalSinceNow > 2 { returnToDock(after: 0.8) } }
+    private func returnToDock(after seconds: TimeInterval) {
+        leftDock?.invalidate()
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.leftDock = nil; self?.screens.returnToDock() } }
+        RunLoop.main.add(timer, forMode: .common)
+        leftDock = timer
     }
 
     private func build() {
@@ -101,7 +164,7 @@ import AppKit
         case .starting: ("Service is starting", .systemOrange)
         case .running: (online ? "Online" : "Service is running", .systemGreen)
         }
-        let header = add(to: menu, "Nexus", tile("point.3.connected.trianglepath.dotted", color)) { $0.screens.open("updates") }
+        let header = add(to: menu, "Nexus", tile(Self.mark(color: .white), color)) { $0.screens.open("updates") }
         explain(header, [state, own, facts.version.map { "v" + $0 }].compactMap { $0 }.joined(separator: " · "))
     }
     private func buildInbox() {
@@ -139,7 +202,7 @@ import AppKit
             case "failed", "error": ("xmark", .systemRed)
             default: ("minus", .systemGray)
             }
-            let entry = add(to: calls, call["tool"] as? String ?? "Tool", tile(symbol, color)) { $0.screens.open("overview") }
+            let entry = add(to: calls, call["tool"] as? String ?? "Tool", tile(symbol, color)) { $0.screens.open("activity/calls") }
             explain(entry, [status.capitalized, (call["ms"] as? NSNumber).map { "\($0.intValue) ms" }, call["peer"] as? String, ago(call["started"])].compactMap { $0 }.joined(separator: " · "))
         }
         if facts.calls.isEmpty { add(to: calls, "No calls yet") }
@@ -175,8 +238,10 @@ import AppKit
     /// A white symbol on a coloured tile, as in System Settings. The system colours adapt to light and dark.
     private func tile(_ symbol: String, _ color: NSColor) -> NSImage? {
         let white = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold).applying(.init(paletteColors: [.white]))
-        guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(white) else { return nil }
-        return NSImage(size: NSSize(width: 20, height: 20), flipped: false) { bounds in
+        return NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(white).map { tile($0, color) }
+    }
+    private func tile(_ glyph: NSImage, _ color: NSColor) -> NSImage {
+        NSImage(size: NSSize(width: 20, height: 20), flipped: false) { bounds in
             color.setFill()
             NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
             let scale = min(1, 14 / max(glyph.size.width, glyph.size.height)), size = NSSize(width: glyph.size.width * scale, height: glyph.size.height * scale)
@@ -276,19 +341,39 @@ import AppKit
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 
-    /// Shown while the window is open: without it, copy, paste and close have no shortcuts.
+    /// Shown while the window is open: the usual shortcuts, and every page.
     private func windowMenu() -> NSMenu {
         let bar = NSMenu()
-        func section(_ title: String, _ entries: [(String, Selector, String)]) {
+        func section(_ title: String, _ entries: [NSMenuItem]) -> NSMenu {
             let entry = NSMenuItem(), section = NSMenu(title: title)
-            for (name, action, key) in entries { section.addItem(withTitle: name, action: action, keyEquivalent: key) }
+            entries.forEach(section.addItem)
             entry.submenu = section
             bar.addItem(entry)
+            return section
         }
-        section("Nexus", [("Hide Nexus", #selector(NSApplication.hide(_:)), "h"), ("Quit Nexus", #selector(NSApplication.terminate(_:)), "q")])
-        section("Edit", [("Undo", Selector(("undo:")), "z"), ("Redo", Selector(("redo:")), "Z"), ("Cut", #selector(NSText.cut(_:)), "x"), ("Copy", #selector(NSText.copy(_:)), "c"),
-                         ("Paste", #selector(NSText.paste(_:)), "v"), ("Select All", #selector(NSText.selectAll(_:)), "a")])
-        section("Window", [("Close", #selector(NSWindow.performClose(_:)), "w"), ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m")])
+        func system(_ title: String, _ action: Selector, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let entry = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            entry.keyEquivalentModifierMask = modifiers
+            return entry
+        }
+        func own(_ title: String, _ key: String = "", _ modifiers: NSEvent.ModifierFlags = .command, _ run: @escaping (NexusApplication) -> Void) -> NSMenuItem {
+            let entry = system(title, #selector(choose(_:)), key, modifiers)
+            entry.target = self
+            entry.representedObject = Action(run)
+            return entry
+        }
+        func open(_ title: String, _ address: String, _ key: String = "") -> NSMenuItem { own(title, key) { $0.screens.open(address) } }
+        _ = section("Nexus", [own("About Nexus") { _ in NSApp.orderFrontStandardAboutPanel(nil) }, .separator(), open("Settings…", "settings", ","), open("Check for Updates…", "updates"), .separator(),
+                              system("Hide Nexus", #selector(NSApplication.hide(_:)), "h"), system("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]), system("Show All", #selector(NSApplication.unhideAllApplications(_:))), .separator(),
+                              system("Quit Nexus", #selector(NSApplication.terminate(_:)), "q")])
+        _ = section("File", [open("New Task", "work/tasks/new", "n"), .separator(), system("Close", #selector(NSWindow.performClose(_:)), "w")])
+        _ = section("Edit", [system("Undo", Selector(("undo:")), "z"), system("Redo", Selector(("redo:")), "z", [.command, .shift]), .separator(), system("Cut", #selector(NSText.cut(_:)), "x"), system("Copy", #selector(NSText.copy(_:)), "c"),
+                             system("Paste", #selector(NSText.paste(_:)), "v"), system("Select All", #selector(NSText.selectAll(_:)), "a"), .separator(), own("Find", "f") { $0.screens.find() }])
+        _ = section("View", Place.allCases.enumerated().map { index, place in open(place.label, place.rawValue, String(index + 1)) }
+            + [.separator(), own("Refresh", "r") { _ in Changes.shared.announce() }, system("Show or Hide Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]), system("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control])])
+        _ = section("Go", [own("Back", "[") { $0.screens.router.back() }, own("Forward", "]") { $0.screens.router.forward() }])
+        NSApp.windowsMenu = section("Window", [system("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), system("Zoom", #selector(NSWindow.performZoom(_:)))])
+        NSApp.helpMenu = section("Help", [open("Nexus Guide", "settings/guide", "?")])
         return bar
     }
 }

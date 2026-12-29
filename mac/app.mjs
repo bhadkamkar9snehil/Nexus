@@ -2,8 +2,8 @@
 import { execFile, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { availableParallelism, homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { accountFolder } from '../data-folder.mjs';
@@ -58,7 +58,7 @@ async function signingIdentity() {
   return made;
 }
 
-const sources = root => readdirSync(join(root, 'mac/Sources')).filter(name => name.endsWith('.swift')).sort().map(name => join(root, 'mac/Sources', name));
+const sources = root => readdirSync(join(root, 'mac/Sources'), { recursive: true }).filter(name => name.endsWith('.swift')).sort().map(name => join(root, 'mac/Sources', name));
 /** Names one build of the app. Nothing is compiled or replaced while it stays the same. */
 export function appBuild(root) {
   const hash = createHash('sha256');
@@ -80,7 +80,12 @@ export async function buildApp(root) {
     CFBundleIconFile: 'AppIcon', CFBundleShortVersionString: '1.0', CFBundleVersion: String(parseInt(build.slice(0, 6), 16)), NexusBuild: build, LSUIElement: true, LSMinimumSystemVersion: '14.0',
     NSHighResolutionCapable: true, NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
     NSAppleEventsUsageDescription: 'Nexus controls other apps when you ask an agent to.' }));
-  await exec('/usr/bin/xcrun', ['swiftc', '-O', '-swift-version', '6', '-target', 'arm64-apple-macos14.0', ...sources(root), '-o', join(contents, 'MacOS/Nexus')], { maxBuffer: 8 * 1024 * 1024 })
+  // Compiled on all cores and linked in a second step: in one step swiftc uses a single core, which takes four times as long.
+  const objects = await mkdtemp(join(accountFolder(), 'staged', 'objects-')), target = ['-target', 'arm64-apple-macos14.0'];
+  const swiftc = args => exec('/usr/bin/xcrun', ['swiftc', ...target, ...args], { cwd: objects, maxBuffer: 8 * 1024 * 1024 });
+  await swiftc(['-O', '-swift-version', '6', '-enable-batch-mode', '-j' + availableParallelism(), '-module-name', 'Nexus', '-c', ...sources(root)])
+    .then(async () => swiftc([...(await readdir(objects)).filter(name => name.endsWith('.o')), '-o', join(contents, 'MacOS/Nexus')]))
+    .finally(() => rm(objects, { recursive: true, force: true }))
     .catch(error => { throw new Error('The Nexus app could not be built. ' + (/xcode-select|invalid active developer/.test(error.stderr) ? 'Install Apple\'s command line tools with xcode-select --install.' : String(error.stderr).slice(-600))); });
   await exec('/usr/bin/codesign', ['--force', '--sign', await signingIdentity(), '--keychain', signing(), '--identifier', LABEL, '--timestamp=none', built]);
   await exec('/usr/bin/codesign', ['--verify', '--strict', built]);

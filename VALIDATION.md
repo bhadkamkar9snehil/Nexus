@@ -13,6 +13,16 @@ Measured on the desktop runner (Ryzen 5 2600, NVMe, Windows Defender on).
 
 The first update from an older version still saves its thousands of files and removes them once. After the timed updates, every installed file matched `payload.sha256`, the managed monitor was healthy and setup reported no warnings. The self-tests cover unchanged-file detection, removal of old files, keeping user files, refusal of paths outside the installation, and a damaged saved version that must not be reused. The headless suite ran against the packed libraries. A rollback after a real failed installation was not exercised.
 
+## Native Mac app, MCP additions and Safari (#170): 2026-12-29
+
+Checked on a Mac with Apple silicon and macOS 27.3. No Windows installation was tested in this round; the Windows pages, desktop app and installer have no source changes.
+
+- All pages are SwiftUI, compiled with the command line tools alone. They were looked at with made-up data in light and dark, and clicked through in the installed app with real data. An update from one test build to the next took 28 s.
+- With the window closed, the app used 0 % processor time, and app and service together 130 MB.
+- Labels, structured answers, approvals and the MCP Apps view were tested through a real `shared_jev` process with a 2026-07-28 client and a 2025-era client: declining left the process running, approving ended it. The view was drawn in a sandboxed frame that plays the client, in light and dark and at 340 and 640 pixels.
+- Safari: `safaridriver --mcp` was started through Nexus and stopped with the connection. Its answer that remote automation is off arrives with the steps to turn it on. The page actions were tested against a stand-in server only, because that setting belongs to the user.
+- Not tested: VoiceOver, pairing two computers from the Mac window, and approvals or views inside a particular chat app.
+
 ## Terminal retention for issue #90
 
 The Windows regression test fills an isolated registry with recent records, starts a real CMD process through Nexus, and checks that only the oldest completed record is moved to the archive and its output is preserved. A newer completed record and the active record's output remain accessible.

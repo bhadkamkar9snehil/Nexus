@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Nexus</title>
+<style>
+  :root { color-scheme: light dark; --text: var(--color-text-primary, light-dark(#1d1d1f, #f5f5f7)); --soft: var(--color-text-secondary, light-dark(#6e6e73, #a1a1a6));
+    --line: var(--color-border-primary, light-dark(#d2d2d7, #424245)); --mark: light-dark(#3b82f6, #6ea8fe); --bad: var(--color-text-danger, light-dark(#d70015, #ff6961)); }
+  :root[data-theme=light] { color-scheme: light } :root[data-theme=dark] { color-scheme: dark }
+  * { box-sizing: border-box }
+  body { margin: 0; padding: 12px; font: 13px/1.4 var(--font-sans, system-ui, sans-serif); color: var(--text); background: transparent }
+  h1 { font-size: 15px; margin: 0 } p { margin: 2px 0 12px; color: var(--soft) }
+  ul { list-style: none; margin: 0; padding: 0 } li { padding: 5px 0 }
+  .row { display: flex; gap: 12px; justify-content: space-between } .row span:first-child { overflow-wrap: anywhere } .value { white-space: nowrap; font-variant-numeric: tabular-nums }
+  .bar { height: 6px; min-width: 2px; border-radius: 3px; background: var(--mark); margin-top: 3px } .fix { color: var(--soft) }
+  svg { display: block; width: 100%; height: auto; overflow: visible } text { fill: var(--soft); font-size: 11px }
+  details { margin-top: 12px } summary { cursor: pointer; color: var(--soft) }
+  table { width: 100%; border-collapse: collapse; margin-top: 6px } th, td { text-align: left; padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere } th { font-weight: 600 }
+  td.value, th.value { text-align: right; padding-right: 0 } .bad { color: var(--bad) }
+</style>
+<main id="view" aria-live="polite"><p>Waiting for the answer…</p></main>
+<script>
+const view = document.getElementById('view'), waiting = new Map();
+let number = 0;
+const send = message => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+const ask = (method, params) => new Promise((resolve, reject) => { waiting.set(++number, { resolve, reject }); send({ id: number, method, params }); });
+// Text from an answer is only ever set as text, never as markup.
+const make = (name, properties = {}, ...children) => { const node = Object.assign(document.createElement(name), properties); node.append(...children); return node; };
+const drawn = (name, attributes, text) => { const node = document.createElementNS('http://www.w3.org/2000/svg', name); for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value); if (text !== undefined) node.textContent = text; return node; };
+const count = (n, word) => `${Number(n).toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+const time = ms => ms == null ? '' : ms < 1000 ? Math.round(ms) + ' ms' : ms < 60000 ? Number((ms / 1000).toFixed(1)) + ' s' : Math.round(ms / 60000) + ' min';
+const plain = name => { const words = String(name ?? '').replace(/^(nexus|jev)_/, '').replace(/_/g, ' '); return words.charAt(0).toUpperCase() + words.slice(1); };
+const table = (heads, rows) => make('table', {}, make('thead', {}, make('tr', {}, ...heads.map(([text, right]) => make('th', { textContent: text, className: right ? 'value' : '', scope: 'col' })))),
+  make('tbody', {}, ...rows.map(row => make('tr', {}, ...row.map((text, at) => make('td', { textContent: text ?? '', className: heads[at][1] ? 'value' : '' }))))));
+const behind = (title, content) => make('details', { ontoggle: resize }, make('summary', { textContent: title }), content);
+
+function review(data) {
+  const total = data.summary ?? {}, found = [...data.findings ?? []], byTime = found.some(f => f.wasted_ms >= 1000), size = f => byTime ? f.wasted_ms : f.wasted_calls;
+  found.sort((a, b) => size(b) - size(a));
+  const most = Math.max(1, ...found.map(size));
+  view.replaceChildren(
+    make('h1', { textContent: found.length ? `${byTime ? 'Most time lost' : 'Most avoidable calls'}: ${found[0].title}` : 'Nothing to improve in this period' }),
+    make('p', { textContent: `${count(total.calls ?? 0, 'call')}, ${count(total.errors ?? 0, 'error')} in ${count(data.hours ?? 0, 'hour')}` }),
+    make('ul', {}, ...found.slice(0, 8).map(f => make('li', {}, make('div', { className: 'row' }, make('span', { textContent: f.title }), make('span', { className: 'value', textContent: byTime ? time(f.wasted_ms) : f.wasted_calls })),
+      Object.assign(make('div', { className: 'bar' }), { style: `width:${size(f) / most * 100}%` }), make('div', { className: 'fix', textContent: f.fix ?? '' })))),
+    behind('Calls per tool', table([['Tool'], ['Calls', true], ['Errors', true], ['Usual time', true]], (data.tools ?? []).map(t => [plain(t.name), t.calls, t.errors, time(t.p50_ms)]))));
+}
+function calls(data) {
+  const rows = (data.rows ?? []).filter(row => row.started).sort((a, b) => a.started - b.started), bad = row => ['error', 'blocked'].includes(row.status), failed = rows.filter(bad).length;
+  const wide = Math.max(260, view.clientWidth), tall = 150, left = 44, base = tall - 18, start = rows[0]?.started ?? 0, span = Math.max(1, (rows.at(-1)?.started ?? 1) - start);
+  const slow = Math.max(3, Math.ceil(Math.log10(Math.max(1, ...rows.map(row => row.ms ?? 1))))), up = ms => base - Math.log10(Math.max(1, ms ?? 1)) / slow * (base - 10);
+  const picture = drawn('svg', { viewBox: `0 0 ${wide} ${tall}`, role: 'img', 'aria-label': `${count(rows.length, 'call')} by time and duration, ${failed} failed or blocked` });
+  for (let power = 0; power <= slow; power++) { const y = up(10 ** power); picture.append(drawn('line', { x1: left, x2: wide, y1: y, y2: y, stroke: 'var(--line)', 'stroke-width': .5 }), drawn('text', { x: left - 6, y: y + 4, 'text-anchor': 'end' }, time(10 ** power))); }
+  const clock = at => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (rows.length) picture.append(drawn('text', { x: left, y: tall - 2 }, clock(start)), drawn('text', { x: wide, y: tall - 2, 'text-anchor': 'end' }, clock(start + span)));
+  for (const row of rows) {
+    const x = left + 6 + (row.started - start) / span * (wide - left - 12), y = up(row.ms), mark = bad(row) ? drawn('path', { d: `M${x} ${y - 5}l5 9h-10z`, fill: 'var(--bad)' }) : drawn('circle', { cx: x, cy: y, r: 3.5, fill: 'var(--mark)', 'fill-opacity': .75 });
+    mark.append(drawn('title', {}, `${plain(row.tool)}, ${row.status}, ${time(row.ms)}`)); picture.append(mark);
+  }
+  view.replaceChildren(make('h1', { textContent: !rows.length ? 'No calls in this period' : failed ? `${failed} of ${count(rows.length, 'call')} failed or ${failed === 1 ? 'was' : 'were'} blocked` : rows.length === 1 ? 'The call succeeded' : `All ${rows.length} calls succeeded` }),
+    make('p', { textContent: 'Each mark is a call: when it ran, and how long it took. Triangles failed or were blocked.' }), picture,
+    behind('List of calls', table([['Tool'], ['Client'], ['Result'], ['Time', true]], [...rows].reverse().map(row => [plain(row.tool), row.client, row.status, time(row.ms)]))));
+}
+let last, drawnAt;
+function show(result) {
+  last = result; drawnAt = innerWidth;
+  let data = result?.structuredContent;
+  if (!data) try { data = JSON.parse(result.content[0].text); } catch { data = undefined; }
+  if (result?.isError || !data) view.replaceChildren(make('p', { textContent: String(result?.content?.[0]?.text ?? 'No answer').slice(0, 1000) }));
+  else if (data.findings) review(data); else calls(data);
+  resize();
+}
+function resize() { send({ method: 'ui/notifications/size-changed', params: { width: Math.ceil(document.documentElement.scrollWidth), height: Math.ceil(document.body.getBoundingClientRect().height) } }); }
+function dress(context) {
+  if (context?.theme) document.documentElement.dataset.theme = context.theme;
+  for (const [name, value] of Object.entries(context?.styles?.variables ?? {})) if (/^--[\w-]+$/.test(name) && value) document.documentElement.style.setProperty(name, value);
+}
+addEventListener('resize', () => { if (last && innerWidth !== drawnAt) show(last); });
+addEventListener('message', event => {
+  const message = event.data;
+  if (event.source !== parent || message?.jsonrpc !== '2.0') return;
+  if (message.method === undefined) { const open = waiting.get(message.id); waiting.delete(message.id); return message.error ? open?.reject(message.error) : open?.resolve(message.result); }
+  if (message.method === 'ui/notifications/tool-result') show(message.params);
+  else if (message.method === 'ui/notifications/tool-cancelled') view.replaceChildren(make('p', { textContent: 'The call was cancelled.' }));
+  else if (message.method === 'ui/notifications/host-context-changed') dress(message.params);
+  else if (message.id !== undefined) send(['ping', 'ui/resource-teardown'].includes(message.method) ? { id: message.id, result: {} } : { id: message.id, error: { code: -32601, message: 'Method not found' } });
+});
+ask('ui/initialize', { appInfo: { name: 'nexus-activity', version: '1.0.0' }, appCapabilities: {}, protocolVersion: '2026-01-26' })
+  .then(result => { dress(result?.hostContext); send({ method: 'ui/notifications/initialized', params: {} }); });
+</script>
+</html>

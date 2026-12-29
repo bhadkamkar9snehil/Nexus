@@ -12,6 +12,15 @@ export function resourceRequest(raw={}){
  return {ramMiB:int(raw.ramMiB??0,0,1048576,'RAM request'),gpuMiB:int(raw.gpuMiB??0,0,1048576,'GPU request'),gpuIndex:int(raw.gpuIndex??0,0,31,'GPU index'),exclusive:Array.isArray(raw.exclusive)&&raw.exclusive.length<=8&&raw.exclusive.every(v=>typeof v==='string'&&/^[a-z0-9][a-z0-9_.:-]{0,79}$/.test(v))?[...new Set(raw.exclusive)].sort():raw.exclusive==null?[]:(()=>{throw Error('Invalid exclusive resources')})()};
 }
 const cpus=()=>os.cpus().reduce((a,c)=>{const t=c.times;a.total+=Object.values(t).reduce((n,v)=>n+v,0);a.idle+=t.idle;return a},{total:0,idle:0});
+// macOS keeps almost no memory "free": it holds inactive pages it gives back at once, so count those too.
+async function freeRamMiB(){
+ if(process.platform==='darwin')try{
+  const {stdout}=await exec('/usr/bin/vm_stat',{timeout:2000}),size=Number(stdout.match(/page size of (\d+)/)[1]);
+  const pages=['free','speculative','inactive'].reduce((n,k)=>n+Number(stdout.match(RegExp('Pages '+k+':\\s+(\\d+)'))[1]),0);
+  return Math.floor(pages*size/MiB);
+ }catch{}
+ return Math.floor(os.freemem()/MiB);
+}
 export async function observeResources(root,{now=Date.now(),gpu=false}={}){
  const prev=cache.get(root);
  if(prev&&now>=prev.at&&now-prev.at<3000&&(!gpu||prev.gpuObserved))return prev;
@@ -22,7 +31,7 @@ export async function observeResources(root,{now=Date.now(),gpu=false}={}){
   const {stdout}=await exec('nvidia-smi',['--query-gpu=index,memory.total,memory.free,utilization.gpu','--format=csv,noheader,nounits'],{windowsHide:true,timeout:2000,maxBuffer:16384});
   gpus=stdout.trim().split(/\r?\n/).flatMap(l=>{const [index,totalMiB,freeMiB,utilization]=l.split(',').map(s=>Number(s.trim()));return [index,totalMiB,freeMiB,utilization].every(Number.isFinite)?[{index,totalMiB,freeMiB,utilization}]:[]});
  }catch{}
- const result={at:now,cpuPercent:cpu,logicalCpus:os.cpus().length,totalRamMiB:Math.floor(os.totalmem()/MiB),freeRamMiB:Math.floor(os.freemem()/MiB),gpus,gpuObserved:gpu,source:'local OS observations; not guaranteed resource isolation'};
+ const result={at:now,cpuPercent:cpu,logicalCpus:os.cpus().length,totalRamMiB:Math.floor(os.totalmem()/MiB),freeRamMiB:await freeRamMiB(),gpus,gpuObserved:gpu,source:'local OS observations; not guaranteed resource isolation'};
  cache.set(root,result);return result;
 }
 function runs(root){return [...(active.get(root)?.values()??[])];}

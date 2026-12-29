@@ -6,6 +6,7 @@
       "@/lib/utils": ["./utils.ts"],
       "react": ["../jev-use/node_modules/@types/react/index.d.ts"],
       "react/*": ["../jev-use/node_modules/@types/react/*"],
+      "react-dom": ["../jev-use/node_modules/@types/react-dom"],
       "react-dom/*": ["../jev-use/node_modules/@types/react-dom/*"],
       "*": ["../jev-use/node_modules/*"]
     }

@@ -1,24 +1,27 @@
-import {ScrollRegion} from './layout';
+import {More,ScrollRegion} from './layout';
 import {useEffect,useMemo,useState} from 'react';
 import {api,time,useLastAnswers,usePoll} from './mail';
 import {RichMessage} from './rich-message';
 import {cn} from './utils';
 import type {Run} from './data';
-import {seconds,number} from './data';
+import {many,seconds,number,words} from './data';
+import {State} from './widgets';
+import {Segmented} from './pickers';
+import {Button} from './upstream/button';
+import {X} from 'lucide-react';
 import {FlowCanvas,ExecutionView,relatedRuns,type FlowNode} from './execution-flow';
 
 type Agent={id:string;address:string;peer:string;runtime:string;model:string|null;available:boolean;enabled:boolean;busy:boolean;adapter:string;recentTurns:number;maxTurnsPerHour:number|null};
 type Step={updatedAt?:number;startedAt?:number;id:string;goal:string;acceptance:string;state:string;kind:string;priority:number;target?:string;targetUsed?:string;dependsOn:string[];jobId?:string;note?:string;result?:{answer:string;executionMs?:number;usage?:{inputTokens?:number;outputTokens?:number}};reviewEvidence?:string;handoff?:{summary:string;evidence:string[]};ciEvidence?:{project:string;pipelineId:number;status:string}};
 type Workflow={id:string;title:string;project?:string;state:string;revision:number;deadline:string;steps:Step[];usage:{reported:number;unknown:number}};
-type Job={id:string;remoteId?:string;peer?:string;receipt?:{messageId?:string};state:string;target:string;createdAt:number;updatedAt?:number;direction:string;request?:{goal:string;acceptance:string;project?:string;kind:string;priority?:number;deadline?:string;lineage?:{workflowId:string;stepId:string}};result?:{answer:string;executionMs?:number;usage?:{inputTokens?:number;outputTokens?:number}}};
-type WorkItem={key:string;title:string;agent:string;state:string;kind:string;project:string;deadline?:string;step?:Step;workflow?:Workflow;job?:Job;goal:string;acceptance:string};
+type Job={id:string;context?:{text:string;chars?:number};remoteId?:string;peer?:string;receipt?:{messageId?:string};state:string;target:string;createdAt:number;updatedAt?:number;direction:string;request?:{goal:string;acceptance:string;project?:string;kind:string;priority?:number;deadline?:string;lineage?:{workflowId:string;stepId:string}};result?:{answer:string;executionMs?:number;usage?:{inputTokens?:number;outputTokens?:number}}};
+export type WorkItem={key:string;title:string;agent:string;state:string;kind:string;project:string;deadline?:string;step?:Step;workflow?:Workflow;job?:Job;goal:string;acceptance:string};
 export type WorkspaceData={agents:Agent[];workflows:Workflow[];jobs:Job[];self:string;error:string;agentError:string;updated:number;refresh:()=>void};
-const terminal=(s:string)=>['accepted','completed','failed','blocked','cancelled','skipped','rejected','replaced'].includes(s);
-const attention=(s:string)=>['approval','review','uncertain','unconfirmed','blocked','failed','delivery_unknown','ci_wait'].includes(s);
-const label=(s:string)=>s.replaceAll('_',' ');
-const matchesFilter=(x:WorkItem,f:string)=>f==='All'||f==='Active'&&!terminal(x.state)||f==='Attention'&&attention(x.state)||f==='Done'&&terminal(x.state);
-const workHref=(key:string)=>'#/workboard/'+encodeURIComponent(key);
-const taskName=(x:WorkItem)=>x.goal.split(/\r?\n/)[0]||x.title;
+export const terminal=(s:string)=>['accepted','completed','failed','blocked','cancelled','skipped','rejected','replaced'].includes(s);
+export const attention=(s:string)=>['approval','review','uncertain','unconfirmed','blocked','failed','delivery_unknown','ci_wait'].includes(s);
+const matchesFilter=(x:WorkItem,f:string)=>f==='All'||f==='Active'&&!terminal(x.state)||f==='Needs you'&&attention(x.state)||f==='Done'&&terminal(x.state);
+export const workHref=(key:string)=>'#/work/tasks/'+encodeURIComponent(key);
+export const taskName=(x:WorkItem)=>x.goal.split(/\r?\n/)[0]||x.title;
 const agentState=(a:Agent)=>!a.enabled?'Disabled':!a.available?'Unavailable':a.adapter!=='supported'?'Unverified':a.busy?'Busy':a.maxTurnsPerHour!=null&&a.recentTurns>=a.maxTurnsPerHour?'Turn limit':'Available';
 export function useWorkspace():WorkspaceData{
  const [agents,A]=useState<Agent[]>([]),[workflows,W]=useState<Workflow[]>([]),[jobs,J]=useState<Job[]>([]),[self,S]=useState(''),[error,E]=useState(''),[agentError,AE]=useState(''),[updated,U]=useState(0),[revision,R]=useState(0);
@@ -27,56 +30,104 @@ export function useWorkspace():WorkspaceData{
  usePoll('/api/fleet?public=1',15000,x=>{A(x.agents??[]);S(x.self??'');AE('');},()=>{A([]);AE('Agent inventory unavailable');},revision);
  return {agents,workflows,jobs,self,error,agentError,updated,refresh:()=>R(n=>n+1)};
 }
-function items(data:WorkspaceData):WorkItem[]{
+export function items(data:WorkspaceData):WorkItem[]{
  const stepJobs=new Set(data.workflows.flatMap(w=>w.steps.map(s=>s.jobId).filter(Boolean)));
  const byJob=new Map(data.jobs.map(j=>[j.id,j]));
  return [...data.workflows.flatMap(w=>w.steps.map(s=>({key:w.id+'/'+s.id,title:s.id,agent:s.targetUsed||s.target||'Automatic',state:s.state,kind:s.kind,project:w.project??w.title,deadline:w.deadline,step:s,workflow:w,job:s.jobId?byJob.get(s.jobId):undefined,goal:s.goal,acceptance:s.acceptance}))),...data.jobs.filter(j=>!stepJobs.has(j.id)).map(j=>({key:j.id,title:j.request?.goal||j.id,agent:j.target||'Unknown',state:j.state,kind:j.request?.kind||'Task',project:j.request?.project||'Unscoped',deadline:j.request?.deadline,job:j,goal:j.request?.goal||j.id,acceptance:j.request?.acceptance||'Not recorded'}))];
 }
-function StateText({state}:{state:string}){return <span className={cn('nw-state',state==='failed'||state==='rejected'?'text-destructive':attention(state)?'text-warning':state==='running'||state==='accepted'||state==='completed'?'text-success':'text-muted-foreground')}>{label(state)}</span>}
+export const when=(x:WorkItem)=>x.step?.updatedAt??x.job?.updatedAt??x.job?.createdAt;
+const shortAgent=(id:string)=>id.split('/').at(-1);
 type Scope={label:string;project?:string;agents:string[];count:number};
+/** What is going on around the open conversation: work first, then the agents on that computer. */
 export function WorkspaceInspector({data,peer,scope,agent,selectAgent,close}:{data:WorkspaceData;peer?:string;scope?:Scope;agent:string;selectAgent:(id:string)=>void;close:()=>void}){
- const [tab,T]=useState('Agents');
- const inScope=(x:WorkItem)=>!!scope?.project&&x.project===scope.project;
- const rows=items(data).filter(x=>!peer||x.agent.startsWith(peer+'/')||x.agent===peer||inScope(x));
- const agents=data.agents.filter(a=>!peer||a.peer===peer);
- return <aside className="nw-inspector" aria-label="Work inspector"><div className="nw-list-head"><h2>Work context</h2><button className="nw-text-action" onClick={close} aria-label="Close work inspector">Close</button></div>
- <div className="nx-scope"><dl><dt>Device</dt><dd>{peer||'None selected'}</dd><dt>Project</dt><dd>{scope?.project??'None'}</dd><dt>Thread</dt><dd>{scope?`${scope.label} · ${scope.count} messages`:'All threads'}</dd><dt>Agents</dt><dd>{scope?.agents.length?scope.agents.join(', '):'None yet'}</dd></dl>{scope?.project&&<span className="nw-muted">Tasks, agents and project knowledge for {scope.project} follow this thread.</span>}</div>
- <div className="nw-tabs">{['Agents','Tasks','Waiting','Activity'].map(t=><button key={t} aria-current={tab===t} onClick={()=>T(t)}>{t}{t==='Tasks'?' '+rows.length:t==='Waiting'?' '+rows.filter(x=>attention(x.state)).length:''}</button>)}</div><div className="nw-scroll">
- {tab==='Agents'&&!agents.length&&!!scope?.agents.length&&<><div className="nw-section-head">Seen in this thread</div>{scope.agents.map(a=><div className="nw-agent" key={a}><strong className="nw-clip">{a}</strong><span className="nw-muted">{peer?peer+' has not reported its agent list':'Inventory unavailable'}</span></div>)}</>}
- {tab==='Agents'&&<><div className="nw-section-head">{agents.length} agents <span className="nw-muted">{agents.filter(a=>a.busy).length} busy</span></div>{agents.map(a=><button className={cn('nw-agent',agent===a.id&&'nw-selected')} key={a.address} onClick={()=>selectAgent(agent===a.id?'':a.id)}><div className="nw-between"><strong className="nw-clip">{a.id}</strong><span className="nw-state" title={agentState(a)}>{agentState(a)}</span></div><div className="nw-between nw-muted"><span className="nw-clip" title={a.model||a.runtime}>{a.model||a.runtime}</span><span className="nw-numeric" title="Turns per hour">{a.recentTurns}{a.maxTurnsPerHour!=null&&`/${a.maxTurnsPerHour}`} turns</span></div>{rows.filter(x=>x.agent===a.address&&!terminal(x.state)).slice(0,2).map(x=><div key={x.key} className="nw-clip nw-agent-task" title={x.goal}>{x.title} · {label(x.state)}</div>)}</button>)}{!agents.length&&!scope?.agents.length&&<p className="nw-empty">{data.agentError||'This device has not reported its agents. Agents appear here once they send a message in a thread.'}</p>}<a className="nw-link" href="#/fleet">Manage agent profiles</a></>}
- {(tab==='Tasks'||tab==='Waiting')&&<>{rows.filter(x=>tab==='Tasks'||attention(x.state)).map(x=><a className="nw-agent" key={x.key} href={workHref(x.key)}><div className="nw-between"><strong className="nw-clip" title={x.goal}>{taskName(x)}</strong><StateText state={x.state}/></div><div className="nw-muted nw-clip" title={x.agent}>{x.agent} · {x.kind}</div>{x.step?.dependsOn.length? <div className="nw-muted">Depends on {x.step.dependsOn.join(', ')}</div>:null}</a>)}<a className="nw-link" href="#/workboard">Open workboard</a></>}
- {tab==='Activity'&&<>{data.jobs.filter(j=>!peer||j.target?.startsWith(peer+'/')).slice(0,30).map(j=><div className="nw-agent" key={j.id}><div className="nw-between"><StateText state={j.state}/><span className="nw-muted">{time(j.updatedAt??j.createdAt)}</span></div><div className="nw-clip">{j.request?.goal||j.id}</div></div>)}<a className="nw-link" href="#/observability">Full activity and traces</a></>}
- </div><div className="nw-foot">{data.error|| (data.updated?'Updated '+time(data.updated):'Loading work records')}</div></aside>
+ const rows=items(data).filter(x=>!peer||x.agent===peer||x.agent.startsWith(peer+'/')||!!scope?.project&&x.project===scope.project);
+ const open=rows.filter(x=>attention(x.state)||!terminal(x.state)).sort((a,b)=>Number(attention(b.state))-Number(attention(a.state)));
+ const agents=data.agents.filter(a=>!peer||a.peer===peer),seen=agents.length?[]:scope?.agents??[];
+ return <aside className="nw-inspector" aria-label="Related work"><div className="nx-aside-head"><div><h3>{scope?.project??'Work'}</h3></div><Button size="icon-sm" variant="ghost" onClick={close} aria-label="Close related work"><X/></Button></div>
+ <div className="nw-scroll">
+  {open.map(x=><a className="nw-agent" key={x.key} href={workHref(x.key)}><strong className="nw-clip" title={x.goal}>{taskName(x)}</strong><span className="nw-between nw-muted"><span className="nw-clip">{shortAgent(x.agent)}</span><State value={x.state}/></span></a>)}
+  {!open.length&&<p className="nx-empty">{data.error||(data.updated?'No open tasks here.':'Loading…')}</p>}
+  <h4 className="nw-section-head">Agents</h4>
+  {agents.map(a=><button className="nw-agent" aria-pressed={agent===a.id} title="Show only messages of this agent" key={a.address} onClick={()=>selectAgent(agent===a.id?'':a.id)}><strong className="nw-clip">{a.id}</strong><span className="nw-between nw-muted"><span className="nw-clip">{a.model||a.runtime}</span><span>{agentState(a)}</span></span></button>)}
+  {seen.map(a=><p className="nw-agent" key={a}>{a}</p>)}
+  {!agents.length&&!seen.length&&<p className="nx-empty">{data.agentError||'This computer has not reported its agents.'}</p>}
+ </div></aside>;
 }
 const lanes:[string,string,(s:string)=>boolean][]=[['queued','Queued',s=>!terminal(s)&&!attention(s)&&s!=='running'],['running','Running',s=>s==='running'],['attention','Needs you',attention],['done','Done',s=>terminal(s)&&!attention(s)]];
-function BoardView({show,items,selected,select}:{show:boolean;items:WorkItem[];selected?:string;select:(key:string)=>void}){
- if(!show)return null;
- return <div className="nx-lanes" aria-label="Task board">{lanes.map(([lane,title,test])=>{const col=items.filter(x=>test(x.state));return <section key={lane} className="nx-lane" data-lane={lane} aria-label={title}><h3>{title}<span className="nw-numeric nw-muted">{col.length}</span></h3>{col.map(x=><button key={x.key} className="nx-task" aria-current={selected===x.key} onClick={()=>select(x.key)}><strong title={x.goal}>{taskName(x)}</strong><span className="nw-muted nw-clip">{x.agent.split('/').at(-1)} · {x.project}</span><StateText state={x.state}/></button>)}{!col.length&&<p className="nw-empty">Nothing here</p>}</section>})}</div>;
+type Pick={items:WorkItem[];selected?:string;select:(key:string)=>void};
+function BoardView({items,selected,select}:Pick){
+ return <div className="nx-lanes" aria-label="Task board">{lanes.map(([lane,title,test])=>{const col=items.filter(x=>test(x.state));return <section key={lane} className="nx-lane" data-lane={lane} aria-label={title}><h3>{title}<span className="nw-numeric nw-muted">{col.length}</span></h3>{col.map(x=><button key={x.key} className="nx-task" aria-current={selected===x.key} onClick={()=>select(x.key)}><strong title={x.goal}>{taskName(x)}</strong><span className="nw-muted nw-clip">{shortAgent(x.agent)} · {x.project}</span><State value={x.state}/></button>)}</section>})}</div>;
 }
+function ListView({items,selected,select,empty}:Pick&{empty:string}){
+ const due=items.some(x=>x.deadline);
+ return <ScrollRegion fill aria-label="Tasks"><table className="w-full"><thead><tr><th>Task</th><th className="nx-wide">Agent</th><th>State</th>{due&&<th>Due</th>}</tr></thead><tbody>{items.map(x=><tr key={x.key} aria-selected={selected===x.key} onClick={()=>select(x.key)}><td className="nx-main-cell"><button className="nx-open nw-clip" title={x.goal}>{taskName(x)}</button><span className="nw-muted nw-clip">{x.project}</span></td><td className="nx-wide" title={x.agent}>{shortAgent(x.agent)}</td><td><State value={x.state}/></td>{due&&<td className="nw-numeric">{x.deadline?new Date(x.deadline).toLocaleDateString(undefined,{month:'short',day:'numeric'}):''}</td>}</tr>)}</tbody></table>{!items.length&&<p className="nx-empty">{empty}</p>}</ScrollRegion>;
+}
+function DependenciesView({items,workflows,selected,select}:Pick&{workflows:Workflow[]}){
+ const [picked,Picked]=useState(''),own=items.find(x=>x.key===selected)?.workflow?.id;
+ const graph=picked==='single'?undefined:workflows.find(w=>w.id===(picked||own))??workflows[0];
+ const shown=items.filter(x=>graph?x.workflow?.id===graph.id:!x.workflow);
+ const nodes:FlowNode[]=shown.map(x=>({id:x.key,title:taskName(x),owner:x.agent,state:x.state,parents:x.step?.dependsOn.map(p=>x.workflow!.id+'/'+p)??[],detail:words(x.kind)}));
+ return <><div className="nx-toolbar"><select className="nx-input" aria-label="Workflow" value={graph?.id??'single'} onChange={e=>Picked(e.target.value)}>{workflows.map(w=><option key={w.id} value={w.id}>{w.title}</option>)}<option value="single">Tasks outside a workflow</option></select></div><FlowCanvas nodes={nodes} selected={selected} onSelect={select} caption="Arrows point to what comes next"/></>;
+}
+function LatestView({items,select}:Pick){
+ return <div className="nw-scroll">{[...items].sort((a,b)=>(when(b)??0)-(when(a)??0)).map(x=><button className="nw-agent" key={x.key} onClick={()=>select(x.key)}><span className="nw-between"><strong className="nw-clip">{taskName(x)}</strong><time className="nw-numeric nw-muted">{when(x)?time(when(x)!):'Time unknown'}</time></span><span className="nw-between nw-muted"><span>{shortAgent(x.agent)}</span><State value={x.state}/></span></button>)}</div>;
+}
+const evidenceOf=(x:WorkItem)=>[x.step?.ciEvidence?'Pipeline':null,x.step?.handoff?.evidence.length?many(x.step.handoff.evidence.length,'reference'):null,x.step?.reviewEvidence?'Review':null,x.step?.result||x.job?.result?'Agent result':null].filter(Boolean).join(' · ');
+function EvidenceView({items,select}:Pick){
+ return <div className="nw-scroll">{items.map(x=><button key={x.key} className="nw-agent" onClick={()=>select(x.key)}><span className="nw-between"><strong className="nw-clip">{taskName(x)}</strong><State value={x.state}/></span><span className="nw-muted">{evidenceOf(x)||'No evidence yet'}</span></button>)}</div>;
+}
+/** Approve, reject or settle a step that waits for a person. */
+function Decision({item,refresh}:{item:WorkItem;refresh:()=>void}){
+ const [evidence,E]=useState(''),[busy,B]=useState(false),[error,Err]=useState('');
+ const choices=item.workflow&&item.step&&({approval:['approve','reject'],review:['accept','reject'],uncertain:['resolve']} as Record<string,string[]>)[item.state];
+ if(!choices)return null;
+ const send=async(action:string)=>{B(true);Err('');try{await api('/api/workflows/control/'+item.workflow!.id,{action,step:item.step!.id,evidence,revision:item.workflow!.revision,confirm:true});E('');refresh();}catch(e){Err((e as Error).message)}finally{B(false)}};
+ return <div className="nx-decision"><p>{item.state==='uncertain'?'Check that nothing from this task is still running. It is then recorded as failed and is not repeated.':item.state==='approval'?'This task waits for your approval to start.':'This result waits for your review.'}</p><textarea aria-label="Reason for your decision" placeholder="Reason" value={evidence} onChange={e=>E(e.target.value)} rows={2}/><div className="flex gap-2">{choices.map((a,i)=><Button key={a} size="sm" variant={i?'outline':'default'} disabled={busy||!evidence.trim()} onClick={()=>void send(a)}>{a==='resolve'?'Record as failed':words(a)}</Button>)}</div>{error&&<p role="alert" className="text-destructive">{error}</p>}</div>;
+}
+function TaskFacts({item}:{item:WorkItem}){
+ const result=item.step?.result??item.job?.result,usage=result?.usage,tokens=usage?.inputTokens==null||usage.outputTokens==null?null:number(usage.inputTokens+usage.outputTokens);
+ const facts=[['Agent',item.agent],['Project',item.project],['Kind',words(item.kind)],['Due',item.deadline&&time(item.deadline)],['After',item.step?.dependsOn.join(', ')],['Priority',item.step?.priority??item.job?.request?.priority],['Time taken',result?.executionMs==null?null:seconds(result.executionMs)],['Tokens',tokens],['Pipeline',item.step?.ciEvidence&&item.step.ciEvidence.pipelineId+', '+item.step.ciEvidence.status]].filter(([,v])=>v!=null&&v!=='');
+ return <dl>{facts.map(([k,v])=><div key={k} className="ops-fact"><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+}
+function TaskDetails({item,runs,refresh,close}:{item:WorkItem;runs:Run[];refresh:()=>void;close:()=>void}){
+ const [mode,M]=useState<'Timeline'|'Flow'|'Evidence'>('Timeline'),answer=(item.step?.result??item.job?.result)?.answer,context=item.job?.context,evidence=[item.step?.note,...item.step?.handoff?.evidence??[],item.step?.reviewEvidence].filter((v):v is string=>!!v);
+ return <aside className="nw-inspector nw-scroll" aria-label="Task details">
+  <div className="nx-aside-head"><div><h3>{taskName(item)}</h3><State value={item.state}/></div><Button size="icon-sm" variant="ghost" aria-label="Close details" onClick={close}><X/></Button></div>
+  <Decision key={item.key+item.state} item={item} refresh={refresh}/>
+  {answer&&<div className="nx-text"><RichMessage text={answer}/></div>}
+  <TaskFacts item={item}/>
+  <More title="Request" open={!answer}><RichMessage text={item.goal}/><h4>Done when</h4><RichMessage text={item.acceptance}/></More>
+  {evidence.length>0&&<More title="Evidence" note={evidence.length}>{evidence.map((v,i)=><p key={i} className="nw-wrap">{v}</p>)}</More>}
+  {runs.length>0&&<More title="Calls" note={runs.length}><Segmented label="Show calls as" value={mode} options={[{value:'Timeline',label:'List'},{value:'Flow',label:'Graph'},{value:'Evidence',label:'Evidence'}]} onChange={M}/><div className="nx-calls"><ExecutionView runs={runs} mode={mode}/></div></More>}
+  {context&&<More title="What the agent read" note={many(context.chars??context.text.length,'character')}><pre>{context.text}</pre></More>}
+  {item.workflow&&<p className="nx-aside-actions"><a href={'#/work/workflows/'+encodeURIComponent(item.workflow.id)}>Open workflow {item.workflow.title}</a></p>}
+ </aside>;
+}
+const views={list:'List',board:'Board',flow:'Dependencies',latest:'Timeline',evidence:'Evidence'} as const;
+type View=keyof typeof views;
+const filters=['All','Active','Needs you','Done'];
+const runsOf=(item:WorkItem,runs:Run[])=>relatedRuns(runs,{tasks:[item.step?.jobId,item.job?.id,item.job?.remoteId].filter((s):s is string=>!!s),messages:item.job?.receipt?.messageId?[item.job.receipt.messageId]:[]});
 export function Workboard({task='',runs=[]}:{task?:string;runs?:Run[]}){
- const data=useWorkspace(),[query,Q]=useState(''),[filter,F]=useState('All'),[project,P]=useState(''),[selected,S]=useState(task),[evidence,E]=useState(''),[busy,B]=useState(false),[error,Err]=useState(''),[detail,D]=useState(()=>!!task||window.innerWidth>=1100),[chains,C]=useState(false),[mode,M]=useState('List'),[graphScope,G]=useState(''),[flowDetail,FD]=useState(true),[callMode,CM]=useState<'Timeline'|'Flow'>('Timeline');
+ const data=useWorkspace(),[query,Q]=useState(''),[filter,F]=useState('All'),[project,P]=useState(''),[view,V]=useState<View>('list');
  const all=useMemo(()=>items(data),[data.workflows,data.jobs]),projects=[...new Set(all.map(x=>x.project))].sort();
- const scoped=all.filter(x=>!project||x.project===project),visible=scoped.filter(x=>matchesFilter(x,filter)&&[x.title,x.goal,x.agent,x.project,x.state].join(' ').toLowerCase().includes(query.toLowerCase()));
- const selectedItem=selected?scoped.find(x=>x.key===selected):visible[0];
- const graphs=data.workflows.filter(w=>!project||(w.project??w.title)===project);
- const graph=graphScope==='standalone'?undefined:graphs.find(w=>w.id===graphScope)??graphs.find(w=>w.id===selectedItem?.workflow?.id)??graphs[0];
- const graphItems=graph?scoped.filter(x=>x.workflow?.id===graph.id):scoped.filter(x=>!x.workflow);
- const item=mode==='Flow'?graphItems.find(x=>x.key===selected)??graphItems[0]:mode==='List'&&selected&&!visible.some(x=>x.key===selected)?undefined:selectedItem;
- const nodes:FlowNode[]=graphItems.map(x=>({id:x.key,title:taskName(x),owner:x.agent,state:x.state,parents:x.step?.dependsOn.map(p=>x.workflow!.id+'/'+p)??[],detail:x.step?.kind??x.kind}));
- const select=(key:string)=>{S(key);D(true)};
- const result=item?.step?.result??item?.job?.result;
- const taskRuns=item?relatedRuns(runs,{tasks:[item.step?.jobId,item.job?.id,item.job?.remoteId].filter((s):s is string=>!!s),messages:item.job?.receipt?.messageId?[item.job.receipt.messageId]:[]}):[];
- useEffect(()=>{if(task){S(task);F('All');P('');Q('');D(true);M('List')}},[task]);
- useEffect(()=>{E('');Err('')},[item?.key,item?.state]);
- async function control(action:string){if(!item?.workflow||!item.step||busy)return;B(true);Err('');try{await api('/api/workflows/control/'+item.workflow.id,{action,step:item.step.id,evidence,revision:item.workflow.revision,confirm:true});E('');data.refresh();}catch(e){Err((e as Error).message)}finally{B(false)}}
- return <div className="nw-board"><header className="nw-head"><h2 className="nw-title">Workboard</h2><div className="nw-tabs nf-modes" role="group" aria-label="Workboard view">{[['List','List'],['Board','Board'],['Flow','Dependencies'],['Timeline','Timeline'],['Evidence','Evidence']].map(([v,l])=><button key={v} aria-current={mode===v} onClick={()=>M(v)}>{l}</button>)}</div><select className="nw-project-picker" aria-label="Filter project" value={project} onChange={e=>{P(e.target.value);S('');G('')}}><option value="">All projects</option>{projects.map(p=><option key={p}>{p}</option>)}</select><div className="nw-spacer"/><button className="nw-control" aria-pressed={detail} onClick={()=>D(!detail)}>{detail?'Hide details':'Details'}</button><a href="#/fleet">New task</a><a href="#/workflows">New workflow</a></header>
- <div className={cn('nw-board-grid',!detail&&'nw-board-wide')}><aside className="nw-projects nw-scroll"><div className="nw-list-head"><h2>Projects</h2></div><button className={cn('nw-agent',!project&&'nw-selected')} onClick={()=>{P('');S('');G('')}}><span className="nw-between">All work <span className="nw-numeric">{all.length}</span></span></button>{projects.map(p=><button className={cn('nw-agent',project===p&&'nw-selected')} key={p} onClick={()=>{P(p);S('');G('')}}><span className="nw-between"><span className="nw-clip" title={p}>{p}</span><span className="nw-numeric nw-muted">{all.filter(x=>x.project===p).length}</span></span></button>)}<div className="nw-section-head">Workflows</div>{data.workflows.filter(w=>!project||(w.project??w.title)===project).map(w=><a className="nw-agent" key={w.id} href={'#/workboard/'+encodeURIComponent(w.id+'/'+(w.steps[0]?.id??''))} onClick={e=>{e.preventDefault();G(w.id);S(w.id+'/'+(w.steps[0]?.id??''));M('Flow');D(true)}}><strong className="nw-clip">{w.title}</strong><div className="nw-progress"><span style={{width:(w.steps.length?100*w.steps.filter(s=>terminal(s.state)).length/w.steps.length:0)+'%'}}/><b>{w.steps.filter(s=>terminal(s.state)).length}/{w.steps.length}</b></div><div className="nw-muted">Finished steps · {label(w.state)}</div></a>)}</aside>
- <section className="nw-main nw-scroll"><div className="nw-metrics" role="group" aria-label="Workboard metrics" tabIndex={0}>{[['Active',scoped.filter(x=>!terminal(x.state)).length],['Running',scoped.filter(x=>x.state==='running').length],['Needs attention',scoped.filter(x=>attention(x.state)).length],['Finished',scoped.filter(x=>terminal(x.state)).length]].map(([l,n])=><div key={l}><span>{l}</span><strong className={l==='Needs attention'&&Number(n)>0?'text-warning':''}>{data.updated||scoped.length?n:'—'}</strong></div>)}</div>
- {data.error&&<p className="nw-empty" role="status">{data.error}</p>}{mode==='List'&&<><div className="nw-toolbar"><div className="nw-tabs">{['All','Active','Attention','Done'].map(f=><button key={f} aria-current={filter===f} onClick={()=>{F(f);S('')}}>{f} <span className="nw-tab-count">{data.updated||scoped.length?scoped.filter(x=>matchesFilter(x,f)).length:'—'}</span></button>)}</div><input aria-label="Search work" placeholder="Search work" value={query} onChange={e=>Q(e.target.value)}/></div>
- <ScrollRegion fill className="nw-table-wrap" aria-label="Task table"><table className="nw-table"><thead><tr>{['Task','Agent','State','Priority','Dependency','Due'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{visible.map(x=><tr key={x.key} className={cn(item?.key===x.key&&'nw-selected')} onClick={()=>{S(x.key);D(true)}}><td><button aria-current={item?.key===x.key}><strong className="nw-clip" title={x.goal}>{taskName(x)}</strong><span className="nw-muted nw-clip">{x.project} / {x.step?.id??x.kind}</span></button></td><td><span className="nw-clip" title={x.agent}>{x.agent.split('/').at(-1)}</span>{x.agent.includes('/')&&<span className="nw-muted nw-clip" title={x.agent}>{x.agent.split('/')[0]}</span>}</td><td><StateText state={x.state}/></td><td className="nw-numeric">{x.step?.priority??x.job?.request?.priority??'—'}</td><td><span className="nw-clip" title={x.step?.dependsOn.join(', ')}>{x.step?.dependsOn.join(', ')||'—'}</span></td><td className="nw-numeric" title={x.deadline}>{x.deadline?new Date(x.deadline).toLocaleDateString(undefined,{month:'short',day:'numeric'}):'—'}</td></tr>)}</tbody></table>{!visible.length&&<p className="nw-empty">{data.updated?'No matching work. Change the filters or submit a task.':data.error?'Work records unavailable.':'Loading tasks...'}</p>}</ScrollRegion>
- <button className="nw-section-head nw-chain-toggle" aria-expanded={chains} onClick={()=>C(!chains)}>Dependency chains <span>{chains?'Hide':'Show'}</span></button>{chains&&<div className="nw-chain-list">{data.workflows.filter(w=>!project||(w.project??w.title)===project).flatMap(w=>w.steps.filter(s=>s.dependsOn.length).map(s=><button key={w.id+s.id} className="nw-agent nw-between" onClick={()=>{F('All');Q('');S(w.id+'/'+s.id);D(true)}}><span>{s.dependsOn.join(' + ')} → {s.id}</span><StateText state={s.state}/></button>))}</div>}
- </>}<BoardView show={mode==='Board'} items={scoped} selected={item?.key} select={select}/>{mode==='Flow'&&<><div className="nf-tools"><label>Workflow <select aria-label="Flow workflow" value={graph?.id??'standalone'} onChange={e=>{G(e.target.value);S('')}}><option value="standalone">Standalone tasks</option>{graphs.map(w=><option key={w.id} value={w.id}>{w.title}</option>)}</select></label><span className="nw-muted">Each box is a step. An arrow means the left step must finish first.</span></div><FlowCanvas nodes={nodes} selected={item?.key} onSelect={select}/>{item&&taskRuns.length>0&&<><div className="nf-tools nf-flow-dock-head"><button aria-expanded={flowDetail} onClick={()=>FD(!flowDetail)}>{flowDetail?'Hide execution':'Show execution'}</button><strong className="nw-clip" title={item.goal}>{taskName(item)} · {taskRuns.length} calls</strong><div className="nw-spacer"/>{flowDetail&&<div className="nw-tabs"><button aria-current={callMode==='Timeline'} onClick={()=>CM('Timeline')}>Calls</button><button aria-current={callMode==='Flow'} onClick={()=>CM('Flow')}>Call graph</button></div>}</div>{flowDetail&&<div className="nf-flow-dock"><ExecutionView runs={taskRuns} mode={callMode}/></div>}</>}</>}{mode==='Timeline'&&<div className="nf-work-timeline"><div className="nw-section-head">Latest recorded task updates <span>Not a transition history</span></div>{[...scoped].sort((a,b)=>(b.step?.updatedAt??b.job?.updatedAt??b.job?.createdAt??0)-(a.step?.updatedAt??a.job?.updatedAt??a.job?.createdAt??0)).map(x=><button className="nw-agent" key={x.key} onClick={()=>select(x.key)}><div className="nw-between"><strong>{taskName(x)}</strong><StateText state={x.state}/></div><div className="nw-between nw-muted"><span>{x.agent}</span><time>{(x.step?.updatedAt??x.job?.updatedAt??x.job?.createdAt)?time((x.step?.updatedAt??x.job?.updatedAt??x.job?.createdAt)!):'Time unknown'}</time></div></button>)}<div className="nw-section-head">Selected task operations</div><ExecutionView runs={taskRuns}/></div>}{mode==='Evidence'&&<div className="nf-work-timeline"><div className="nw-section-head">Recorded task evidence</div>{scoped.map(x=><button key={x.key} className="nw-agent" onClick={()=>select(x.key)}><div className="nw-between"><strong>{taskName(x)}</strong><StateText state={x.state}/></div><div className="nw-muted">{[x.step?.ciEvidence?'CI record':null,x.step?.handoff?.evidence.length?x.step.handoff.evidence.length+' handoff references':null,x.step?.reviewEvidence?'Review evidence':null,x.step?.result||x.job?.result?'Agent result':null].filter(Boolean).join(' · ')||'No evidence recorded'}</div></button>)}<div className="nw-section-head">Selected task telemetry</div><ExecutionView runs={taskRuns} mode="Evidence"/></div>}
- </section>{detail&&<aside className="nw-inspector nw-scroll" aria-label="Task details"><div className="nw-list-head"><h2>Task details</h2><button className="nw-text-action" onClick={()=>D(false)}>Close</button></div>{item?<><div className="nw-detail nw-task-lead"><StateText state={item.state}/><h3>{taskName(item)}</h3><p className="nw-muted">{item.agent} · {item.project}</p>{item.goal!==taskName(item)&&<RichMessage text={item.goal}/>}</div><div className="nf-task-usage"><span>Elapsed <b>{result?.executionMs==null?'Unknown':seconds(result.executionMs)}</b></span><span>Tokens <b>{result?.usage?.inputTokens==null||result.usage.outputTokens==null?'Unknown':number(result.usage.inputTokens+result.usage.outputTokens)}</b></span></div><div className="nw-section-head">Acceptance criteria</div><div className="nw-detail"><RichMessage text={item.acceptance}/></div><details className="nf-inspect-section" open><summary>Dependencies and evidence</summary><div className="nw-detail"><p>{item.step?.dependsOn.join(', ')||'No recorded dependencies'}</p>{item.step?.note&&<p>{item.step.note}</p>}{item.step?.ciEvidence&&<p>Pipeline {item.step.ciEvidence.pipelineId} · {item.step.ciEvidence.status}</p>}{item.step?.handoff?.evidence.map((s,i)=><p key={i} className="nw-wrap">{s}</p>)}{item.step?.reviewEvidence&&<p>{item.step.reviewEvidence}</p>}{(item.step?.result||item.job?.result)&&<details><summary>Agent result</summary><RichMessage text={(item.step?.result||item.job?.result)?.answer??''}/></details>}</div></details>
- {item.workflow&&item.step&&['approval','review','uncertain'].includes(item.state)&&<div className="nw-detail"><p className="nw-muted">{item.state==='uncertain'?'Confirm independently that no process or remote side effect remains active. This records failure without replay.':item.state==='approval'?'Approve execution for this task only.':'Record the evidence for your review decision.'}</p><label>Decision evidence<textarea value={evidence} onChange={e=>E(e.target.value)} rows={3}/></label><div className="nw-actions">{(item.state==='approval'?['approve','reject']:item.state==='review'?['accept','reject']:['resolve']).map(a=><button key={a} disabled={busy||!evidence.trim()} onClick={()=>void control(a)}>{a==='resolve'?'Reconcile as failed':a}</button>)}</div>{error&&<p role="alert">{error}</p>}</div>}
- <div className="nw-section-head">Execution <span>{taskRuns.length} local calls</span></div>{taskRuns.length?<><button className="nw-agent" onClick={()=>{S(item.key);M('Timeline')}}>Open execution timeline</button><button className="nw-agent" onClick={()=>{S(item.key);G(item.workflow?.id??'standalone');M('Flow');FD(true);CM('Flow')}}>Open observed call flow</button></>:<p className="nw-empty">No correlated local operations.</p>}<a className="nw-link" href={item.workflow?'#/workflows/'+encodeURIComponent(item.workflow.id):'#/fleet'}>Open full execution controls</a></>:<p className="nw-empty">{data.updated?(selected?'The selected task is not in this view. Select a visible task or change filters.':'Select a task to inspect it.'):data.error?'Task details unavailable.':'Loading task details.'}</p>}</aside>}</div></div>
+ const search=query.trim().toLowerCase(),scoped=all.filter(x=>(!project||x.project===project)&&(!search||[x.title,x.goal,x.agent,x.project,x.state].join(' ').toLowerCase().includes(search)));
+ const item=all.find(x=>x.key===task),known=!!data.updated||all.length>0;
+ const select=(key:string)=>{location.hash='/work/tasks'+(key?'/'+encodeURIComponent(key):'');};
+ const pick={items:view==='list'?scoped.filter(x=>matchesFilter(x,filter)):scoped,selected:task,select};
+ return <div className="nw-board">
+  <div className="nx-toolbar">
+   {view==='list'&&<Segmented label="Show" value={filter} options={filters.map(f=>({value:f,label:known?`${f} ${scoped.filter(x=>matchesFilter(x,f)).length}`:f}))} onChange={F}/>}
+   <input className="nx-input flex-1" type="search" aria-label="Search tasks" placeholder="Search tasks" value={query} onChange={e=>Q(e.target.value)}/>
+   {projects.length>1&&<select className="nx-input" aria-label="Project" value={project} onChange={e=>P(e.target.value)}><option value="">All projects</option>{projects.map(p=><option key={p}>{p}</option>)}</select>}
+   <select className="nx-input" aria-label="View" value={view} onChange={e=>V(e.target.value as View)}>{Object.entries(views).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
+  </div>
+  {data.error&&<p className="nx-empty" role="status">{data.error}</p>}
+  <div className={cn('nw-board-grid',item&&'nw-board-open')}><section className="nw-main">
+   {view==='list'&&<ListView {...pick} empty={!known?data.error?'Tasks are not available right now.':'Loading tasks…':all.length?'No matching tasks.':'No tasks yet. Start one with New task, or let an agent start it.'}/>}
+   {view==='board'&&<BoardView {...pick}/>}
+   {view==='flow'&&<DependenciesView {...pick} workflows={data.workflows.filter(w=>!project||(w.project??w.title)===project)}/>}
+   {view==='latest'&&<LatestView {...pick}/>}
+   {view==='evidence'&&<EvidenceView {...pick}/>}
+  </section>{item?<TaskDetails key={item.key} item={item} runs={runsOf(item,runs)} refresh={data.refresh} close={()=>select('')}/>:task&&data.updated?<aside className="nw-inspector"><p className="nx-empty">This task is no longer in the records.</p></aside>:null}</div>
+ </div>;
 }

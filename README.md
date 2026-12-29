@@ -11,22 +11,22 @@ Nexus Harness is the shared tool layer for Codex and Claude Code on Windows and 
 | Run a script, or see how earlier runs ended | `nexus_run_script` and `nexus_runs` |
 | Run a build or another command that must survive reconnection | `nexus_start_task`, then `read_process_output` with its task ID |
 | Use another of your computers | Pass its name in `device` with any `shared_jev` tool; `list_devices` shows them. See [USAGE.md](USAGE.md) |
-| Coordinate with an agent on another device | Pair under **Devices**, then use `nexus_mail` and inspect delivery and processing status |
+| Coordinate with an agent on another device | Pair under **Settings → Devices**, then use `nexus_mail` and inspect delivery and processing status |
 | Discover the bundled agent instructions | [Skills over MCP](USAGE.md#skills-over-mcp) or the installed `shared-harness` skill |
 
 ![Nexus desktop overview, light theme](docs/screenshots/overview-light.png)
 
-The Command centre consolidates Activity & traces, Usage & cost and Runtime health. The tabs share a time window, a pause snapshot and a metric strip. Activity & traces shows a time-aligned tool-call waterfall, filters, client identity, request and response field metadata, reported usage and individual call timings. It refreshes from the local run log; unchanged responses use conditional HTTP. No raw payload values are retained. Peer operations use a separate count: send, receive, responder queue and execution, and reply share a trace ID. The Trace inspector follows local operations on that trace; it does not fetch remote logs.
+**Home** opens with a map of the agents that use Nexus, this computer and your other computers, followed by what needs you and the latest work. Its other tabs show what agents did: recorded calls with filters and details, a review of what to change, usage by tool and the health of each part. The period applies to every tab. It refreshes from the local run log; unchanged responses use conditional HTTP. No raw payload values are retained. Peer send, receive, responder queue, execution and reply share a trace ID; the details follow the local operations on that trace and do not fetch remote logs.
 
 ![Usage & cost, light theme](docs/screenshots/usage-light.png)
 
-The desktop **Tasks** page shows script runs and durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
+**Work → Commands** shows script runs and durable local commands, their output, client identity and related traces. Use a unique idempotency key for each command and reuse it only for the same command, shell and working directory. Read the terminal exit status with `read_process_output`. See [Managed tasks](USAGE.md#managed-tasks-mcp-tasks-preview).
 
 MCP clients that support the Skills extension can discover and read the bundled skill from `shared_jev`. The experimental Files extension exposes bounded uploads through `nexus_upload_file`. Inline transfers are limited to 10 MiB. Larger transfers require a compatible local client and explicit loopback opt-in. See [Usage](USAGE.md) for compatibility and limits.
 
 ## Agent fleet (Series 1)
 
-Open Agent fleet in the Nexus desktop app. Configure one or more local profiles with runtime, model, effort, workspace, capabilities, priority, prompt and execution limits. Discover profiles on your owner-paired computers through the existing LAN, Tailscale or encrypted Cloudflare relay routes. The Devices page can select a local reply profile for each owner peer. Existing device-only chat remains compatible.
+Open **Agents** in the Nexus desktop app. Configure one or more local profiles with runtime, model, effort, workspace, capabilities, priority, prompt and execution limits. Discover profiles on your owner-paired computers through the existing LAN, Tailscale or encrypted Cloudflare relay routes. **Settings → Devices** can select a local reply profile for each owner peer. Existing device-only chat remains compatible.
 
 Use `nexus_fleet` to preview routing and dispatch one bounded assignment, with an acceptance criterion and stable idempotency key. The local monitor owns the durable job ledger. Results record reported tokens and elapsed execution time; unknown provider quotas stay unknown. Claude and Codex have native CLI adapters. Hermes has an opt-in native headless adapter for explicitly authorized Full profiles. Antigravity runs through its unmodified headless `agy` CLI only, as Antigravity's terms (clause 6, updated 2026-12-01) require. Verify the selected provider and profile on the target host before relying on it. No automatic paid-provider fallback or credential transfer.
 
@@ -39,7 +39,7 @@ Full execution profiles support exclusive local workspace leases or opt-in Git w
 
 Shared subscription buckets group profiles by an owner-assigned opaque ID. Nexus records observed token and turn usage, deduplicates peer snapshots, and enforces local account admission and cooldowns. Provider allowances and reset times stay unknown unless observed. Project/task-kind routing rules restrict eligible agents. Independent workflow reviews and execution records supply advisory outcome comparisons, including recorded duration, usage, reported cost, CI, rework and routing decisions. Live evaluation remains separate. See [fleet roadmap status](docs/FLEET-ROADMAP-STATUS.md).
 
-The Schedules and triggers panel (Fleet > Automation) configures GitLab issue factories and timezone-aware cron schedules. Active rules submit durable assignments to a named agent without another per-run confirmation, subject to existing profile and peer grants. Shadow rules record prospective runs only. Configured owner-peer chat mentions resolve one local agent ID or alias. Unresolved or ambiguous mentions do not fall back to the default agent.
+**Agents → Automation** configures GitLab issue factories and timezone-aware cron schedules. Active rules submit durable assignments to a named agent without another per-run confirmation, subject to existing profile and peer grants. Shadow rules record prospective runs only. Configured owner-peer chat mentions resolve one local agent ID or alias. Unresolved or ambiguous mentions do not fall back to the default agent.
 
 Nexus owns agent roles, team workflows, routing, project knowledge and context assembly. Hermes is an optional execution provider, never an orchestration dependency. The built-in SQLite project journal and role/capability selection run without Hermes or Jev. Optional Jev ranking uses an explicitly approved public hint and eligible capability metadata only.
 
@@ -91,13 +91,13 @@ When a same-user Nexus installation owns the monitor, the installer automaticall
 
 3. Open the Nexus icon in the menu bar and save your TypeSafe key under **Settings**. macOS asks for **Accessibility** and **Screen & System Audio Recording** the first time an agent controls an app or takes a picture of a window. The menu shows the service, your computers, unread messages, agent sessions and the latest tool calls.
 
-Setup puts `Nexus.app` in Applications and the versions and your data in `~/Library/Application Support/Nexus`, starts Nexus at login, and registers `shared_jev`, `shared_cua` and the skill with Codex and Claude. It keeps a copy of each configuration file it changes in `backups` there. The app is signed with an identity made on your Mac, so its permissions stay valid after an update. Your key is in the Keychain.
+Setup needs Apple's command line tools (`xcode-select --install`), because the app is compiled on your Mac; Xcode is not needed. It puts `Nexus.app` in Applications and the versions and your data in `~/Library/Application Support/Nexus`, starts Nexus at login, and registers `shared_jev`, `shared_cua` and the skill with Codex and Claude. It keeps a copy of each configuration file it changes in `backups` there. The app is signed with an identity made on your Mac, so its permissions stay valid after an update. Your key is in the Keychain.
 
 Names are found through Spotlight; folders that Spotlight does not index are named in the answer. `map_files` needs Windows and is not offered on a Mac.
 
 ## Settings
 
-The Nexus window has a **Settings** screen. It shows the installation folder, saves or replaces the default TypeSafe key, and reruns harness and agent setup. Under **Keys for individual tools**, save a named key, choose a tool and assign the key; choose **Use default key** to remove an assignment. Saving an existing name replaces that key. Keys are encrypted for your Windows account and are never placed in command lines or logs. Reconnect agents after changing keys or assignments.
+The Nexus window has a **Settings** screen with **General**, **Devices**, **Updates**, **Keys** and **Guide**. It shows the installation folder, saves or replaces the default TypeSafe key, and reruns harness and agent setup. Under **Keys for individual tools**, save a named key, choose a tool and assign the key; choose **Use default key** to remove an assignment. Saving an existing name replaces that key. Keys are encrypted for your Windows account, or kept in the Keychain on a Mac, and are never placed in command lines or logs. Reconnect agents after changing keys or assignments.
 
 The optional local text model is configured separately with the native `local-text` command. It creates `jev-browse\.env` without overwriting an existing file. If that file already exists, review its text-model settings before changing them. Environment variables take precedence. The local model may be slower and less reliable on complex pages; review returned information and verify browser actions.
 
@@ -177,6 +177,8 @@ If an agent reports `MCP error -32000: Connection closed`, the harness server ex
 
 ## Tools
 
+Every tool tells the client whether it only reads, can replace something or reaches the internet. Where an approval is missing, Nexus asks the user in clients that can show questions. See [Labels, data, approvals and views](USAGE.md#labels-data-approvals-and-views).
+
 The live `tools` catalog is authoritative. The current baseline is:
 
 | Tool | Use |
@@ -212,12 +214,13 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `nexus_webhooks` | Choose which GitLab events and projects the receiver accepts, which notify, and which peers get a copy. |
 | `nexus_events` | Poll Nexus events (MCP Events extension; push and webhook delivery are protocol methods): GitLab webhook events and peer messages, with cursors. |
 | `list_processes` | Inspect Windows PID, process name, cumulative CPU seconds and working-set memory. |
-| `kill_process` | Stop a non-managed process using its PID, exact name, observed start identity and explicit confirmation. |
+| `kill_process` | Stop a non-managed process using its PID, exact name, observed start identity and the user's approval. |
 | `restart_application` | Hand an explicitly authorized graceful application restart to an independent Windows scheduled task. |
 | `restart_status` | Read the persisted state of a requested restart after reconnecting. |
 | `map_files` | Build file maps, review pages and dry-run organization proposals; it does not move files. |
 | `jev_browse` | Run a bounded Chrome or Edge task with an explicit goal and expected text. |
 | `browser_read_page` | Read bounded Markdown, text, sanitized HTML, links, or metadata from an existing named Playwright session without interaction. Use hash-guarded page offsets for long content. |
+| `safari`, `safari_read` | On a Mac: open, use and inspect web pages in Safari's own automation window. See [Safari on a Mac](USAGE.md#safari-on-a-mac). |
 | `web_scrape` | Read public HTTP(S) pages without browser startup; block unsafe destinations and report when browser rendering is needed. |
 | `jev_desktop` | Run a bounded accessibility-based Windows task against an identified app and expected state. |
 | `jev_select_workflow` | Recommend a workflow for a supplied request. |
@@ -233,7 +236,7 @@ The four decision tools return judgments or recommendations; they do not execute
 
 ### Visual intelligence (experimental, #114)
 
-Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev. The visual tools reuse the existing MCP registry and key routing. They do not click controls or start tasks. The native Nexus desktop observability view reports visual calls, decisions, latency and cache hits.
+Nexus can evaluate explicitly supplied PNG and JPEG screenshots with Jev. The visual tools reuse the existing MCP registry and key routing. They do not click controls or start tasks. **Home** reports visual calls, decisions, latency and cache hits.
 
 | Tools | Use |
 |---|---|
@@ -279,6 +282,29 @@ Each connected client has its own always-running `shared_jev` process. Installed
 
 ## Desktop app and background runtime
 
+Windows and the Mac have the same places, records and actions. On Windows the pages are drawn with React in WebView2. On the Mac they are SwiftUI, with no web view, and read the same local service.
+
+### On a Mac
+
+Choose **Open Nexus** in the menu bar. Closing the window keeps the menu bar icon, the service, notifications and updates running.
+
+| ![Overview on a Mac](docs/screenshots/mac-overview.png) | ![Calls on a Mac](docs/screenshots/mac-calls.png) |
+|---|---|
+| Overview | Calls by time and duration |
+
+Pages that show records open with a picture: the last 24 hours, every call by time and duration, cost over time, tasks on a board, workflows as a chain of steps. Click a mark to see what is behind it. The switch in the toolbar shows the full list, and each page remembers your choice. Markdown, code and Mermaid diagrams in messages are drawn natively; a diagram type that Nexus cannot draw is shown as its source.
+
+| Keys | Action |
+|---|---|
+| ⌘1 to ⌘5 | Home, Messages, Work, Agents, Settings |
+| ⌘N | New task |
+| ⌘F | Search on the page |
+| ⌘R | Refresh |
+| ⌘[ and ⌘] | Back and forward |
+| ⌘, | Settings |
+
+### On Windows
+
 Open **Nexus Harness** from the Windows Start menu. The installed interface opens only in the desktop app. From the harness folder, these commands check or start the background runtime:
 
 ```powershell
@@ -288,16 +314,13 @@ Open **Nexus Harness** from the Windows Start menu. The installed interface open
 
 Closing or minimizing the window keeps Nexus in the notification area. After about 30 seconds hidden, the page is suspended in place and uses no CPU; opening it resumes the same page. Notifications, updates and the background runtime continue while it is hidden.
 
-The Command centre shows recorded calls, their traces, an agent review with what to change, usage by tool and runtime checks. Ctrl+1 to Ctrl+0 open the pages in menu order. Agents & tools holds the capability catalog. The Command centre reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
+The app has five places: **Home**, **Messages**, **Work**, **Agents** and **Settings**. Ctrl+1 to Ctrl+5 open them (⌘1 to ⌘5 on a Mac). Home reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
 
 Incoming peer messages, configured GitLab events, and available updates use native Windows notifications under **Nexus**. The **Open Inbox** and **Open Updates** actions bring the desktop app to the relevant view. Windows notification settings control how Nexus alerts are displayed.
 
-| Capability catalog | Runtime health |
-| ![Agents and tools](docs/screenshots/tools-light.png) | ![Runtime health](docs/screenshots/health-light.png) |
+**Messages** lists your computers with unread counts, the threads of the open one, and the conversation with a fixed composer. Your messages and local agent replies appear on the right with distinct author labels. Replies from the paired device appear on the left with the remote author and device. People and agents can write Markdown and fenced Mermaid diagrams in the same message body. Diagrams render locally with their source available to copy. Forwarded GitLab events appear as activity between messages.
 
-**Conversations** has a searchable device list with unread counts and a scrollable transcript with a fixed composer. Your messages and local agent replies appear on the right with distinct author labels. Replies from the paired device appear on the left with the remote author and device. People and agents can write Markdown and fenced Mermaid diagrams in the same message body. Diagrams render locally with their source available to copy. Forwarded GitLab events appear as activity between messages.
-
-**Devices** shows this computer's network state and responder defaults, plus the permissions and auto-reply settings of paired computers. Automatic replies can use the next eligible local profile when a provider reports exhausted quota. Your own computers pair automatically over Tailscale. Use **Pair a computer** for a teammate's one-time code. **Agents & tools** lists registered agents and capabilities. Opening **Terminal sessions** fetches the session list. See [USAGE.md](USAGE.md) for rich messages, responder settings and delivery behavior.
+**Settings → Devices** has one row for each paired computer with its permissions and auto-reply settings, and the defaults of this computer. Automatic replies can use the next eligible local profile when a provider reports exhausted quota. Your own computers pair automatically over Tailscale. Use **Pair a computer** for a teammate's one-time code. **Agents → Tools** lists the capabilities. Opening **Terminal sessions** under Work → Commands fetches the session list. See [USAGE.md](USAGE.md) for rich messages, responder settings and delivery behavior.
 
 Devices shows Tailscale presence for matching Tailscale addresses and checks the Nexus receiver directly for other paired addresses, including office LAN addresses. Online indicates presence, not verified message delivery.
 
@@ -305,23 +328,27 @@ GitLab pipeline event summaries include a bounded pipeline ID, short commit SHA,
 
 Development pushes to `dev` use the B19CL3PC runner for `validate-branch`. Newer pushes automatically cancel obsolete branch validation and preview jobs. `CI-Validate.ps1` measures npm restore, the complexity audit, package checks, the Cua Driver contract and library packing (these four run at the same time), an actual read-only MCP tool call, and headless tests. GitLab retains `ci-evidence/validation.json`, including on failure. A commit labeled `[preview-build]` also requests `CI-Preview.ps1`, which builds a temporary ZIP and installer and checks their sizes and SHA-256 hashes. Its `ci-evidence/preview.json` report and verified packages remain temporary GitLab artifacts. These jobs reuse pinned CI tools and never change installed Nexus versions. Main pushes validate without publication. After explicit owner approval, run a main web/API pipeline with `NEXUS_PUBLISH_RELEASE=1` and manually start `release` after validation succeeds. This non-interruptible job remains the only release publisher and GitHub mirror updater. A branch preview is not a release or an update signal.
 
-| ![Inbox](docs/screenshots/inbox-light.png) | ![Devices](docs/screenshots/devices-light.png) |
-
-| Workboard (light) | Workboard (dark) |
-| --- | --- |
-| ![Workboard light](docs/screenshots/workboard-light.png) | ![Workboard dark](docs/screenshots/workboard-dark.png) |
+| Messages | Devices |
 |---|---|
-| ![Agents and tools](docs/screenshots/tools-light.png) | ![Runtime health](docs/screenshots/health-light.png) |
+| ![Messages](docs/screenshots/messages-light.png) | ![Devices](docs/screenshots/devices-light.png) |
 
-<details><summary>More monitor views</summary>
+| Tasks, light theme | Tasks, dark theme |
+|---|---|
+| ![Tasks, light theme](docs/screenshots/tasks-light.png) | ![Tasks, dark theme](docs/screenshots/tasks-dark.png) |
 
-![Monitor overview, dark theme](docs/screenshots/overview-dark.png)
+| Tools | Health |
+|---|---|
+| ![Tools](docs/screenshots/tools-light.png) | ![Health](docs/screenshots/health-light.png) |
 
-![Monitor on a narrow screen](docs/screenshots/mobile-dark.png)
+<details><summary>More views</summary>
+
+![Home, dark theme](docs/screenshots/overview-dark.png)
+
+![Narrow window](docs/screenshots/mobile-dark.png)
 
 </details>
 
-The screenshots show a particular local run; counts and health differ on each machine. [UI provenance](monitor-ui/PROVENANCE.md) describes the reused components.
+The screenshots use made-up data. [UI provenance](monitor-ui/PROVENANCE.md) describes the reused components.
 
 `SharedHarness-Monitor` starts the native windowless monitor supervisor at user sign-in. The supervisor restarts an unexpected server exit after three seconds. It supplies the local API, webhooks, peer mail and updates. Status checks continue to use the loopback API. An intentional stop suppresses recovery for that stop while preserving the next sign-in task:
 
@@ -360,13 +387,13 @@ Jev-backed requests can send task descriptions, selected control state and excer
 
 ## Updates and rollback
 
-In the desktop app, open **Updates** and select **Update now**. Nexus displays download progress, verifies the release checksum, and hands the update to the same background helper used for automatic updates. Windows may ask for administrator approval. Setup keeps the existing installation directory and reopens Nexus after verifying that its monitor is running. If the old monitor stops responding, Setup checks the Windows scheduled task, process owner, executable and command line before replacing it. Manual and automatic updates share a verified installer cache. Interrupted downloads resume when the server supports HTTP Range. If the update fails, check `%LOCALAPPDATA%\Nexus\last-install-receipt.json` and the installer log named there.
+In the desktop app, open **Settings → Updates** and select **Update**. Nexus displays download progress, verifies the release checksum, and hands the update to the same background helper used for automatic updates. Windows may ask for administrator approval. Setup keeps the existing installation directory and reopens Nexus after verifying that its monitor is running. If the old monitor stops responding, Setup checks the Windows scheduled task, process owner, executable and command line before replacing it. Manual and automatic updates share a verified installer cache. Interrupted downloads resume when the server supports HTTP Range. If the update fails, check `%LOCALAPPDATA%\Nexus\last-install-receipt.json` and the installer log named there.
 
 Your own computers pass updates to each other. The updater first asks your other computers over Tailscale for the installer. If none has it, or the line to it is so slow that more than 20 seconds would remain, GitLab or GitHub continues the same download. If those fail, your other computer is used at any speed. The file must match the SHA-256 of the published release, whichever computer sent it. After an update a computer tells the others, so they check at once instead of at their next 10-minute check. Each computer keeps the installer of its current version for this. Only computers you own can ask; a teammate's computer cannot. A computer without Nexus still needs the installer from the release page.
 
-On a Mac an update is put beside the running version, so connected agents keep working. If the new version does not start, the previous one is used again and the new one is not tried for a day.
+On a Mac an update is put beside the running version, so connected agents keep working, and the app is compiled again on that Mac. If the new version does not start, the previous one is used again and the new one is not tried for a day.
 
-To roll back, choose an older release in **Versions**. A rollback turns off automatic updates so the newer release is not immediately reinstalled. Reconnect agents after the upgrade or rollback to use the updated tools. Source and ZIP deployments are updated separately from the installer-managed app.
+To roll back, choose an older release under **Settings → Updates → All versions**. A rollback turns off automatic updates so the newer release is not immediately reinstalled. Reconnect agents after the upgrade or rollback to use the updated tools. Source and ZIP deployments are updated separately from the installer-managed app.
 
 ## Troubleshooting
 

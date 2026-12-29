@@ -578,11 +578,13 @@ const allowedTransitions={
  initial:['accepted'],accepted:['stored'],stored:['agent_notified','agent_claimed','gap','failed'],agent_notified:['agent_claimed','gap','failed'],
  agent_claimed:['stored','processed','failed','uncertain'],uncertain:['processed','failed'],processed:[],failed:[],gap:['processed','failed']
 };
+// Most mail is only stored and never processed, so an old message is asked about ever more rarely: after a tenth of its age, at most once in six hours.
+const nextReceiptCheck=(created,now)=>now+Math.min(6*3600_000,Math.max(30_000,(now-created)/10));
 export function dueReceipts(root,now=Date.now()){
  return use(root,db=>transaction(db,()=>{
-  const rows=db.prepare("SELECT o.message_id AS messageId,o.peer,o.recipient_key AS recipientKey,o.fleet,o.receipt_task AS taskId,o.receipt_agent AS expectedAgent,o.receipt_kind AS kind,i.receipt FROM outbox o JOIN message_identities i ON i.box='out' AND i.owner='self' AND i.message_id=o.message_id LEFT JOIN receipt_poll p ON p.message_id=o.message_id LEFT JOIN remote_consumption c ON c.message_id=o.message_id WHERE o.state='delivered' AND json_extract(i.receipt,'$.confirmation')='stored' AND o.receipt_kind IS NOT NULL AND coalesce(p.next_at,0)<=? AND coalesce(c.state,'') NOT IN ('processed','failed') ORDER BY coalesce(p.next_at,0),o.seq LIMIT 4").all(now);
-  for(const r of rows)db.prepare('INSERT INTO receipt_poll(message_id,next_at) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET next_at=excluded.next_at').run(r.messageId,now+30000);
-  return rows.map(r=>({...r,recordId:JSON.parse(r.receipt).remoteRecordId}));
+  const rows=db.prepare("SELECT o.message_id AS messageId,o.peer,o.recipient_key AS recipientKey,o.fleet,o.receipt_task AS taskId,o.receipt_agent AS expectedAgent,o.receipt_kind AS kind,i.receipt,o.created_at AS created FROM outbox o JOIN message_identities i ON i.box='out' AND i.owner='self' AND i.message_id=o.message_id LEFT JOIN receipt_poll p ON p.message_id=o.message_id LEFT JOIN remote_consumption c ON c.message_id=o.message_id WHERE o.state='delivered' AND json_extract(i.receipt,'$.confirmation')='stored' AND o.receipt_kind IS NOT NULL AND coalesce(p.next_at,0)<=? AND coalesce(c.state,'') NOT IN ('processed','failed') ORDER BY coalesce(p.next_at,0),o.seq LIMIT 4").all(now);
+  for(const r of rows)db.prepare('INSERT INTO receipt_poll(message_id,next_at) VALUES(?,?) ON CONFLICT(message_id) DO UPDATE SET next_at=excluded.next_at').run(r.messageId,Math.round(nextReceiptCheck(r.created,now)));
+  return rows.map(({created,...r})=>({...r,recordId:JSON.parse(r.receipt).remoteRecordId}));
  }));
 }
 export function importPeerReceipt(root,expected,report,now=Date.now()){

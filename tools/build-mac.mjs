@@ -1,7 +1,7 @@
 // Builds the Mac package of Nexus, on a Mac or on the Windows release computer: everything the app needs except the app itself, which
 // each Mac compiles and signs for itself when it installs the package.
 //   node tools/build-mac.mjs <version> [--ref <git ref>] [--stage <folder>] [--out <folder>]
-// --stage is a source folder whose monitor, server and packed libraries are already built. Without it they are built from --ref (default HEAD;
+// --stage is a source folder whose server and packed libraries are already built. Without it they are built from --ref (default HEAD;
 // "worktree" takes the files as they are now). Writes dist/Nexus-Harness-Setup-<version>-macos-arm64.tar.gz and prints its SHA-256.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -45,7 +45,7 @@ function prepareStage() {
   const lock = 'jev-use/package-lock.json', modules = join(repository, 'jev-use/node_modules');
   if (existsSync(modules) && readFileSync(join(stage, lock), 'utf8') === readFileSync(join(repository, lock), 'utf8')) symlinkSync(modules, join(stage, 'jev-use/node_modules'), 'junction');
   else run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: join(stage, 'jev-use'), shell: windows });
-  for (const script of ['monitor-ui/build.mjs', 'jev-use/build-server.mjs', 'jev-use/pack-modules.mjs']) run(process.execPath, [join(stage, script)]);
+  for (const script of ['jev-use/build-server.mjs', 'jev-use/pack-modules.mjs']) run(process.execPath, [join(stage, script)]);
   return stage;
 }
 /** The packed libraries come from the computer that builds, so its native packages are exchanged for the Mac ones named in the lock file. */
@@ -80,8 +80,10 @@ async function addRuntime(folder, stage) {
 }
 try {
   const stage = option('--stage') ?? prepareStage(), payload = join(work, 'nexus');
-  const unused = /^(desktop|installer|tests|tools|docs\/superpowers|\.git[^/]*)(\/|$)|\.(ps1|cs|test\.ts|test\.mjs)$/;
-  for (const file of sourceFiles()) if (!unused.test(file) && existsSync(join(stage, file))) cpSync(join(stage, file), join(payload, file));
+  const unused = /^(desktop|installer|monitor-ui|tests|tools|docs\/superpowers|\.git[^/]*)(\/|$)|\.(ps1|cs|test\.ts|test\.mjs)$/;
+  // An installed Nexus up to 1.48 compiles only the files directly in mac/Sources, so the package has no folders there. Swift wants unique file names anyway.
+  const placed = file => file.replace(/^(mac\/Sources)\/.*\/(?=[^/]+$)/, '$1/');
+  for (const file of sourceFiles()) if (!unused.test(file) && existsSync(join(stage, file))) cpSync(join(stage, file), join(payload, placed(file)));
   cpSync(join(stage, 'jev-use/dist'), join(payload, 'jev-use/dist'), { recursive: true });
   const packed = join(stage, 'jev-use/packed_modules');
   cpSync(existsSync(packed) ? packed : join(stage, 'jev-use/node_modules'), join(payload, 'jev-use/node_modules'), { recursive: true });

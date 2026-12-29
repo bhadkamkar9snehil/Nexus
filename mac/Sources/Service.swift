@@ -85,6 +85,7 @@ enum ServiceState: Equatable { case starting, running, problem(String) }
               let value = try? JSONSerialization.jsonObject(with: Data(line[line.index(after: space)...].utf8)) as? [String: Any] else { return false }
         switch line[..<space] {
         case "@ready": state = .running
+        case "@changed": Changes.shared.announce(calls: (value["calls"] as? Bool) == true)
         case "@state": unread = value["unread"] as? Int ?? 0
         case "@notify": notify(value["title"] as? String ?? "Nexus", value["body"] as? String ?? "", value["view"] as? String ?? "updates")
         case "@control":

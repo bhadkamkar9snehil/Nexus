@@ -105,7 +105,7 @@ function CodeBlock({lang,code}:{lang:string;code:string}){
  const long=lines.length>16;
  const clipped=long&&!expanded;
  return <div className="chat-code my-2 overflow-hidden border bg-canvas text-xs">
-  <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-surface-2 px-2 py-1 text-xs text-muted-foreground"><span className="font-mono">{lang||'text'} · {lines.length} lines</span><div className="flex items-center gap-2">{long&&<button type="button" aria-expanded={expanded} onClick={()=>Expand(!expanded)} className="font-medium hover:underline">{expanded?'Show preview':'Show all '+lines.length+' lines'}</button>}<CopyButton text={code}/></div></div>
+  <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-surface-2 px-2 py-1 text-xs text-muted-foreground"><span className="font-mono">{lang||'text'} · {lines.length} {lines.length===1?'line':'lines'}</span><div className="flex items-center gap-2">{long&&<button type="button" aria-expanded={expanded} onClick={()=>Expand(!expanded)} className="font-medium hover:underline">{expanded?'Show preview':'Show all '+lines.length+' lines'}</button>}<CopyButton text={code}/></div></div>
   <pre tabIndex={0} aria-label="Code block" className="scrollbar-thin overflow-auto p-2 font-mono text-xs leading-relaxed"><code>{clipped?lines.slice(0,6).join('\n'):code}</code></pre>
   {clipped&&<div className="border-t px-2 py-1 text-xs text-muted-foreground">{lines.length-6} more lines · expand or copy the full block</div>}
  </div>;

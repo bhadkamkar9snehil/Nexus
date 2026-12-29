@@ -1,5 +1,7 @@
 # Operating surface contract
 
+History of the screens up to November 2026. DESIGN.md describes the current ones and wins where they differ.
+
 User brief2026-11-13: preserve Chitragupta's themes/components; improve monitoring, bounded runs, thin KPI instruments, tools and runtime health; no raw JSON. GitHub deferred. Implementation plan: docs/superpowers/plans/2026-11-13-monitor-operations.md.
 
 Reference collection project45: filtered runs (eos-v2-21), dark deployment monitoring (eos-v2-74), retail column metrics (aps-grid-retail-kpis-column-metrics-light). Inherit filter density, inline duration encoding and metric strips, not their domain data or colours. Supplied before-state screenshots archived at commit80793b67.

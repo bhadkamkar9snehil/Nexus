@@ -1,5 +1,5 @@
-import { useId, useRef, useState, type ClipboardEvent, type DragEvent } from 'react';
-import { Bold, Code, FileCode2, FileText, ImagePlus, Italic, Link2, List, Music, Paperclip, Video, X } from 'lucide-react';
+import { useId, useRef, useState, type ClipboardEvent, type DragEvent, type ReactNode } from 'react';
+import { Bold, Code, FileCode2, FileText, Type, Italic, Link2, List, Music, Paperclip, Video, X } from 'lucide-react';
 import { field } from './mail';
 import { RichMessage } from './rich-message';
 import { cn } from './utils';
@@ -115,11 +115,6 @@ export function threadMeta(t?: { key: string; label: string; project?: string })
   return { thread: t && t.key !== 'general' ? t.label : undefined, project: t?.project };
 }
 
-export function ActiveThreadTag({ thread }: { thread?: { label: string; project?: string } }) {
-  if (!thread) return null;
-  return <span className="nw-thread-badge" title="Active thread">{thread.project ? `${thread.project} · ` : ''}{thread.label}</span>;
-}
-
 function applyFormat(
   el: HTMLTextAreaElement | null,
   body: string,
@@ -170,6 +165,7 @@ export function RichComposerEditor({
   onAddFiles,
   onRemoveAttachment,
   send,
+  children,
 }: {
   preview: boolean;
   body: string;
@@ -179,11 +175,12 @@ export function RichComposerEditor({
   onAddFiles: (files: FileList | File[]) => void;
   onRemoveAttachment: (id: string) => void;
   send: () => void;
+  children: ReactNode;
 }) {
   const textareaId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const [dragging, setDragging] = useState(false);
+  const [dragging, setDragging] = useState(false), [formatting, setFormatting] = useState(false);
 
   const previewText = [body.trim(), ...attachments.map(formatAttachmentMarkdown)].filter(Boolean).join('\n\n');
 
@@ -208,35 +205,6 @@ export function RichComposerEditor({
       onDragLeave={() => setDragging(false)}
       onDrop={handleDrop}
     >
-      <div role="toolbar" aria-label="Message formatting" aria-controls={textareaId} className="nw-editor-toolbar">
-        <div role="group" aria-label="Text style" className="nw-toolbar-group">
-          <button type="button" aria-label="Bold" title="Bold" disabled={disabled || preview} onClick={() => applyFormat(textareaRef.current, body, change, '**', '**', 'bold text')}><Bold className="size-3.5" aria-hidden="true" /></button>
-          <button type="button" aria-label="Italic" title="Italic" disabled={disabled || preview} onClick={() => applyFormat(textareaRef.current, body, change, '*', '*', 'italic text')}><Italic className="size-3.5" aria-hidden="true" /></button>
-          <button type="button" aria-label="Inline code" title="Inline code" disabled={disabled || preview} onClick={() => applyFormat(textareaRef.current, body, change, '`', '`', 'code')}><Code className="size-3.5" aria-hidden="true" /></button>
-          <button type="button" aria-label="Code block" title="Code block" disabled={disabled || preview} onClick={() => applyFormat(textareaRef.current, body, change, '\n```\n', '\n```\n', 'code')}><FileCode2 className="size-3.5" aria-hidden="true" /></button>
-          <button type="button" aria-label="Bullet list" title="Bullet list" disabled={disabled || preview} onClick={() => applyFormat(textareaRef.current, body, change, '\n- ', '', 'list item')}><List className="size-3.5" aria-hidden="true" /></button>
-          <button type="button" aria-label="Link" title="Link" disabled={disabled || preview} onClick={() => applyFormat(textareaRef.current, body, change, '[', '](https://)', 'link text')}><Link2 className="size-3.5" aria-hidden="true" /></button>
-        </div>
-        <span role="separator" aria-orientation="vertical" className="nw-toolbar-sep" />
-        <div role="group" aria-label="Media" className="nw-toolbar-group">
-          <button type="button" aria-label="Attach image or media" title="Attach image, audio, video, or file" disabled={disabled} onClick={() => fileInputRef.current?.click()}>
-            <ImagePlus className="size-3.5" aria-hidden="true" />
-            <span className="text-2xs">Media</span>
-          </button>
-          <button type="button" aria-label="Attach file" title="Attach file" disabled={disabled} onClick={() => fileInputRef.current?.click()}>
-            <Paperclip className="size-3.5" aria-hidden="true" />
-          </button>
-        </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          className="sr-only"
-          aria-label="Choose image or media files"
-          onChange={e => { if (e.target.files?.length) onAddFiles(e.target.files); e.target.value = ''; }}
-        />
-      </div>
-
       {attachments.length > 0 && (
         <div className="nw-attachment-tray" aria-label="Attached media">
           {attachments.map(a => <AttachmentChip key={a.id} item={a} onRemove={() => onRemoveAttachment(a.id)} />)}
@@ -270,6 +238,27 @@ export function RichComposerEditor({
           }}
         />
       )}
+      <div className="nw-editor-row" aria-label="Message options" role="toolbar" aria-controls={textareaId}>
+        <button type="button" aria-label="Attach files" title="Attach images or files" disabled={disabled} onClick={() => fileInputRef.current?.click()}><Paperclip aria-hidden="true" /></button>
+        <button type="button" aria-label="Formatting" title="Formatting" aria-expanded={formatting} disabled={disabled || preview} onClick={() => setFormatting(!formatting)}><Type aria-hidden="true" /></button>
+        {formatting && !preview && <span role="group" aria-label="Text style" className="contents">
+          <button type="button" aria-label="Bold" title="Bold" disabled={disabled} onClick={() => applyFormat(textareaRef.current, body, change, '**', '**', 'bold text')}><Bold aria-hidden="true" /></button>
+          <button type="button" aria-label="Italic" title="Italic" disabled={disabled} onClick={() => applyFormat(textareaRef.current, body, change, '*', '*', 'italic text')}><Italic aria-hidden="true" /></button>
+          <button type="button" aria-label="Inline code" title="Inline code" disabled={disabled} onClick={() => applyFormat(textareaRef.current, body, change, '`', '`', 'code')}><Code aria-hidden="true" /></button>
+          <button type="button" aria-label="Code block" title="Code block" disabled={disabled} onClick={() => applyFormat(textareaRef.current, body, change, '\n```\n', '\n```\n', 'code')}><FileCode2 aria-hidden="true" /></button>
+          <button type="button" aria-label="Bullet list" title="Bullet list" disabled={disabled} onClick={() => applyFormat(textareaRef.current, body, change, '\n- ', '', 'list item')}><List aria-hidden="true" /></button>
+          <button type="button" aria-label="Link" title="Link" disabled={disabled} onClick={() => applyFormat(textareaRef.current, body, change, '[', '](https://)', 'link text')}><Link2 aria-hidden="true" /></button>
+        </span>}
+        {children}
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className="sr-only"
+          aria-label="Choose image or media files"
+          onChange={e => { if (e.target.files?.length) onAddFiles(e.target.files); e.target.value = ''; }}
+        />
+      </div>
     </div>
   );
 }

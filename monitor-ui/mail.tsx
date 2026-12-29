@@ -11,8 +11,8 @@ type InboxPeerInfo = Pick<Info, 'peers' | 'responder'>;
 export type Msg = { id: string; trace?:string;thread?:string;project?:string;task?:{id:string;kind?:string;acceptance?:string;deadline?:string|null;project?:string;full?:boolean;effort?:string};result?:{id:string;state?:string;runtime?:string;model?:string|null;executionMs?:number|null;usage?:{status?:string;inputTokens?:number|null;outputTokens?:number|null;reportedCostUsd?:number};workspaceEvidence?:{head?:string|null;branch?:string|null;dirty?:boolean};resumeAvailable?:boolean}; messageId?:string; requestKey?:string;deliveryState?:string; consumptionState?:string;consumptionEvidence?:string; confirmation?:string; attempts?:number; nextAttemptAt?:number;lastError?:string;expiresAt?:number; box: 'in' | 'out'; at: number; kind: Kind; subject?: string; body: string; read: boolean; hop?: number; targetAgent?: string; fromAgent?: string; senderProfile?: string };
 export type Summary = { peer: string; unread: number; latest: { at: number; box: Msg['box']; preview: string } };
 
-export const field = 'w-full min-w-0 rounded-none border bg-surface px-2 py-1.5 text-sm';
-export const time = (at: number) => new Date(at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+export { time } from './data';
+export const field = 'w-full min-w-0 px-2.5 py-1';
 export const peerStatus = (p: Peer) => !p.enabled ? 'Disabled' : !p.paired ? 'Pairing' : p.online === null ? 'Paired' : p.online ? 'Online' : 'Offline';
 
 // The last answer of every read. A page that is opened again shows it at once and refreshes behind it.
@@ -25,15 +25,15 @@ export function useLastAnswers(shown: Record<string, (value: any) => void>) {
 export async function api(path: string, body?: object) {
   const response = await fetch(apiUrl(path), body === undefined ? {} : {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Nexus': '1' }, body: JSON.stringify(body),
-  });
+  }).catch(() => { throw new Error('Nexus is not answering right now.'); });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || 'Request failed');
   if (body === undefined) lastAnswers.set(path, result);
   return result;
 }
 
-export function Chip({ children, active = false }: { children: string; active?: boolean }) {
-  return <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium', active ? 'bg-success-soft text-success' : 'bg-surface-3 text-muted-foreground')}>{children}</span>;
+export function Chip({ children }: { children: string }) {
+  return <span className={"shrink-0 rounded-full bg-surface-3 px-2 py-0.5 text-2xs font-medium text-muted-foreground"}>{children}</span>;
 }
 
 // Read-only polling never overlaps requests or publishes a response after the view changes.
