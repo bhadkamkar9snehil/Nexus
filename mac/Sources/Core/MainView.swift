@@ -4,6 +4,8 @@ import SwiftUI
 /// Whether the service answers, for the pages.
 @MainActor @Observable final class ServiceStatus {
     var state = ServiceState.starting
+    /// macOS does not show the notifications of Nexus.
+    var silenced = false
     @ObservationIgnored var restart: () -> Void = {}
 }
 

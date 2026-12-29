@@ -316,7 +316,7 @@ Closing or minimizing the window keeps Nexus in the notification area. After abo
 
 The app has five places: **Home**, **Messages**, **Work**, **Agents** and **Settings**. Ctrl+1 to Ctrl+5 open them (⌘1 to ⌘5 on a Mac). Home reads up to 500 calls from the latest 2 MiB of the run log. Refresh and component observations have different intervals. Missing usage is unknown. Direct Cua actions outside the wrapper may not appear in recorded calls.
 
-Incoming peer messages, configured GitLab events, and available updates use native Windows notifications under **Nexus**. The **Open Inbox** and **Open Updates** actions bring the desktop app to the relevant view. Windows notification settings control how Nexus alerts are displayed.
+Incoming peer messages, configured GitLab events, and available updates use native Windows notifications under **Nexus**. The **Open Inbox** and **Open Updates** actions bring the desktop app to the relevant view. Windows notification settings control how Nexus alerts are displayed. On a Mac, Nexus asks once for permission to show notifications. If they are off, **Messages** and the menu bar say so and open the right page of System Settings.
 
 **Messages** lists your computers with unread counts, the threads of the open one, and the conversation with a fixed composer. Your messages and local agent replies appear on the right with distinct author labels. Replies from the paired device appear on the left with the remote author and device. People and agents can write Markdown and fenced Mermaid diagrams in the same message body. Diagrams render locally with their source available to copy. Forwarded GitLab events appear as activity between messages.
 

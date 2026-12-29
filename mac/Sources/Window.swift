@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor final class ScreensWindow: NSObject, NSWindowDelegate {
     private let service: Service, status = ServiceStatus()
     let router = Router()
+    /// macOS does not show the notifications of Nexus.
+    var silenced: Bool { get { status.silenced } set { if status.silenced != newValue { status.silenced = newValue } } }
     private var window: NSWindow?, appearance: NSKeyValueObservation?
     init(service: Service) {
         self.service = service

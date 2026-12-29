@@ -20,6 +20,7 @@ API.hostStandIn = { request in
 }
 let router = Router(), status = ServiceStatus()
 status.state = .running
+status.silenced = ProcessInfo.processInfo.environment["SILENCED"] != nil // as when notifications are off
 router.open(address: argument(0, ""))
 let content = NSHostingController(rootView: MainView(router: router, status: status))
 content.sceneBridgingOptions = [.all]

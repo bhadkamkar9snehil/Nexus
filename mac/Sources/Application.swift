@@ -32,7 +32,10 @@ import AppKit
         }
         service.start()
         screens.openAgain()
+        checkNotifications()
     }
+    /// Back from System Settings, the answer can be another one.
+    func applicationDidBecomeActive(_ notification: Notification) { checkNotifications() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool { screens.open(); return false }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -228,6 +231,7 @@ import AppKit
         add(to: configuration, "Devices & Peers", tile("laptopcomputer.and.iphone", .systemTeal)) { $0.screens.open("peers") }
         add(to: configuration, "Settings", tile("gearshape.fill", .systemGray)) { $0.screens.open("settings") }.keyEquivalent = ","
         add(to: configuration, "Check for Updates", tile("arrow.down", .systemBlue)) { $0.screens.open("updates") }
+        if screens.silenced { add(to: configuration, "Turn On Notifications…", tile("bell.slash.fill", .systemOrange)) { _ in Permissions.allowNotifications() } }
         if !Permissions.screenRecording { add(to: configuration, "Allow Screen Capture…", tile("camera.viewfinder", .systemOrange)) { _ in _ = CGRequestScreenCaptureAccess() } }
         // The app in front stays in front while this menu is open.
         if let app = NSWorkspace.shared.frontmostApplication, app != .current, !Permissions.mayControl(app) {
@@ -330,9 +334,13 @@ import AppKit
         content.body = body
         content.sound = .default
         content.userInfo = ["view": view]
-        let center = UNUserNotificationCenter.current()
-        center.requestAuthorization(options: [.alert, .sound]) { allowed, _ in
-            if allowed { center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)) }
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        checkNotifications { if $0 { UNUserNotificationCenter.current().add(request) } }
+    }
+    /// macOS asks the person once and remembers the answer. When it is no, messages arrive unseen, so the window and the menu say so.
+    private func checkNotifications(then: @escaping @MainActor @Sendable (Bool) -> Void = { _ in }) {
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, _ in
+            DispatchQueue.main.async { MainActor.assumeIsolated { [weak self] in self?.screens.silenced = !allowed; then(allowed) } }
         }
     }
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {

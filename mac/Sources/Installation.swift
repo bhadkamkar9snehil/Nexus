@@ -45,6 +45,8 @@ enum Permissions {
         if #available(macOS 27.3, *) { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Accessibility")!) }
         else { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
     }
+    /// Only the person can change the answer that macOS remembers, on the page of Nexus itself.
+    static func allowNotifications() { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=app.nexus.harness")!) }
     static var screenRecording: Bool { CGPreflightScreenCaptureAccess() }
     static func current() -> [String: Any] { ["accessibility": AXIsProcessTrusted(), "screen_recording": screenRecording] }
 }

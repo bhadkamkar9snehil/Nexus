@@ -13,6 +13,8 @@ extension Feeds {
 struct MessagesPage: View {
     let peer: String
     @Environment(Router.self) private var router
+    @Environment(ServiceStatus.self) private var status
+    @AppStorage("nexus.quiet") private var quiet = false
     @Local private var model = ConversationModel()
     @Local private var delivery = false
     @Local private var inspect = false
@@ -28,6 +30,7 @@ struct MessagesPage: View {
                 if info.peers.isEmpty { nobody } else { chat(info.peers) }
             } else { Empty(peers.error ?? "Loading…") }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { if status.silenced, !quiet { silenced } }
         .following(peers).following(mail).following(fleet)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -38,6 +41,14 @@ struct MessagesPage: View {
         .onChange(of: savedText, initial: true) { model.saved = Set((try? JSON(parsing: savedText))?.array.compactMap(\.string) ?? []) }
     }
 
+    private var silenced: some View {
+        HStack(spacing: 10) {
+            Label("Notifications are off for Nexus, so new messages arrive without a banner.", systemImage: "bell.slash.fill")
+            Spacer()
+            Button("Turn On in System Settings…") { Permissions.allowNotifications() }
+            Button("Keep Off") { quiet = true }.buttonStyle(.borderless)
+        }.font(.callout).padding(.horizontal, 14).padding(.vertical, 8).background(.bar)
+    }
     private var nobody: some View {
         ContentUnavailableView {
             Label("No computers paired yet", systemImage: "desktopcomputer.and.arrow.down")
