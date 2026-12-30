@@ -3,7 +3,7 @@
 For an extracted deployment ZIP, run `Nexus.Setup.exe repair "<installation directory>"` from Windows. The same compiled helper handles wizard installation and desktop repair. **Settings → Updates → Update** verifies the download and starts the same background installer used for automatic updates. Approve the Windows administrator prompt if shown. The helper verifies the installed version, directory and managed monitor after Setup. See `%LOCALAPPDATA%\Nexus\last-install-receipt.json` for the outcome and installer log, and `%LOCALAPPDATA%\Nexus\setup.log` for setup diagnostics.
 
 
-[README.md](README.md) is the complete team entry point: installation, screenshots, architecture, startup, credentials, troubleshooting, updates and acceptance limits. [AGENTS.md](AGENTS.md) defines agent behavior. This page contains exact invocation contracts; it is not a second installation guide.
+[README.md](README.md) is the starting point: what Nexus is, installation, connecting apps, everyday use, safety and troubleshooting. [AGENTS.md](AGENTS.md) defines agent behavior. This page contains exact invocation contracts; it is not a second installation guide.
 
 ## Connections
 
@@ -384,7 +384,31 @@ Run KPIs and cost describe recorded responses. Missing/partial usage is labeled.
 
 Use Test-Package.ps1, jev-use unit/reference tests, and focused checks of the changed behavior. Run the separate live browser/desktop/decision probes only when task-authorized; they can spend API credit or interact with apps. Setup does not prove fresh-machine acceptance. Record actual behavior, times, limits and relevant errors.
 
-Update the entire README, agent instructions, managed skill, current screenshots and validation evidence together. See README for per-tool key routing, the GitLab release/checksum procedure, rollback and troubleshooting. Synchronize validated source to GitHub Nexus without GitHub Actions. Preserve existing user data and unrelated registrations.
+Update the entire README, agent instructions, managed skill, current screenshots and validation evidence together. See README for installation, checksums, rollback and troubleshooting, and AGENTS.md for the release procedure. Synchronize validated source to GitHub Nexus without GitHub Actions. Preserve existing user data and unrelated registrations.
+
+### Keys for individual tools
+
+A tool without a key of its own uses the default key, `computeruse_1`. **Settings → Keys → Other keys for some tools** saves a named key and assigns it. On Windows the same works from the installation folder, with a masked prompt:
+
+```powershell
+.\Nexus.Setup.exe key-save "$PWD" browser_team
+```
+
+`secrets\tool-keys.json` then maps tools to key names, never to key values:
+
+```json
+{ "browse_website": "browser_team", "operate_app": "browser_team" }
+```
+
+If an assigned key is missing, the call fails; Nexus does not fall back to another key. Reconnect agents after a change. A saved key is not proof that TypeSafe accepts it.
+
+### Updates in detail
+
+Nexus checks the published GitHub releases every ten minutes, also when the window is closed, and falls back to GitLab. It first asks your own computers over Tailscale for the installer and otherwise downloads it. The file must match the SHA-256 of the published release, whichever computer sent it.
+
+On Windows, an update that needs a UAC prompt waits until you are at the keyboard and no tool call is running. Where Windows approves without asking, it waits for five minutes without input. A failed or declined version is not retried for a day; **Settings → Updates → Update** retries at once. Setup writes only files that changed. Before it starts, Nexus saves the installed version for rollback and backs up keys and tool assignments. `autoUpdate` in `%LOCALAPPDATA%\Nexus\updates.json` holds the automatic setting, and `auto-update.log` in the same folder the download results.
+
+On a Mac the new version is put beside the running one and the app is compiled again. Connected agents keep working on the version they started with.
 
 ### Binary file transfer
 
