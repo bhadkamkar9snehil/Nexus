@@ -72,7 +72,7 @@ internal static class SelfTest
             var file = Path.Combine(folder.FullName, $"{id:D}.json");
             File.WriteAllText(file, JsonSerializer.Serialize(new
                 { pid = Environment.ProcessId, expected_name = "fixture", expected_start_time = "1", confirm = true, state = "preparing" }));
-            ApplicationRestart.RunAsync(root, root, id, _ => throw new Exception("Identity check must precede command-line access.")).GetAwaiter().GetResult();
+            ApplicationRestart.RunAsync(root, id, _ => throw new Exception("Identity check must precede command-line access.")).GetAwaiter().GetResult();
             using var state = JsonDocument.Parse(File.ReadAllText(file));
             if (state.RootElement.GetProperty("state").GetString() != "failed" ||
                 state.RootElement.GetProperty("error").GetString() != "Process identity changed.")

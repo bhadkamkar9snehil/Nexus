@@ -21,13 +21,13 @@ function Install-CuaDriver([string]$Root) {
 }
 # Runs the calls Nexus and its agents make against this driver: 'passed', 'failed' (the driver breaks Nexus) or 'unavailable'.
 # Cua needs a desktop, which the CI service does not have, so there the test runs as the signed-in user, without elevation.
-function Test-CuaDriver([string]$Root, [string]$Dir) {
-    $package = Join-Path $Root 'jev-use'
+function Test-CuaDriver([string]$Root, [string]$Dir, [switch]$Restart) {
+    $session = Join-Path $PSScriptRoot 'Test-CuaSession.ps1'
     $node = (Get-Command node.exe -ErrorAction Stop).Source
     $exe = Join-Path $Dir 'cua-driver.exe'
     if ((Get-Process -Id $PID).SessionId -ne 0) {
-        Push-Location $package
-        try { & $node --import tsx cua-contract.ts $exe | Out-Host } finally { Pop-Location }
+        $more = @(); if ($Restart) { $more += '-Restart' }
+        & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $session -Root $Root -Driver $exe -Node $node @more | Out-Host
         if ($LASTEXITCODE -eq 0) { return 'passed' } else { return 'failed' }
     }
     # A session left open by Remote Desktop has no console user, but it has a desktop: its Explorer names the user.
@@ -42,13 +42,13 @@ function Test-CuaDriver([string]$Root, [string]$Dir) {
     New-Item -ItemType Directory -Path $work | Out-Null
     $log = Join-Path $work 'result.txt'
     $quote = { param($value) "'" + ([string]$value).Replace("'", "''") + "'" }
-    $script = "Set-Location $(& $quote $package); `$out = & $(& $quote $node) --import tsx cua-contract.ts $(& $quote $exe) 2>&1 | ForEach-Object { [string]`$_ }; [IO.File]::WriteAllLines($(& $quote $log), [string[]]@(`$out) + `"EXIT `$LASTEXITCODE`")"
+    $script = "`$out = & $(& $quote $session) -Root $(& $quote $Root) -Driver $(& $quote $exe) -Node $(& $quote $node) -Restart:`$$([bool]$Restart) 2>&1 | ForEach-Object { [string]`$_ }; [IO.File]::WriteAllLines($(& $quote $log), [string[]]@(`$out) + `"EXIT `$LASTEXITCODE`")"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
     try {
         $action = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\conhost.exe" -Argument "--headless powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
         Register-ScheduledTask -TaskName $name -Action $action -Principal (New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited) | Out-Null
         Start-ScheduledTask -TaskName $name
-        $deadline = [DateTime]::UtcNow.AddSeconds(90)
+        $deadline = [DateTime]::UtcNow.AddSeconds(180)
         while (!(Test-Path -LiteralPath $log) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
         Start-Sleep -Milliseconds 500
         if (!(Test-Path -LiteralPath $log)) { Write-Warning 'The Cua Driver test did not finish in the signed-in session.'; return 'unavailable' }

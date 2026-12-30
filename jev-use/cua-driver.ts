@@ -7,6 +7,7 @@ const root = join(import.meta.dirname, '..');
 const mac = process.platform === 'darwin';
 export function driverExecutable() {
   if (mac) return macApp();
+  if (process.env.NEXUS_CUA_DRIVER) return process.env.NEXUS_CUA_DRIVER;
   const bundled = join(root, 'runtime/cua-driver.exe');
   if (existsSync(bundled)) return bundled;
   return join(process.env.LOCALAPPDATA ?? '', 'Programs', 'Cua', 'cua-driver', 'bin', 'cua-driver.exe');

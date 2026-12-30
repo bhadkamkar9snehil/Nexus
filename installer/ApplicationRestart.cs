@@ -8,7 +8,7 @@ namespace Nexus.Installation;
 
 internal static class ApplicationRestart
 {
-    internal static async Task RunAsync(string root, string logs, Guid id, Func<int, string> readCommandLine)
+    internal static async Task RunAsync(string logs, Guid id, Func<int, string> readCommandLine)
     {
         var path = Path.Combine(logs, "restarts", $"{id:D}.json");
         var state = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
@@ -46,7 +46,7 @@ internal static class ApplicationRestart
             await Task.Delay(10000);
             if (!Matches()) throw new InvalidOperationException("Process identity changed before closing.");
             target.Refresh();
-            if (state["quit_via_ctrl_q"]?.GetValue<bool>() == true) await QuitAsync(root, target, id);
+            if (state["quit_via_ctrl_q"]?.GetValue<bool>() == true) await QuitAsync(state["driver"]!.GetValue<string>(), target, id);
             else if (!target.CloseMainWindow()) throw new InvalidOperationException("The application refused the graceful close request.");
             Save("close_requested");
             if (!target.WaitForExit(30000)) throw new TimeoutException("The application did not exit after the graceful close request.");
@@ -67,12 +67,8 @@ internal static class ApplicationRestart
         }
     }
 
-    private static async Task QuitAsync(string root, Process target, Guid id)
+    private static async Task QuitAsync(string driver, Process target, Guid id)
     {
-        var driver = Path.Combine(root, "runtime", "cua-driver.exe");
-        if (!File.Exists(driver))
-            driver = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\Cua\cua-driver\bin\cua-driver.exe");
-        if (!File.Exists(driver)) throw new FileNotFoundException("Cua Driver is unavailable for the requested quit shortcut.");
         var problem = "";
         var (exit, response) = await InvokeAsync(foreground: false);
         var unverifiable = (string?)response?["effect"] == "unverifiable";

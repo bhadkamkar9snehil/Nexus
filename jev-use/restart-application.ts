@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { accountFolder } from '../data-folder.mjs';
+import { driverExecutable } from './cua-driver.js';
 import { macHelper } from './mac-helper.js';
 import { listProcesses } from './terminal-sessions.js';
 
@@ -35,9 +36,11 @@ export async function restartApplication(args: { pid: number; expected_name: str
     throw new Error('Process identity mismatch; refresh the process list');
   const id = randomUUID();
   if (process.platform === 'darwin') return restartMacApp(args, id);
+  const driver = driverExecutable();
+  if (args.quit_via_ctrl_q && !existsSync(driver)) throw new Error('Cua Driver is missing, so the quit shortcut cannot be sent. Nothing was closed. Repair Nexus, or restart without quit_via_ctrl_q.');
   const helper = await restartHelper();
   await mkdir(base(), { recursive: true });
-  await writeFile(join(base(), id + '.json'), JSON.stringify({ ...args, id, state: 'preparing', updated_at: Date.now() }), { flag: 'wx' });
+  await writeFile(join(base(), id + '.json'), JSON.stringify({ ...args, id, driver, state: 'preparing', updated_at: Date.now() }), { flag: 'wx' });
   try {
     await run(helper, ['restart', 'schedule', root, id]);
   } catch (error) {

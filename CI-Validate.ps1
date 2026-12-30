@@ -36,6 +36,25 @@ function Invoke-ValidationStep([string]$name, [scriptblock]$operation) {
     }
 }
 
+# The same files are checked once: a merge, and the release pipeline after it, usually hold exactly what passed on the branch.
+# After a day they are checked again, because the Cua Driver and Windows change without a commit.
+$passed = $null
+if ($env:CI_BUILDS_DIR -and !$Regression) {
+    $tree = ([string](& git.exe rev-parse 'HEAD^{tree}')).Trim()
+    if ($LASTEXITCODE -ne 0 -or $tree -notmatch '^[0-9a-f]{40,64}$') { throw 'Cannot read the identity of the checked files' }
+    $store = Join-Path $env:CI_BUILDS_DIR '.nexus-passed'
+    New-Item -ItemType Directory -Path $store -Force | Out-Null
+    Remove-Unused $store '^[0-9a-f]{40,64}$' 1
+    $passed = Join-Path $store $tree
+    if (Test-Path -LiteralPath $passed) {
+        $by = [IO.File]::ReadAllText($passed).Trim()
+        [ordered]@{ schemaVersion = 1; type = 'branch-validation'; status = 'already-passed'; commit = $env:CI_COMMIT_SHA; tree = $tree; passedInJob = $by } |
+            ConvertTo-Json | Set-Content -LiteralPath $summaryFile -Encoding UTF8
+        Write-Host "CI RESULT status=already-passed: job $by checked exactly these files ($tree)."
+        exit 0
+    }
+}
+
 $runTemp = Open-RunTemp
 try {
     Invoke-ValidationStep 'npm-restore' {
@@ -55,10 +74,10 @@ try {
         try { Wait-BuildStep @(
             Start-BuildStep 'Complexity audit' 'node.exe' @((Join-Path $root 'tools/complexity/audit.mjs'), '--ref', 'HEAD', '--base', $baseline, '--gate')
             Start-BuildStep 'Package check' (Join-Path $root 'Test-Package.ps1') $packageArgs
-            Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root)
+            Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root, '-Restart') # this file's tests need a desktop, so the step below leaves them out
             Start-BuildStep 'Packed libraries' 'node.exe' @((Join-Path $root 'jev-use/pack-modules.mjs'))
             Start-BuildStep 'Compiled MCP server' 'node.exe' @((Join-Path $root 'jev-use/build-server.mjs')) # without it a release failed on code that had passed here
-            Start-BuildStep 'Tests' 'node.exe' (@('--import', $loader, '--test', '--test-concurrency=4', '--test-reporter=junit', "--test-reporter-destination=$junitFile", '--test-reporter=dot', '--test-reporter-destination=stdout') + $files)
+            Start-BuildStep 'Tests' 'node.exe' (@('--import', $loader, '--test', '--test-concurrency=6', '--test-reporter=junit', "--test-reporter-destination=$junitFile", '--test-reporter=dot', '--test-reporter-destination=stdout') + $files)
         ) } finally { Pop-Location }
     }
     Invoke-ValidationStep 'mcp-tool-call' {
@@ -79,6 +98,7 @@ try {
     }
     Invoke-ValidationStep 'nothing-left-behind' { Assert-NoLeftovers }
     $status = 'passed'
+    if ($passed) { [IO.File]::WriteAllText($passed, [string]$env:CI_JOB_ID) }
 } catch {
     Write-Host ('CI FAILED in phase {0}. Review job trace and JUnit report.' -f $failedPhase)
     throw

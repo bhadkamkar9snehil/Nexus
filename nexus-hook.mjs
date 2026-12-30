@@ -12,8 +12,17 @@ import { existsSync } from 'node:fs';
 import { taskBase } from './jev-use/task-state.mjs';
 import { agentsIn, heading, mailFor } from './agents.mjs';
 import { startLessons } from './agent-review.mjs';
+import { readSettings } from './environment.mjs';
 
 const root = dirname(fileURLToPath(import.meta.url));
+
+const othersIn = (groups = []) => groups.map(g => ({ ...g, hooks: (g.hooks ?? []).filter(h => !/nexus-(jev-)?hook\.mjs/.test(h.command)) })).filter(g => g.hooks.length);
+/** The Jev hook runs in the background, and only where the owner turned it on. */
+function ownHooks(event) {
+  const hook = (file, options) => ({ type: 'command', command: `"${process.execPath}" "${join(root, file)}"`.replace(/\\/g, '/'), ...options });
+  const jev = event !== 'SessionStart' && readSettings(root).NEXUS_JEV_SESSIONS === '1';
+  return [hook('nexus-hook.mjs', { timeout: 10 }), ...(jev ? [hook('nexus-jev-hook.mjs', { timeout: 30, ...(event === 'Stop' ? { asyncRewake: true } : { async: true }) })] : [])];
+}
 
 // `node nexus-hook.mjs install`: point Claude Code's Nexus hooks at this installation (a hook left on another copy reads
 // another mailbox, so the live session silently sees nothing). Other hooks and settings are kept.
@@ -24,11 +33,7 @@ if (process.argv[2] === 'install') {
   try { text = await readFile(path, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const settings = JSON.parse(text.replace(/^﻿/, '')); // an unreadable file throws here and is left alone
   const hooks = settings.hooks ??= {};
-  const command = `"${process.execPath}" "${fileURLToPath(import.meta.url)}"`.replace(/\\/g, '/');
-  for (const name of ['SessionStart', 'UserPromptSubmit', 'Stop']) {
-    const others = (hooks[name] ?? []).map(g => ({ ...g, hooks: (g.hooks ?? []).filter(h => !String(h.command).includes('nexus-hook.mjs')) })).filter(g => g.hooks.length);
-    hooks[name] = [...others, { hooks: [{ type: 'command', command, timeout: 10 }] }];
-  }
+  for (const name of ['SessionStart', 'UserPromptSubmit', 'Stop']) hooks[name] = [...othersIn(hooks[name]), { hooks: ownHooks(name) }];
   await mkdir(dir, { recursive: true });
   await writeFile(path, JSON.stringify(settings, null, 2));
   console.log('Nexus hooks point to ' + fileURLToPath(import.meta.url));

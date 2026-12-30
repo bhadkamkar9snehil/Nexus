@@ -17,6 +17,6 @@ try {
         Start-BuildStep 'Packed libraries' 'node.exe' @((Join-Path $package 'pack-modules.mjs'))
         Start-BuildStep 'Compiled MCP server' 'node.exe' @((Join-Path $package 'build-server.mjs'))
         Start-BuildStep 'Desktop app' (Join-Path $root 'Publish-Desktop.ps1') @('-PayloadDir', $payload)
-        Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root, '-Required')
+        Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root, '-Required', '-Restart')
     )
 } finally { Pop-Location; Remove-Item -LiteralPath $payload -Recurse -Force -ErrorAction SilentlyContinue }

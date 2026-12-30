@@ -61,7 +61,7 @@ if ($cua) {
     # A release without new dependency versions starts from a checkout without libraries.
     . (Join-Path $PSScriptRoot 'Node-Modules.ps1')
     Restore-NodeModules (Join-Path $PSScriptRoot 'jev-use')
-    ./Test-Cua.ps1 -Root $PSScriptRoot -Required
+    ./Test-Cua.ps1 -Root $PSScriptRoot -Required -Restart:([bool]$cuaSubject) # the validation tested restarts, unless the driver is newer
 }
 $build = New-DependencyCommit $source $PSScriptRoot
 $version = Get-NextVersion $last $subjects

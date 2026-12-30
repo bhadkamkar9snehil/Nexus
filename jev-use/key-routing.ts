@@ -41,7 +41,9 @@ export function jevClient(totalMs: number = LIMITS.quickMs): JevClient {
   const chosen = context.getStore()?.model;
   const client = new TypeSafeClient({ apiKey: requireJevKey(), defaultModel: chosen ?? JEV_MODEL, timeout: totalMs, logLevel: 'off' });
   return { async systemOne(request, options) {
-    const response = await client.systemOne(request as SystemOneRequest, { signal: AbortSignal.timeout(totalMs), ...options });
+    // Image requests bring their own header and have their own limits.
+    const long = !options?.headers && Buffer.byteLength(JSON.stringify(request)) > LIMITS.longBytes ? { headers: { 'TypeSafe-Danger-Zone-Long-Context': 'true' } } : {};
+    const response = await client.systemOne(request as SystemOneRequest, { signal: AbortSignal.timeout(totalMs), ...long, ...options });
     if (!chosen) noteVersion(root, response.model);
     return response as any;
   } };

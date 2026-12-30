@@ -286,7 +286,7 @@ internal sealed class MonitorInstallation(string root, string logDirectory)
             return;
         }
         if (operation != "run") throw new ArgumentException("Unknown restart operation.");
-        try { await ApplicationRestart.RunAsync(root, logs: logDirectory, id, ReadCommandLine); }
+        try { await ApplicationRestart.RunAsync(logDirectory, id, ReadCommandLine); }
         finally { try { Folder.DeleteTask(name, 0); } catch (COMException) { } }
     }
 
