@@ -9,7 +9,7 @@ import { tempFolder } from '../../tests/temp-folder.mjs';
 
 const start = join(import.meta.dirname, '..', 'start.mjs');
 const Any = z.object({}).passthrough();
-const eventNames = ['gitlab.event', 'peer.delivery', 'peer.message', 'visual.watch'];
+const eventNames = ['gitlab.event', 'peer.delivery', 'peer.message', 'run.finished', 'visual.watch'];
 process.env.NEXUS_EVENTS_DIR = tempFolder('nexus-events-');
 
 const connect = async (options?: ConstructorParameters<typeof Client>[1]) => {
@@ -41,7 +41,7 @@ test('events/list describes each event type with schemas and its delivery modes'
     const names = list.events.map((e: any) => e.name).sort();
     assert.deepEqual(names, eventNames);
     for (const e of list.events) {
-      assert.deepEqual(e.delivery, ['poll', 'push', 'webhook']);
+      assert.deepEqual(e.delivery, e.name === 'run.finished' ? ['poll', 'push'] : ['poll', 'push', 'webhook']);
       assert.equal(e.inputSchema.type, 'object');
       assert.equal(e.payloadSchema.type, 'object');
     }

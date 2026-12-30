@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
-import {spawnSync} from 'node:child_process';
+import {spawn,spawnSync} from 'node:child_process';
+import {once} from 'node:events';
 import {readFileSync,readdirSync} from 'node:fs';
-import {mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
+import {link,mkdir,readFile,rm,stat,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import test,{type TestContext} from 'node:test';
 import {callTarget} from '../call-target.js';
 import {changedPaths,errorCode} from '../call-outcome.js';
 import {changeFiles,type ChangeOptions} from '../change-files.js';
-import {begin,load,prune,recent} from '../change-store.js';
-import {difference,replaceText,whyMissing} from '../change-text.js';
+import {begin,load,prune,recent,writeItems} from '../change-store.js';
+import {difference,replaceIndented,replaceText,whyMissing} from '../change-text.js';
 import {tempFolder} from '../../tests/temp-folder.mjs';
 
 async function setup(t:TestContext) {
@@ -20,7 +21,7 @@ async function setup(t:TestContext) {
 
 test('every edit that does not fit is named at once, with the place that was meant', async t=>{
   const {put,run,text}=await setup(t),a=await put('a.js','function one() {\n    return 1;\n}\nconst x = 1;\nconst x = 1;\n'),b=await put('b.js','done already\n');
-  await assert.rejects(run({edits:[{path:a,old_text:'function one() {\n  return 1;',new_text:'q'},{path:b,old_text:'was open before',new_text:'done already'},{path:join(a,'..','none.js'),old_text:'a',new_text:'b'}]}),(error:Error)=>{
+  await assert.rejects(run({edits:[{path:a,old_text:'function one() {\n    return  1;',new_text:'q'},{path:b,old_text:'was open before',new_text:'done already'},{path:join(a,'..','none.js'),old_text:'a',new_text:'b'}]}),(error:Error)=>{
     assert.match(error.message,/^3 problems/);
     assert.match(error.message,/Edit 1 .*only spaces differ: line 2 is " {4}return 1;"/);
     assert.match(error.message,/Edit 2 .*already there at line 1/);
@@ -62,7 +63,7 @@ test('mixed line ends, encoding and JSON stay right', async t=>{
   await run({edits:[{path:mixed,old_text:'a\nb',new_text:'x\ny'},{path:ansi,old_text:'1',new_text:'\u20ac'}]});
   assert.equal(await text('m.txt'),'x\r\ny\nc\nd\n');
   assert.deepEqual([...await readFile(ansi)].slice(-3),[0xe9,0x20,0x80]);
-  await assert.rejects(run({edits:[{path:json,old_text:'1',new_text:'1,'}]}),/valid JSON/);
+  await assert.rejects(run({edits:[{path:json,old_text:'1',new_text:'1,'}]}),/syntax error/);
   assert.equal(replaceText('a\r\n','a','b\nc').text,'b\r\nc\r\n');
 });
 test('agents that change one file at the same moment do not lose an edit', async t=>{
@@ -80,6 +81,76 @@ test('a change that a crash cut in half is put back by the next call', async t=>
   const next=await run({edits:[{path:join(root,'c.txt'),content:'c'}]});
   assert.deepEqual([next.repaired[0].change_id,await text('a.txt'),await text('b.txt'),(await load(store,id)).state],[id,'a','b','put_back']);
   assert.ok(!readdirSync(store).some(name=>name.startsWith('unfinished-')));
+});
+test('an edit finds its lines in another indentation, below an anchor, and never guesses between two places', async t=>{
+  const {put,run,text}=await setup(t),a=await put('a.txt','class A {\r\n\tone() {\r\n\t\treturn total;\r\n\t}\r\n}\r\n');
+  const done=await run({edits:[{path:a,old_text:'one() {\n    return total;\n}',new_text:'one() {\n    check();\n\n    return total;\n}'}]});
+  assert.equal(await text('a.txt'),'class A {\r\n\tone() {\r\n\t\tcheck();\r\n\r\n\t\treturn total;\r\n\t}\r\n}\r\n');
+  assert.match(done.files[0].matched,/indentation/);
+  const b=await put('b.txt','[x]\nvalue = 1000\n[y]\nvalue = 1000\n  value = 2000\n    value = 2000\n');
+  await run({edits:[{path:b,after:'[y]\n',old_text:'value = 1000',new_text:'value = 5'}]});
+  assert.match(await text('b.txt'),/^\[x\]\nvalue = 1000\n\[y\]\nvalue = 5\n/);
+  await assert.rejects(run({edits:[{path:b,after:'value',old_text:'x',new_text:'z'}]}),/after found 4 times/);
+  await assert.rejects(run({edits:[{path:b,old_text:'\tvalue = 2000\n',new_text:'\tq\n'}]}),/another indentation at lines 5, 6/);
+  assert.equal(replaceIndented('  first line\nend','first line\n','')!.text,'end');
+  assert.equal(replaceIndented('  first line\n  other line','first line\nother line','first line\n\tnew'),undefined,'tabs and spaces do not mix');
+  await assert.rejects(run({edits:[{path:b,old_text:'[x]',new_text:'q',expected_sha256:'0'.repeat(64)}]}),/changed since it was read/);
+});
+test('an edit that breaks the code is refused, in every language there is a parser for', async t=>{
+  const {put,run,text}=await setup(t),good:Record<string,[string,string,string]>={'a.ts':['enum A{B}\nfunction f(){\n  return 1;\n}\n','}\n','\n'],'a.mjs':['function f(){\n  return 1;\n}\n','}\n','\n'],'a.yml':['a: [1]\n','1]','1']},python:[string,string,string]=['def f():\n    return 1\n','f():','f(:'];
+  if(spawnSync(process.platform==='win32'?'python':'python3',['-c','']).status===0)good['a.py']=python;
+  else assert.equal((await run({edits:[{path:await put('a.py',python[0]),old_text:python[1],new_text:python[2]}]})).syntax_not_checked.length,1);
+  if(process.platform==='win32')good['a.ps1']=['function F { "\u20ac" }\n',' }',''];
+  for(const [name,[value,old_text,new_text]] of Object.entries(good)){
+    const path=await put(name,value);
+    if(name==='a.ts')await put(name,value.replace('enum A{B}\n',''));
+    await assert.rejects(run({edits:[{path,old_text,new_text}]}),(error:Error)=>/syntax error/.test(error.message)&&errorCode(error)==='broken_result',name);
+    await run({edits:[{path,old_text,new_text}],allow_broken:true});
+    await run({edits:[{path,old_text:/\S+/.exec(value.replace('enum A{B}\n',''))![0],new_text:'broken before (('}]}); // It was broken already.
+  }
+  const settings=await put('settings.json','// comment\n{"a":1}');
+  await run({edits:[{path:settings,old_text:'1',new_text:'2'}]});
+  assert.match(await text('settings.json'),/"a":2/);
+});
+test('a file stays the same file, and secrets stay out of diffs', async t=>{
+  const {root,store,put,run,at}=await setup(t),path=await put('a.txt','one two'),env=await put('b.env.txt','x'),twin=at('twin.txt');
+  await link(path,twin);
+  const born=(await stat(path)).birthtimeMs;
+  const done=await run({edits:[{path,old_text:'one two',new_text:'1'}]});
+  assert.deepEqual([await readFile(twin,'utf8'),(await stat(path)).birthtimeMs],['1',born]);
+  await run({undo:done.change_id});
+  assert.equal(await readFile(twin,'utf8'),'one two');
+  await writeItems([{path:env,before:Buffer.from('x'),after:Buffer.from('y')}],'x',store);
+  const file=join(root,'.env');
+  await writeFile(file,'KEY=made-up');
+  const id=await writeItems([{path:file,before:Buffer.from('KEY=made-up'),after:Buffer.from('KEY=other')}],'x',store);
+  assert.doesNotMatch(await readFile(join(store,id,'change.diff'),'utf8'),/made-up|other/);
+  if(process.platform==='win32')assert.doesNotMatch(spawnSync('icacls.exe',[join(store,id,'0.bak')],{encoding:'utf8'}).stdout,/BUILTIN\\Users|Everyone|Sandbox/);
+});
+test('no other program reads half of a file while it is written',{skip:process.platform!=='win32'&&'only Windows can lock a file for this'}, async t=>{
+  const {put,run}=await setup(t),long=(char:string)=>char.repeat(400_000),path=await put('a.txt',long('a'));
+  const reader=spawn(process.execPath,['-e',`const fs=require('fs');let reads=0,half=0;process.stdin.on('data',()=>{console.log(JSON.stringify({reads,half}));process.exit()});(function next(){try{const text=fs.readFileSync(process.argv[1],'latin1');reads++;if(text.length!==400000||text.includes(text[0]==='a'?'b':'a'))half++;}catch(error){if(error.code!=='EBUSY')throw error;}setTimeout(next,1)})()`,path],{stdio:['pipe','pipe','inherit'],windowsHide:true});
+  let out='';
+  reader.stdout.on('data',chunk=>{out+=chunk;});
+  for(let i=0;i<30;i++)await run({edits:[{path,content:long(i%2?'a':'b'),overwrite:true}]});
+  const ended=once(reader,'close');
+  reader.stdin.write('x');
+  await ended;
+  const {reads,half}=JSON.parse(out);
+  assert.ok(reads>20,'reads: '+reads);
+  assert.equal(half,0);
+});
+test('a file that a crash left half written is put back, and one edited by hand is not', async t=>{
+  const {store,put,run,text}=await setup(t),dead=spawnSync(process.execPath,['-e','']).pid;
+  for(const [digit,now,wanted] of [['1','NEW ld text','old old text'],['2','my own text','my own text']] as const){
+    const path=await put(digit+'.txt','old old text'),id=digit.repeat(8)+'-0000-4000-8000-000000000000';
+    await mkdir(store,{recursive:true});
+    const change=await begin(store,id,'x',[{path,before:Buffer.from('old old text'),after:Buffer.from('NEW NEW text')}],[{added:1,removed:1,diff:''}]);
+    await writeFile(join(store,id,'change.json'),JSON.stringify({...change,pid:dead}));
+    await writeFile(path,digit==='1'?'NEW NEW text'.slice(0,6)+'old old text'.slice(6):now);
+    await run({edits:[{path:await put('z.txt','z'),old_text:'z',new_text:'y'}]});
+    assert.equal(await text(digit+'.txt'),wanted);
+  }
 });
 test('earlier files go after 30 days', async t=>{
   const {store,put,run}=await setup(t),path=await put('a.txt','1');

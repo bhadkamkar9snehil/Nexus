@@ -41,7 +41,7 @@ test('core catalog has stable unique names and valid tool schemas', () => {
   });
   // Owner-approved contract change of 2026-12-27: waits up to 50 s with until_exit, and file tools that reach any path.
   // Every argument accepted before is still accepted.
-  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), '7bdc7861634f30b0e6da64f6bf34ea9f9b297edfa7ca369159965c40cfaa55a5');
+  assert.equal(createHash('sha256').update(JSON.stringify(legacyCatalog)).digest('hex'), 'ad43ae9c33e417cba44307487efa2d5d9e6355fd10f0d3218c1096b4a45a44e4');
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, 'object');
     assert.equal(tool.inputSchema.additionalProperties, false);

@@ -3,6 +3,7 @@ import {homedir} from 'node:os';
 import {basename,dirname,isAbsolute,join,relative,sep} from 'node:path';
 import {missing,readBounded,decodeText,readLargeLines,sha256,pageUnits} from './file-io.js';
 import {stat} from 'node:fs/promises';
+import {codeMap,findPart} from './code-map.js';
 
 export function fileRoots(envName:string) {
   return process.env[envName]?.split(';').map(s=>s.trim()).filter(Boolean) ??
@@ -55,18 +56,32 @@ export async function guardPath(path:string,allowedRoots:string[]|undefined,envN
   throw new Error('Path outside allowed roots: '+roots.join('; ')+'. '+(process.env[envName]?envName+' limits this installation.':'NEXUS_FILE_ACCESS=limited keeps this session to them.'));
 }
 
-export async function readTextFile(options:{path:string;offset?:number;length?:number;allowedRoots?:string[];maxChars?:number}) {
-  const {path,offset=0,length=100}=options;
+/** The names in a file with their lines, instead of its text. */
+async function outline(path:string,text:string) {
+  const map=await codeMap(path,text);
+  if(!map)throw new Error('outline is not possible for this kind of file; read it by lines');
+  return {status:'done',path,language:map.language,total_lines:text.split('\n').length,parts:map.parts.length,outline:map.parts.slice(0,800).map(one=>`${one.line}-${one.last} ${one.kind} ${one.name}`).join('\n'),truncated:map.parts.length>800,sha256:sha256(text),decisions:0};
+}
+type ReadOptions={path:string;symbol?:string;outline?:boolean;offset?:number;length?:number;allowedRoots?:string[];maxChars?:number};
+/** One function, class or section: where it stands and which lines to show. */
+async function linesOfPart(path:string,text:string,{symbol,offset,length}:ReadOptions) {
+  if(offset!==undefined)throw new Error('symbol cannot be used with offset');
+  const part=await findPart(path,text,symbol!);
+  return {shown:{symbol:part.name,kind:part.kind,last_line:part.last},offset:part.line-1,length:Math.min(length??2000,part.last-part.line+1)};
+}
+export async function readTextFile(options:ReadOptions) {
+  const {path,offset=0,length=100}=options,byName=options.symbol!==undefined||options.outline===true;
   if(!Number.isSafeInteger(offset)||Math.abs(offset)>1_000_000)throw new Error('Invalid offset');
   if(!Number.isSafeInteger(length)||length<1||length>2000)throw new Error('Invalid length');
   const resolved=await guardPath(path,options.allowedRoots,'NEXUS_READ_ROOTS');
-  if((await stat(resolved)).size>8*1024*1024)return {status:'done',path:resolved,...await readLargeLines(resolved,offset,length,options.maxChars),decisions:0};
+  if((await stat(resolved)).size>8*1024*1024&&!byName)return {status:'done',path:resolved,...await readLargeLines(resolved,offset,length,options.maxChars),decisions:0};
   const buffer=await readBounded(resolved,8*1024*1024,'File grew past 8 MiB while opening; read it again');
   if(/\.(?:docx|xlsx|pdf)$/i.test(resolved))throw new Error('Binary file; use read_document for .docx, .xlsx and .pdf');
   const {text,encoding}=decodeText(buffer),lines=text.length?text.split(/\r\n|\n|\r/):[];
+  if(options.outline)return outline(resolved,text);
   if(lines.length&&/(?:\r\n|\r|\n)$/.test(text))lines.pop();
-  const first=offset<0?Math.max(0,lines.length+offset):offset;
-  const {start,units_read,total,unit_truncated,...page}=pageUnits(lines,first,length,'\n',options.maxChars);
-  return {status:'done',path:resolved,start_line:start+1,total_lines:total,lines_read:units_read,
+  const wanted=options.symbol===undefined?{shown:{},offset:offset<0?Math.max(0,lines.length+offset):offset,length}:await linesOfPart(resolved,text,options);
+  const {start,units_read,total,unit_truncated,...page}=pageUnits(lines,wanted.offset,wanted.length,'\n',options.maxChars);
+  return {status:'done',path:resolved,...wanted.shown,start_line:start+1,total_lines:total,lines_read:units_read,
     sha256:sha256(text),encoding,...page,line_truncated:unit_truncated,decisions:0};
 }

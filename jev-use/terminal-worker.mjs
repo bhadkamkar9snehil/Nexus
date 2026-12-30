@@ -83,7 +83,23 @@ function recordRun() {
     if (existsSync(ledger) && statSync(ledger).size > 4 * 1024 * 1024) renameSync(ledger, ledger + '.1');
     appendFileSync(ledger, JSON.stringify({ ...run, id: state.session_id, outcome, exit_code: state.exit_code, started_at: state.started_at, ended_at: state.ended_at,
       duration_ms: state.ended_at - state.started_at, output_bytes: outputBytes, stderr_bytes: errorBytes }) + '\n');
+    announce(outcome, run.label);
   } catch { /* the run itself must not fail because its record could not be written */ }
+}
+// The agent that started the run is told that it ended (run.finished), unless a call has already answered it with the end.
+const NOTICE_MS = 3000;
+function announce(outcome, label) {
+  let agent;
+  try { agent = JSON.parse(readFileSync(join(folder, 'task.json'), 'utf8')).agent; } catch { return; }
+  if (!agent) return;
+  setTimeout(async () => {
+    if (!existsSync(stateFile) || existsSync(join(folder, 'seen-' + agent))) return;
+    try {
+      const { emit } = await import('../events.mjs');
+      await emit(join(import.meta.dirname, '..'), { name: 'run.finished', eventId: state.session_id, deduplicate: true, data: { to: agent, session_id: state.session_id,
+        label: label ?? null, outcome, exit_code: state.exit_code, duration_ms: state.ended_at - state.started_at } });
+    } catch { /* read_process_output and list_runs still tell how it ended */ }
+  }, NOTICE_MS);
 }
 function fail(error) {
   if (state.ended_at) return;

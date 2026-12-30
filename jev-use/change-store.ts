@@ -1,10 +1,17 @@
 // What change_files keeps of every change: the earlier files, a diff and how far it got. This is what undo, show and the repair after a crash read.
-import {chmod,constants,access,mkdir,readFile,readdir,rm,rmdir,stat,unlink,writeFile} from 'node:fs/promises';
+import {execFile} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {constants,access,mkdir,readFile,readdir,rm,rmdir,stat,unlink,writeFile} from 'node:fs/promises';
+import {userInfo} from 'node:os';
 import {dirname,join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {setTimeout as pause} from 'node:timers/promises';
 import {saveJSON,serialize} from '../coordination-lock.mjs';
-import {missing,publishBytes,readBounded,sha256} from './file-io.js';
+import {accountFolder} from '../data-folder.mjs';
+import {difference} from './change-text.js';
+import {decodeText,missing,publishBytes,readBounded,rewrite,sha256} from './file-io.js';
+
+export const changesFolder=()=>process.env.NEXUS_CHANGES_DIR||join(accountFolder(),'changes');
 
 /** before and after are the digests of the file; null means that it does not exist then. */
 export type Saved={path:string;backup:string|null;before:string|null;after:string|null;added?:number;removed?:number};
@@ -31,14 +38,31 @@ export const exclusively=<T>(store:string,work:()=>Promise<T>):Promise<T>=>seria
   }finally{db.close();}
 }) as Promise<T>;
 
-/** Replaces, creates or removes a file only while it still holds what was read, and keeps its access rights on a Mac. */
-export async function put(path:string,bytes:Buffer|null,now:Buffer|null) {
+/** Replaces, creates or removes a file only while it still holds what was read. */
+async function put(path:string,bytes:Buffer|null,now:Buffer|null) {
   if(!now)return bytes?publishBytes(path,bytes):undefined;
-  const check=async()=>{if(!(await read(path))?.equals(now))throw new Error('File changed since it was read');};
-  if(!bytes){await check();return unlink(path);}
-  const {mode}=await stat(path);
-  await publishBytes(path,bytes,check);
-  if(process.platform!=='win32')await chmod(path,mode);
+  if(bytes)return rewrite(path,bytes,now);
+  if(!(await read(path))?.equals(now))throw new Error('File changed since it was read');
+  return unlink(path);
+}
+/** Whether a write stopped halfway: every byte is the earlier or the new one. */
+function halfWritten(now:Buffer,before:Buffer,after:Buffer) {
+  if(now.length<Math.min(before.length,after.length)||now.length>Math.max(before.length,after.length))return false;
+  for(let i=0;i<now.length;i++)if(now[i]!==before[i]&&now[i]!==after[i])return false;
+  return true;
+}
+/** Files that hold keys or passwords. Their text never goes into a diff. */
+export const secret=(path:string)=>/(^|[\\/])(?:secrets|credentials|\.ssh|\.aws)[\\/]|(^|[\\/])(?:\.env(?:\.[^\\/]*)?|\.npmrc|\.netrc|\.git-credentials|[^\\/]*credentials?[^\\/]*\.(?:json|xml|txt|ini|ya?ml)|id_(?:rsa|ed25519|ecdsa))$|\.(?:pem|p12|pfx|key|ppk|kdbx)$/i.test(path);
+const closed=new Set<string>();
+/** Earlier files can hold secrets that only their own folder protected, so on Windows only the owner, the system and administrators may read them. */
+async function keepPrivate(store:string) {
+  if(closed.has(store)||process.platform!=='win32')return;
+  if(!await stat(join(store,'private')).then(()=>true,()=>false)){
+    const args=[store,'/inheritance:r','/grant:r',`${userInfo().username}:(OI)(CI)F`,'*S-1-5-18:(OI)(CI)F','*S-1-5-32-544:(OI)(CI)F'];
+    await new Promise<void>((resolve,reject)=>execFile('icacls.exe',args,{windowsHide:true,timeout:20_000},error=>error?reject(new Error('The folder for earlier files could not be made private; nothing was changed',{cause:error})):resolve()));
+    await writeFile(join(store,'private'),'');
+  }
+  closed.add(store);
 }
 export const writable=(path:string)=>access(path,constants.W_OK).then(()=>true,()=>false);
 
@@ -50,6 +74,8 @@ export async function finish(store:string,change:Manifest,state:State,reason?:st
   Object.assign(change,{state,ended:new Date().toISOString(),...(reason?{reason}:{})});
   await save(store,change);
   await rm(join(store,UNFINISHED+change.id),{force:true});
+  // Undo needs the written text when the file changed again later.
+  if(state==='put_back'||state==='undone')await Promise.all(change.files.map((_,index)=>rm(join(store,change.id,`${index}.new`),{force:true})));
   working.delete(change.id);
 }
 async function newFolders(items:Item[]) {
@@ -60,14 +86,16 @@ async function newFolders(items:Item[]) {
 /** Keeps the earlier files before the first one is touched. The marker stays until the change has ended. */
 export async function begin(store:string,id:string,client:string,items:Item[],shown:{added:number;removed:number;diff:string}[]) {
   const folder=join(store,id),files:Saved[]=[];
+  await keepPrivate(store);
   await mkdir(folder,{recursive:true});
   for(const [index,item] of items.entries()){
     const backup=item.before?`${index}.bak`:null;
     if(backup)await writeFile(join(folder,backup),item.before!,{mode:0o600,flush:true});
+    if(item.before&&item.after)await writeFile(join(folder,`${index}.new`),item.after,{mode:0o600,flush:true});
     files.push({path:item.path,backup,before:digest(item.before),after:digest(item.after),added:shown[index]!.added,removed:shown[index]!.removed});
   }
   await writeFile(join(folder,'change.diff'),shown.map(one=>one.diff).join(''),{mode:0o600});
-  const bytes=items.reduce((sum,item)=>sum+(item.before?.length??0),0);
+  const bytes=items.reduce((sum,item)=>sum+(item.before?item.before.length+(item.after?.length??0):0),0);
   const change:Manifest={id,at:new Date().toISOString(),state:'writing',pid:process.pid,client,files,folders:await newFolders(items),bytes};
   working.add(id);
   await save(store,change);
@@ -77,12 +105,16 @@ export async function begin(store:string,id:string,client:string,items:Item[],sh
 /** Puts back what was there before. A file somebody changed since is left alone and named. */
 export async function restore(store:string,change:Manifest) {
   const restored:string[]=[],kept:{path:string;reason:string}[]=[];
-  for(const file of [...change.files].reverse()){
+  for(const [index,file] of [...change.files.entries()].reverse()){
     try{
       const now=await read(file.path),is=digest(now);
       if(is===file.before)continue;
-      if(is!==file.after)throw new Error(now?'changed since':'no longer there');
-      await put(file.path,file.backup?await readFile(join(store,change.id,file.backup)):null,now);
+      const before=file.backup?await readFile(join(store,change.id,file.backup)):null;
+      if(is!==file.after){
+        const after=change.state==='writing'&&now&&before?await readFile(join(store,change.id,`${index}.new`)).catch(()=>null):null;
+        if(!after||!halfWritten(now!,before!,after))throw new Error(now?'changed since':'no longer there');
+      }
+      await put(file.path,before,now);
       restored.push(file.path);
     }catch(error){kept.push({path:file.path,reason:(error as Error).message});}
   }
@@ -108,6 +140,30 @@ export async function repair(store:string) {
   }
   return repaired;
 }
+/** Keeps the earlier files and writes the new ones. When one cannot be written, those before it are put back. */
+export async function writeAll(store:string,client:string,items:Item[],shown:{added:number;removed:number;diff:string}[]) {
+  const change=await begin(store,randomUUID(),client,items,shown);
+  try{for(const item of items)await put(item.path,item.after,item.before);return {change};}
+  catch(error){return {change,failed:await putBack('Writing failed: '+(error as Error).message,store,change)};}
+}
+export async function putBack(reason:string,store:string,change:Manifest) {
+  const {kept}=await restore(store,change);
+  await finish(store,change,'put_back',reason);
+  return {status:'error',error:reason+(kept.length?`. Some files could not be put back; their earlier versions are in ${join(store,change.id)}`:'. All files are as they were before; nothing changed'),change_id:change.id,...(kept.length?{not_restored:kept}:{}),decisions:0};
+}
+/** For the tools that work out their own result: one change that can be undone, or an error with every file as it was. Returns the change_id. */
+export const writeItems=(items:Item[],client='agent',store=changesFolder())=>exclusively(store,async()=>{
+  await repair(store);
+  const shown=items.map(item=>{
+    const text=(bytes:Buffer|null)=>{try{return bytes&&decodeText(bytes).text;}catch{return '(binary)';}};
+    return difference(item.path,text(item.before),text(item.after),secret(item.path));
+  });
+  const {change,failed}=await writeAll(store,client,items,shown);
+  if(failed)throw new Error(failed.error);
+  await finish(store,change,'done');
+  await prune(store).catch(()=>{});
+  return change.id;
+});
 /** Every kept change, newest first. */
 export async function recent(store:string) {
   const names=await readdir(store).catch(error=>{if(missing(error))return [];throw error;});

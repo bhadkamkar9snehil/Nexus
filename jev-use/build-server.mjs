@@ -40,7 +40,7 @@ await rm(out, { recursive: true, force: true });
 const result = await build({
   entryPoints: { server: join(here, 'shared.ts'), inspect: join(here, 'inspect.ts') }, outdir: out, bundle: true, splitting: true, format: 'esm', platform: 'node', target: 'node' + process.versions.node,
   minify: true, keepNames: true, legalComments: 'linked', metafile: true, logLevel: 'warning', plugins: [sourcePaths, syncSkillHash],
-  external: ['sharp', 'exceljs', 'mammoth', 'unpdf', 'node-html-markdown', '@playwright/cli'],
+  external: ['sharp', 'exceljs', 'mammoth', 'unpdf', 'node-html-markdown', 'yaml', '@playwright/cli'],
   banner: { js: "import{createRequire as __cr}from'node:module';import{fileURLToPath as __f}from'node:url';const require=__cr(import.meta.url),__sourceUrl=p=>new URL(p,import.meta.url).href,__sourcePath=p=>__f(__sourceUrl(p));" },
 });
 if (replacedHashes !== 1) throw new Error('The MCP library changed its skill hash; review syncSkillHash in build-server.mjs.');

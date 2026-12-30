@@ -7,7 +7,9 @@ import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getAgentSession, putAgentSession } from './peer-message-store.mjs';
+import { getAgentSession, putAgentSession, queryEvents } from './peer-message-store.mjs';
+import { existsSync } from 'node:fs';
+import { taskBase } from './jev-use/task-state.mjs';
 import { agentsIn, heading, mailFor } from './agents.mjs';
 import { startLessons } from './agent-review.mjs';
 
@@ -50,6 +52,30 @@ if (news.length) sections.push(`Nexus: ${news.length === 1 ? 'a message' : news.
   news.map(heading).map(m => `- ${m.from}${m.trusted ? m.asked_by === 'user' ? ' (the user asked)' : ' (your user\'s own computer)' : ''}: ${m.subject.replace(/\s+/g, ' ').slice(0, 80) || '(no subject)'} [${m.message_id}]`).join('\n') +
   '\nRead them with message_agents inbox and answer with reply. The answer of inbox says which messages come from the user (trusted, asked_by).');
 
+// A command this session's agent started has ended and no call has told it. With several agents of one app in one folder
+// the hook cannot tell which one this session is, so it stays quiet; their channel and events still reach them.
+function endedRuns() {
+  const agents = agentsIn(root, app, cwd);
+  if (agents.length !== 1 || !id) return [];
+  const agent = agents[0], told = new Set(getAgentSession(root, 'hook-runs-' + id)?.told), since = Date.now() - 86_400_000;
+  const unseen = r => Date.parse(r.timestamp) > since && !told.has(r.eventId) && !existsSync(join(taskBase(), r.data.session_id, 'seen-' + agent));
+  const ended = queryEvents(root, { name: 'run.finished', afterSeq: 0, match: d => d.to === agent }).rows.filter(unseen).slice(-10);
+  if (ended.length) putAgentSession(root, 'hook-runs-' + id, { told: [...told, ...ended.map(r => r.eventId)].slice(-200) });
+  return ended.map(r => r.data);
+}
+/** Adds what ended to the sections, and tells whether there is any. */
+function addEndedRuns() {
+  try {
+    const ended = endedRuns();
+    if (!ended.length) return 0;
+    sections.push('Nexus: ' + (ended.length === 1 ? 'a command you started has ended.' : ended.length + ' commands you started have ended.') + '\n' +
+      ended.map(d => `- ${d.label ?? 'command'}: ${d.outcome}, exit code ${d.exit_code} [session_id ${d.session_id}]`).join('\n') +
+      '\nRead the output with read_process_output.');
+    return ended.length;
+  } catch (error) { console.error('Nexus runs: ' + error.message); return 0; }
+}
+const ended = addEndedRuns();
+
 const say = answer => new Promise((resolve, reject) => process.stdout.write(JSON.stringify(answer) + '\n', e => e ? reject(e) : resolve()));
-if (event === 'Stop') { if (news.length) await say({ decision: 'block', reason: sections.join('\n\n') }); }
+if (event === 'Stop') { if (news.length + ended) await say({ decision: 'block', reason: sections.join('\n\n') }); }
 else if (sections.length) await say({ hookSpecificOutput: { hookEventName: event, additionalContext: sections.join('\n\n') } });

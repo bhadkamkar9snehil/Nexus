@@ -18,6 +18,8 @@ process.once('exit', () => {
     catch (error) { console.error(`Not removed: ${folder} (${(error as NodeJS.ErrnoException).code})`); }
   }
 });
+// Changes that tests make to files are not kept among the owner's own.
+process.env.NEXUS_CHANGES_DIR ??= join(tempFolder('nexus-changes-'), 'changes');
 export function tempFolder(name: string) {
   const folder = realpathSync.native(mkdtempSync(join(base, name)));
   made.push(folder);

@@ -9,7 +9,7 @@ Nexus Harness is one set of tools for the agents you already use: Claude Code, C
 | Find files or inspect source on this machine | `find_files` for indexed names and `search_file_contents` for bounded content search |
 | Work in a browser or desktop app | Microsoft Playwright for web pages (`playwright`) and Cua for desktop apps (`desktop`), both bundled |
 | Run a script, or see how earlier runs ended | `run_script` and `list_runs` |
-| Run a build or another command that must survive reconnection | `run_long_task`, then `read_process_output` with its task ID |
+| Run a build or another command that must survive reconnection | `run_long_task` (`until_exit=true` to wait for its end), then `read_process_output` with its task ID |
 | Use another of your computers | Pass its name in `device` with any `computer` tool; `list_devices` shows them. See [USAGE.md](USAGE.md) |
 | Write to another agent, here or on another computer | `message_agents`: `agents`, `send`, `reply`, `wait` |
 | See and use the Tailscale network | `tailscale_network`, or the **Devices** tab |
@@ -184,10 +184,10 @@ The live `tools` catalog is authoritative. The current baseline is:
 | `run_sql` | Query SQL Server or run a script over a saved connection: read-only unless asked, with a trial run and a before/after comparison. |
 | `wait_for` | Wait until a file, port, website, program, pipeline or SQL result is ready. |
 | `find_session` | Find an earlier Claude or Codex session and see where it stopped. |
-| `change_files` | Any number of edits in one or many files as one step: all or nothing, with preview, check, history and undo. A misfit names the closest place in the file. |
+| `change_files` | Any number of edits in one or many files as one step: all or nothing, with preview, check, history and undo. `symbol` (experimental) names a function, class, SQL procedure or section to replace, remove or insert next to. Refuses a syntax error or a placeholder for left-out code, warns about lost and doubled functions; a misfit names the closest place in the file. |
 | `show_to_user` | Open a file or a text on the user's screen. |
 | `replace_in_files` | Replace text or a pattern in many files after a preview, only when the count matches. |
-| `edit_file` | Replace exact text in a file only when it occurs the expected number of times. |
+| `edit_file` | One edit of `change_files`: finds text also in another indentation, and only when one place fits, or a whole function by its name (`symbol`, experimental). |
 | `search_files_by_meaning` | Find scoped text and send selected excerpts to Jev for ranking. |
 | `network_probe` | Inspect local network information or explicitly requested hosts, ports, URLs or IPv4 subnet. |
 | `run_script` | Run a PowerShell, Python, Node, cmd or Bash script in one call and get its outcome, exit code and output. |

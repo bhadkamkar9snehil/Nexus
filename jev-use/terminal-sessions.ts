@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join, isAbsolute } from 'node:path';
+import { myAddress } from '../agents.mjs';
 
 type SessionState = {
   session_id: string; worker_pid: number; pid: number | null;
@@ -191,7 +192,7 @@ export async function launchSession({ fingerprint, launch, run, files = {}, task
   await prune();
   try { await mkdir(folder); }
   catch (error) { if (key && (error as NodeJS.ErrnoException).code === 'EEXIST') return sameTask(id, fingerprint); throw error; }
-  if (task) await writeFile(join(folder, 'task.json'), JSON.stringify({ version: 1, taskId: id, owner: principal(), client: task.client.slice(0, 100), title: task.title, createdAt: Date.now(), traceId: task.traceId, fingerprint }), { flag: 'wx' });
+  if (task) await writeFile(join(folder, 'task.json'), JSON.stringify({ version: 1, taskId: id, owner: principal(), client: task.client.slice(0, 100), agent: myAddress(), title: task.title, createdAt: Date.now(), traceId: task.traceId, fingerprint }), { flag: 'wx' });
   if (run) await writeFile(join(folder, 'run.json'), JSON.stringify({ ...run, client: task?.client, trace_id: task?.traceId }), { flag: 'wx' });
   for (const [name, content] of Object.entries(files)) await writeFile(join(folder, name), content, { flag: 'wx' });
   await writeFile(join(folder, 'launch.json'), JSON.stringify(launch(folder)), { flag: 'wx' });
@@ -204,15 +205,24 @@ export async function launchSession({ fingerprint, launch, run, files = {}, task
   await firstState(id, !key);
   return { id, existing: false };
 }
-/** Returns when the session has ended or after timeout ms, whichever is first. */
-export async function waitForEnd(id: string, timeout: number) {
-  const started = Date.now();
+/** A wait that outlasts the usual limit: it reports progress and stops when the caller cancels. */
+export type LongWait = { ms: number; signal?: AbortSignal; tick: (elapsedMs: number) => void };
+const pause = (elapsed: number) => elapsed < 3000 ? 40 : elapsed < 60_000 ? 150 : 1000;
+/** Returns when the session has ended or after timeout ms (a long wait: its own limit), whichever is first. */
+export async function waitForEnd(id: string, timeout: number, long?: LongWait) {
+  const started = Date.now(), limit = long?.ms ?? timeout;
   let session = await stateById(id);
-  while (live(session) && Date.now() - started < timeout) {
-    await delay(Math.min(Date.now() - started < 3000 ? 40 : 150, Math.max(1, timeout - (Date.now() - started))));
+  while (live(session) && Date.now() - started < limit && !long?.signal?.aborted) {
+    await delay(Math.min(pause(Date.now() - started), Math.max(1, limit - (Date.now() - started))));
     session = await stateById(id);
+    long?.tick(Date.now() - started);
   }
   return session;
+}
+/** Notes that this agent has been answered with the end of a run, so it is not told a second time (terminal-worker.mjs). */
+export async function markSeen(session: SessionState) {
+  const agent = myAddress();
+  if (agent && !live(session)) await writeFile(join(workDir(session.session_id), 'seen-' + agent), '').catch(() => {});
 }
 /** The end of a log, whole lines, with the count of what was left out. */
 export async function outputTail(session: SessionState, lines: number, maxChars: number, file = 'output.log') {
@@ -286,23 +296,25 @@ export async function startProcess(args: {
   session = await stateById(id);
   const log = await logState(id), page = await snapshot(session, 0, 40);
   noteRead(session, { log, asked: '0:40', total: page.total_lines });
+  await markSeen(session);
   return { status: 'done', session_id: id, pid: session.pid, shell, state: session.status,
     exit_code: session.exit_code, ...page, ...(args.task?{task_id:id}:{}), decisions: 0 };
 }
 export async function readProcessOutput(args: SessionSelector & {
   offset?: number; length?: number; timeout_ms?: number; char_offset?: number; until_exit?: boolean;
-}) {
+}, long?: LongWait) {
   validateSelector(args);
   const offset = args.offset ?? 0, length = args.length ?? 50, wait = args.timeout_ms ?? (args.until_exit ? 25_000 : 0), charOffset = args.char_offset ?? 0;
   if (!whole(offset, -1000000000, 1000000000) || !whole(length, 1, MAX_LINE_COUNT) || !whole(wait, 0, WAIT_CAP) || !whole(charOffset, 0, 1000000000))
     throw new Error('Invalid offset, length, timeout_ms or char_offset');
   let session = await resolveSession(args);
-  if (args.until_exit) session = await waitForEnd(session.session_id, wait);
+  if (args.until_exit) session = await waitForEnd(session.session_id, wait, long);
   else if (wait && offset >= 0) session = await waitForUpdate(session.session_id, offset, wait);
   else if (args.timeout_ms === undefined && charOffset === 0) session = await holdRepeat(session, offset + ':' + length, offset);
   else session = await stateById(session.session_id);
   const log = await logState(session.session_id), page = await snapshot(session, offset, length, charOffset);
   noteRead(session, { log, asked: offset + ':' + length, total: page.total_lines });
+  await markSeen(session);
   return { status: 'done', session_id: session.session_id, pid: session.pid,
     state: session.status, exit_code: session.exit_code, error: session.error,
     ...page, decisions: 0 };
@@ -352,6 +364,7 @@ export async function forceTerminate(args: SessionSelector) {
   }
   if (live(session)) throw new Error('Termination not confirmed; inspect session before retry');
   if (session.error?.includes('termination failed')) throw new Error(session.error);
+  await markSeen(session);
   return { status: 'done', session_id: session.session_id, pid: session.pid,
     state: session.status, exit_code: session.exit_code, decisions: 0 };
 }

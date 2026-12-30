@@ -1,4 +1,4 @@
-import { appOf } from '../agents.mjs';
+import { appOf, myAddress } from '../agents.mjs';
 import { watchFolder } from '../coordination-lock.mjs';
 import { peersFolder } from '../data-folder.mjs';
 import { userInfo } from 'node:os';
@@ -49,6 +49,15 @@ const eventTypes = {
     payloadSchema:{type:'object',properties:{watch_id:{type:'string'},project:{type:'string'},kind:{type:'string'},verdict:{type:'string'},asset_hash:{type:'string'}},required:['watch_id','project','kind','verdict','asset_hash']},
     match:(a:{watch_id?:string;project?:string;kind?:string})=>(d:Record<string,unknown>)=>(!a.watch_id||a.watch_id===d.watch_id)&&(!a.project||a.project===d.project)&&(!a.kind||a.kind===d.kind),
   },
+  'run.finished': {
+    description: 'A command this agent started with run_script or run_long_task has ended, and no call has answered with its end. Only the agent that started it gets it; read the output with read_process_output.',
+    input: z.object({ session_id: z.string().max(36).optional() }).strict(),
+    inputSchema: { type: 'object', properties: { session_id: { type: 'string', description: 'Only this run' } }, additionalProperties: false },
+    payloadSchema: { type: 'object', properties: { to: { type: 'string' }, session_id: { type: 'string' }, label: { type: ['string', 'null'] }, outcome: { type: 'string' }, exit_code: { type: ['integer', 'null'] }, duration_ms: { type: 'integer' } }, required: ['session_id', 'outcome'] },
+    match: (a: { session_id?: string }) => (d: Record<string, unknown>) => d.to === myAddress() && (!a.session_id || d.session_id === a.session_id),
+    // A webhook is delivered by the monitor, which is no agent.
+    delivery: ['poll', 'push'],
+  },
 } as const;
 type EventName = keyof typeof eventTypes;
 const known = (name: string): name is EventName => Object.hasOwn(eventTypes, name);
@@ -90,7 +99,7 @@ function prepare(params: { name: string; arguments?: Record<string, unknown>; cu
 }
 
 export const listEvents = () => ({
-  events: Object.entries(eventTypes).map(([name, e]) => ({ name, description: e.description, delivery: ['poll', 'push', 'webhook'], inputSchema: e.inputSchema, payloadSchema: e.payloadSchema })),
+  events: Object.entries(eventTypes).map(([name, e]) => ({ name, description: e.description, delivery: 'delivery' in e ? e.delivery : ['poll', 'push', 'webhook'], inputSchema: e.inputSchema, payloadSchema: e.payloadSchema })),
 });
 
 /** One events/poll exchange (also behind the poll_events tool, for agents whose host does not speak the extension yet). */
@@ -158,6 +167,7 @@ export function attachEvents(server: Server, root: string) {
   // Webhook: stored here, delivered by the monitor host.
   server.setRequestHandler('events/subscribe', { params: SubscribeParams, result: anyResult }, async (params) => {
     const { args } = prepare(params);
+    if ('delivery' in eventTypes[params.name as EventName]) throw invalid(params.name + ' is delivered by poll or push only');
     const { head, first } = await readEvents(root, { name: params.name, afterSeq: Number.MAX_SAFE_INTEGER });
     try {
       return await subscribe(root, { principal: PRINCIPAL + userInfo().username.toLowerCase(), name: params.name, args, url: params.delivery.url, secret: params.delivery.secret,

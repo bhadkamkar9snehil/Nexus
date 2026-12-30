@@ -10,7 +10,9 @@ import { pathToFileURL } from 'node:url';
 
 const here = import.meta.dirname, modules = join(here, 'node_modules'), out = join(here, 'packed_modules');
 // Native binaries, command-line programs and the TypeScript loader find files next to themselves, so they stay whole.
-const WHOLE = ['sharp', '@playwright/cli', 'tsx'];
+const WHOLE = ['sharp', '@playwright/cli', 'tsx', '@vscode/tree-sitter-wasm'];
+// Grammars that code-map.ts does not use.
+const UNUSED = /tree-sitter-(?:cpp|php|ruby|regex|ini)\.wasm$/;
 const manifest = (name) => JSON.parse(readFileSync(join(modules, name, 'package.json'), 'utf8'));
 const packageOf = (specifier) => specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/');
 
@@ -19,6 +21,11 @@ if (process.argv.includes('--check')) {
   const { default: sharp } = await import('sharp');
   await sharp({ create: { width: 2, height: 2, channels: 3, background: 'red' } }).png().toBuffer();
   await import(pathToFileURL(join(modules, 'tsx/dist/loader.mjs')).href);
+  const code = createRequire(join(modules, 'x.js'))('@vscode/tree-sitter-wasm'), grammars = join(modules, '@vscode/tree-sitter-wasm/wasm');
+  await code.Parser.init({ locateFile: file => join(grammars, file) });
+  const parser = new code.Parser();
+  parser.setLanguage(await code.Language.load(readFileSync(join(grammars, 'tree-sitter-typescript.wasm'))));
+  if (parser.parse('const a = 1;').rootNode.hasError) throw new Error('The packed code parser does not work.');
   const cli = spawnSync(process.execPath, [join(modules, '@playwright/cli/playwright-cli.js'), '--version'], { encoding: 'utf8', windowsHide: true });
   if (cli.status !== 0) throw new Error('The packed browser client does not start: ' + cli.stderr);
   // The parts of it that playwright-client.ts talks through.
@@ -65,7 +72,7 @@ const packed = await usedSpecifiers(new Set(Object.keys(direct).filter(name => !
 await rm(out, { recursive: true, force: true });
 const whole = closure(WHOLE);
 await Promise.all([...whole].map(name => cp(join(modules, name), join(out, name), {
-  recursive: true, filter: source => !/\.(d\.[cm]?ts|map)$|[\\/]node_modules[\\/].*[\\/](README|CHANGELOG)[^\\/]*\.md$/i.test(source),
+  recursive: true, filter: source => !UNUSED.test(source) && !/\.(d\.[cm]?ts|map)$|[\\/]node_modules[\\/].*[\\/](README|CHANGELOG)[^\\/]*\.md$/i.test(source),
 })));
 
 // Re-export exactly what Node offers for each library, including the default and named exports of CommonJS ones.

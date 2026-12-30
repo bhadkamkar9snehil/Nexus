@@ -38,6 +38,8 @@ test('Tasks extension: reconnect, result, idempotency, cancellation and legacy f
   const end=await poll(t.taskId);assert.equal(end.resultType,'complete');assert.equal(end.status,'completed');assert.equal(end.result.isError,false);assert.match(end.result.content[0].text,/NEXUS_TASK_OK/);
   const fail=await start({...args,command:'exit 7',idempotency_key:randomUUID()});const failed=await poll(fail.taskId);assert.equal(failed.status,'completed');assert.equal(failed.result.isError,true);
   const cancel=await start({...args,command:'Start-Sleep -Seconds 30',idempotency_key:randomUUID()});assert.equal((await req('tasks/cancel',{taskId:cancel.taskId})).resultType,'complete');const cancelled=await poll(cancel.taskId);assert.equal(cancelled.status,'cancelled',JSON.stringify(cancelled));
+  const script=await req('tools/call',{name:'run_script',arguments:{script:'setTimeout(()=>console.log("SCRIPT_TASK_OK"),1500)',language:'node',wait_ms:0}});assert.equal(script.resultType,'task',JSON.stringify(script));
+  const ran=await poll(script.taskId);assert.equal(ran.status,'completed');assert.equal(ran.result.structuredContent.outcome,'succeeded');assert.match(ran.result.structuredContent.output,/SCRIPT_TASK_OK/);
   assert.equal((await req('tasks/update',{taskId:t.taskId,inputResponses:{unknown:{}}})).resultType,'complete');
   await assert.rejects(req('tasks/get',{taskId:randomUUID()}),/Task not found|32602/);
   await c.close();c=await connect(false);

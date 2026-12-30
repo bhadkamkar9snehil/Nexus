@@ -6,7 +6,7 @@ import {open,readFile,stat,writeFile} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import {delimiter,dirname,extname,isAbsolute,join} from 'node:path';
 import {fullAccess} from './read-text-file.js';
-import {launchSession,listStates,outputTail,sessionFolder,stateById,waitForEnd,WAIT_CAP} from './terminal-sessions.js';
+import {launchSession,listStates,markSeen,outputTail,sessionFolder,stateById,waitForEnd,WAIT_CAP,type LongWait} from './terminal-sessions.js';
 import {ledgerPath,liveSession} from './task-state.mjs';
 
 type Args=Record<string,any>;
@@ -112,7 +112,7 @@ async function folder(value:unknown,path?:string) {
 }
 const sha=(value:string|Buffer)=>createHash('sha256').update(value).digest('hex');
 
-export async function runScript(args:Args,caller:Caller) {
+export async function runScript(args:Args,caller:Caller,long?:LongWait) {
   const {text,path}=await source(args),cwd=await folder(args.cwd,path),{found,exe}=language(args);
   const scriptArgs=textArgs(args.args),env=environment(args.env),stdin=args.stdin??'';
   if(typeof stdin!=='string'||Buffer.byteLength(stdin)>MAX_SCRIPT)throw new Error('stdin must be text of at most 1 MiB');
@@ -133,7 +133,7 @@ export async function runScript(args:Args,caller:Caller) {
       return {shell:found.name,cwd,program:{file,args,verbatim},env:{...needed,...env},stdin,timeout_ms:limit*1000};
     },
   });
-  await waitForEnd(id,wait);
+  await waitForEnd(id,wait,long);
   return {status:'done',...await report(id,lines),...(existing?{already_started:true}:{}),decisions:0};
 }
 
@@ -149,8 +149,10 @@ const NEXT:Partial<Record<Outcome,string>>={
   running:'Still running. Wait with read_process_output (session_id, until_exit=true, timeout_ms up to 50000); stop with force_terminate.',
   timed_out:'Stopped at timeout_s together with the programs it started.',
 };
-async function report(id:string,lines:number) {
-  const s=await stateById(id),result=outcome(s),tail=await outputTail(s,lines,24*1024);
+export async function report(id:string,lines=100) {
+  const s=await stateById(id);
+  await markSeen(s);
+  const result=outcome(s),tail=await outputTail(s,lines,24*1024);
   // stderr is already part of output, in order. Repeat its end only when the output was cut and the run did not succeed.
   const errors=result!=='succeeded'&&tail.omitted_lines?await outputTail(s,20,4096,'stderr.log'):undefined;
   return {session_id:id,outcome:result,ok:result==='succeeded',exit_code:s.exit_code,duration_ms:(s.ended_at??Date.now())-s.started_at,

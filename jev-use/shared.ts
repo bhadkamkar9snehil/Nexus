@@ -13,6 +13,8 @@ import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { nexusSkills } from './skill-source.js';
 import { attachEvents } from './events-extension.js';
 import {attachTasks,supportsTasks,taskHandle} from './tasks-extension.js';
+import { followRemote, firstRemoteArgs, longWait } from './long-wait.js';
+import type { LongWait } from './terminal-sessions.js';
 import { attachClaudeChannel, eventInstructions } from './channel.js';
 import { joinAgents, myAddress, newsForMe } from '../agents.mjs';
 import { traceContext, traceMeta, withTrace } from './trace-context.js';
@@ -209,6 +211,8 @@ const SKILL_INSTRUCTIONS = 'Nexus ships its operating guide as a skill. Start wi
 /** Adds tips to an ordinary answer; a task handle or another protocol result stays as it is. */
 const withTips = <T extends { content?: unknown[] }>(result: T, tips: unknown[]): T => tips.length && Array.isArray(result.content) ? { ...result, content: [...result.content, ...tips] } : result;
 async function formatToolResult(name:string,output:string,metrics:any,id:string,envelope:unknown,meta:unknown){
+    // A script still running becomes a task for a client that follows tasks; tasks/get answers with the run's report.
+    if(name==='run_script'&&metrics.outcome==='running'&&supportsTasks(envelope,meta))return await taskHandle(metrics.session_id) as any;
     if(name==='run_long_task'&&metrics.task_id&&supportsTasks(envelope,meta))return await taskHandle(metrics.task_id) as any;
     if(['read_image','safari_read'].includes(name)&&typeof metrics.blob==='string'){
       const {blob,...summary}=metrics;
@@ -249,12 +253,13 @@ function callWatch() {
 /** Who called and what it was about, for the owner's record of an agent's work. */
 const caller = (args?: Record<string, unknown>) => ({ agentId: myAddress(), folder: myAddress() && basename(process.env.CLAUDE_PROJECT_DIR || process.cwd()), target: callTarget(args) });
 /** The answer from another computer, or undefined for a call that runs here. Both computers record the run: that one what it did, this one which agent asked. */
-async function otherComputer(params: { name: string; arguments?: Record<string, unknown> }, record: object) {
+async function otherComputer(params: { name: string; arguments?: Record<string, unknown> }, record: object, wait: (args: Record<string, unknown>) => LongWait | undefined) {
   if (params.name === LIST_DEVICES.name) return listDevices(root);
   if (params.arguments?.device === undefined) return undefined;
   const { device, ...args } = params.arguments;
   const started = Date.now(), run = { id: randomUUID(), tool: params.name, source: 'mcp', started, device: String(device).slice(0, 63), ...caller(args), ...record };
-  const answer = await callDevice(root, device, params.name, args).catch(error => { appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: 'error', errorType: errorCode(error) }); throw error; });
+  const long = wait(args), ask = (tool: string, input: Record<string, unknown>) => callDevice(root, device, tool, input);
+  const answer = await ask(params.name, firstRemoteArgs(params.name, args, long)).then(first => first && long ? followRemote(params.name, args, first as any, long, ask as any) : first).catch(error => { appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: 'error', errorType: errorCode(error) }); throw error; });
   const failed = (answer as { isError?: boolean } | undefined)?.isError === true;
   if (answer) appendRun(root, { ...run, at: Date.now(), ms: Date.now() - started, status: failed ? 'error' : 'passed', errorType: failed ? resultCode(answer) : undefined });
   else params.arguments = args;
@@ -307,7 +312,9 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
   return {isError:true,content:[{type:'text',text:approval.refused}]};
  }
  params.arguments=approval.args;
- const elsewhere=await otherComputer(params as any,{client:clientName(server,ctx).slice(0,100)||'Unknown',era,conn:calls.id});
+ const meta=params._meta as Record<string,unknown>|undefined;
+ const wait=(args:Record<string,unknown>)=>longWait(params.name,args,{client:clientName(server,ctx),tasks:supportsTasks(ctx.mcpReq.envelope,meta),token:meta?.progressToken},ctx as any);
+ const elsewhere=await otherComputer(params as any,{client:clientName(server,ctx).slice(0,100)||'Unknown',era,conn:calls.id},wait);
  if(elsewhere)return structured(params.name,elsewhere as any);
  const trace=traceContext(params._meta);
  return withTrace(trace,()=>withToolKey(params.name, async () => {
@@ -364,7 +371,7 @@ server.setRequestHandler('tools/call', async ({ params },ctx) => {
     const goal = ['browse_website','operate_app'].includes(params.name) ? required('goal') : '';
     preparationMs=Math.round(performance.now()-monotonicStart);
     const executionStart=performance.now();
-    const output = fileResult?.content[0]?.text ?? await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity,connection:calls.id });
+    const output = fileResult?.content[0]?.text ?? await registry.execute(params.name, { name: params.name, args, required, limit, goal, addUsage, root, browserTask, desktopTask,traceId,spanId,client:identity,connection:calls.id,wait:wait(args) });
     executionMs=Math.round(performance.now()-executionStart);
     let metrics;
     try { metrics = JSON.parse(output); } catch { metrics = {}; }

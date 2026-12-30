@@ -1,7 +1,10 @@
 import {ProtocolError,type Server} from '@modelcontextprotocol/server';
 import * as z from 'zod';
 import {taskMeta,validTaskId,requestTaskStop,HEARTBEAT_STALE_MS,liveSession} from './task-state.mjs';
-import {readProcessOutput,terminalTaskState} from './terminal-sessions.js';
+import {readProcessOutput,sessionFolder,terminalTaskState} from './terminal-sessions.js';
+import {report} from './script-runs.js';
+import {readFile} from 'node:fs/promises';
+import {join} from 'node:path';
 export const TASKS='io.modelcontextprotocol/tasks';
 const key='io.modelcontextprotocol/clientCapabilities';
 export function supportsTasks(envelope:unknown,meta:unknown){
@@ -31,6 +34,8 @@ export async function getTask(id:string,seed=false){
  // A nonzero command exit is a completed tool result with isError, not a JSON-RPC failure.
  if(s.status==='error')return {...common,status:'completed' as const,statusMessage:'Terminal worker reported an error',result:{isError:true,content:[{type:'text',text:JSON.stringify({session_id:id,state:s.status,error:s.error,exit_code:s.exit_code})}]}};
  if(s.status!=='exited')return {...common,status:'failed' as const,error:{code:-32603,message:'Unknown terminal worker state'}};
+ const script=await readFile(join(sessionFolder(id),'run.json'),'utf8').then(text=>JSON.parse(text).kind==='script',()=>false);
+ if(script){const run={status:'done',...await report(id),decisions:0};return {...common,status:'completed' as const,statusMessage:run.ok?'Script succeeded':'Script '+run.outcome,result:{isError:!run.ok,content:[{type:'text',text:JSON.stringify(run)}],structuredContent:run}};}
  const page=await readProcessOutput({session_id:id,offset:0,length:50});
  return {...common,status:'completed' as const,statusMessage:s.exit_code===0?'Command exited successfully':'Command exited with error',result:{isError:s.exit_code!==0,content:[{type:'text',text:JSON.stringify(page)}]}};
 }

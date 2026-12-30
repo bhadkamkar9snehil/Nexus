@@ -3,11 +3,13 @@ import {createInterface} from 'node:readline';
 import {realpath,stat} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {relative,isAbsolute,sep} from 'node:path';
+import {codeMap,knows,partAt} from './code-map.js';
+import {decodeText,readBounded} from './file-io.js';
 import {findFiles} from './find-files.js';
 import {protectedPath,hiddenPath,noisyPath,fullAccess,guardPath} from './read-text-file.js';
 
-type Match={path:string;line:number;text:string};
-type Options={root:string;pattern:string;limit?:number;glob?:string;regex?:boolean};
+type Match={path:string;line:number;text:string;in?:string;context?:{line:number;text:string}};
+type Options={root:string;pattern:string;limit?:number;glob?:string;regex?:boolean;case_sensitive?:boolean;context?:number};
 type SearchControl={semantic?:boolean;signal?:AbortSignal;matches?:Match[];maxMatches?:number};
 const exclusions=['.env*','secrets/**','.git/**','.claude/**','.codex/**','ChromeProfile/**','EdgeProfile/**','node_modules/**','.nexus-transfer-*/**','*.pem','*.p12','*.pfx','*.key','runs.jsonl'];
 const noise=['.git/**','ChromeProfile/**','EdgeProfile/**','node_modules/**','.nexus-transfer-*/**'];
@@ -20,31 +22,57 @@ function validate(o:Options,max:number){
  const limit=o.limit??50;
  if(typeof o.pattern!=='string'||!o.pattern||o.pattern.length>2000||!Number.isInteger(limit)||limit<1||limit>max)throw new Error('Invalid search arguments');
  if(o.regex!==undefined&&typeof o.regex!=='boolean')throw new Error('Invalid regex');
+ if(o.context!==undefined&&(!Number.isInteger(o.context)||o.context<0||o.context>20))throw new Error('context must be 0-20');
  if(o.glob!==undefined&&(typeof o.glob!=='string'||o.glob.length>2000))throw new Error('Invalid glob');
  return limit;
 }
 function rgArgs(o:Options,root:string,semantic:boolean){
- const args=['--no-config','--json','--ignore-case','--max-columns=2000','--max-columns-preview'];
+ const args=['--no-config','--json','--max-columns=2000','--max-columns-preview',o.case_sensitive===true?'--case-sensitive':'--ignore-case'];
+ const block=!o.regex&&/\n/.test(o.pattern); // Several lines, whatever line ends the file has.
+ if(block||o.regex&&/\n|\\n/.test(o.pattern))args.push('--multiline');
+ if(o.context)args.push('--context='+o.context);
  args.push(...(semantic?['--max-filesize=4M']:['--hidden']));
- if(!o.regex)args.push('--fixed-strings');
+ if(!o.regex&&!block)args.push('--fixed-strings');
  if(o.glob)args.push('--glob',o.glob);
  for(const glob of skipped(root,semantic))args.push('--iglob','!'+glob);
- return [...args,'--',o.pattern,root];
+ const pattern=block?o.pattern.replaceAll('\r\n','\n').replace(/[\\^$.*+?()[\]{}|]/g,'\\$&').replaceAll('\n','\\r?\\n'):o.pattern;
+ return [...args,'--',pattern,root];
 }
-function readMatch(line:string,semantic:boolean):Match|null{
+/** ripgrep gives bytes for lines that are not UTF-8, as in older Windows files. */
+const textOf=(part:{text?:string;bytes?:string})=>part.text??decodeText(Buffer.from(part.bytes??'','base64')).text;
+type Line=Match&{match:boolean};
+/** Keeps the indentation, so that a line can be used as old_text of an edit. */
+function readLine(line:string,semantic:boolean):Line|null{
  try{
   const {type,data}=JSON.parse(line);
-  if(type!=='match'||!data.path.text||!data.lines.text||(semantic?protectedPath:hiddenPath)(data.path.text))return null;
-  return {path:data.path.text,line:data.line_number,text:data.lines.text.trim().slice(0,600)};
+  if(type!=='match'&&type!=='context'||!data.path.text)return null;
+  const text=textOf(data.lines);
+  if(!text||(semantic?protectedPath:hiddenPath)(data.path.text))return null;
+  return {match:type==='match',path:data.path.text,line:data.line_number,text:(semantic?text.trim():text.replaceAll('\r\n','\n').trimEnd()).slice(0,type==='match'&&text.trimEnd().includes('\n')?4000:600)};
  }catch{return null}
+}
+/** Gives each match the lines around it as one text. */
+function addContext(matches:Match[],lines:Line[],around:number){
+ const files=new Map<string,Map<number,string>>();
+ for(const {path,line,text} of lines){
+  const file=files.get(path)??new Map<number,string>();
+  files.set(path,file);
+  for(const [index,one] of text.split('\n').entries())file.set(line+index,one);
+ }
+ for(const match of matches){
+  const file=files.get(match.path)!,wanted:number[]=[];
+  for(let line=match.line-around;line<match.line+match.text.split('\n').length+around;line++)if(file.has(line))wanted.push(line);
+  match.context={line:wanted[0]!,text:wanted.map(line=>file.get(line)).join('\n')};
+ }
 }
 export async function runSearch(o:Options,c:SearchControl={}){
  const limit=validate(o,c.maxMatches??200);
  const root=await realpath(o.root);
  const hidden=c.semantic===true?protectedPath:hiddenPath;
  if(hidden(o.root)||hidden(root))throw new Error('Protected search root');
- if(!(await stat(root)).isDirectory())throw new Error('Search root must be a folder');
- const matches=c.matches??[],semantic=c.semantic===true;
+ const info=await stat(root);
+ if(!info.isDirectory()&&(c.semantic||!info.isFile()))throw new Error('Search root must be a folder'+(c.semantic?'':' or a file'));
+ const matches=c.matches??[],semantic=c.semantic===true,around=semantic?0:o.context??0,lines:Line[]=[];
  let truncated=false,timed_out=false,cancelled=false,warnings='',bytes=0;
  await new Promise<void>((resolve,reject)=>{
   const child=spawn('rg',rgArgs(o,root,semantic),{shell:false,windowsHide:true,stdio:['ignore','pipe','pipe']});
@@ -58,10 +86,11 @@ export async function runSearch(o:Options,c:SearchControl={}){
   child.stdout.on('data',chunk=>{bytes+=chunk.length;if(bytes>(semantic?1024*1024:8*1024*1024)){truncated=true;child.kill()}});
   createInterface({input:child.stdout}).on('line',line=>{
    if(cancelled)return;
-   const match=readMatch(line,semantic);
-   if(!match)return;
-   if(matches.length>=limit){truncated=true;child.kill();return}
-   matches.push(match);
+   const found=readLine(line,semantic);
+   if(!found)return;
+   if(found.match&&matches.length>=limit){truncated=true;child.kill();return}
+   if(around)lines.push(found);
+   if(found.match)matches.push({path:found.path,line:found.line,text:found.text});
   });
   child.on('close',code=>{
    cleanup();
@@ -69,10 +98,23 @@ export async function runSearch(o:Options,c:SearchControl={}){
    else reject(new Error('ripgrep failed: '+warnings));
   });
  });
+ if(around)addContext(matches,lines,around);
  return {status:'done',root,matches,truncated,timed_out,cancelled,warnings,skipped:skipped(root,semantic),decisions:0,steps:0};
+}
+/** Names the function, class or section around each match, so an edit can use it as symbol. Gives up after a moment: the search itself matters more. */
+async function addNames(matches:Match[]){
+ const until=performance.now()+300,files=new Map<string,Match[]>();
+ for(const match of matches)files.set(match.path,[...files.get(match.path)??[],match]);
+ for(const [path,found] of [...files].slice(0,30)){
+  if(!knows(path)||/\.css$/i.test(path))continue;
+  if(performance.now()>until)return;
+  const map=await readBounded(path,1024*1024,'too large').then(bytes=>codeMap(path,decodeText(bytes).text)).catch(()=>undefined);
+  for(const match of found){const name=map&&partAt(map,match.line)?.name;if(name)match.in=name;}
+ }
 }
 export async function searchLocal(o:Options){
  const {root,cancelled,...result}=await runSearch(o);
+ await addNames(result.matches);
  return result;
 }
 

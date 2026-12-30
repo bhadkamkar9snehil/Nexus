@@ -1,10 +1,12 @@
-import {chmod,readdir,stat} from 'node:fs/promises';
+import {readdir,stat} from 'node:fs/promises';
 import {basename,join,matchesGlob,relative} from 'node:path';
 import {createContext,Script,type Context} from 'node:vm';
 import {guardPath,hiddenPath,noisyPath} from './read-text-file.js';
-import {decodeText,encodeText,publishBytes,readBounded} from './file-io.js';
+import {writeItems} from './change-store.js';
+import {notes,review} from './edit-review.js';
+import {decodeText,encodeText,readBounded} from './file-io.js';
 
-export type ReplaceOptions={path:string;include?:string[];old_text:string;new_text:string;regex?:boolean;ignore_case?:boolean;apply?:boolean;expected_replacements?:number;allowedRoots?:string[]};
+export type ReplaceOptions={path:string;include?:string[];old_text:string;new_text:string;regex?:boolean;ignore_case?:boolean;apply?:boolean;expected_replacements?:number;allow_broken?:boolean;allowedRoots?:string[];store?:string};
 type Change={path:string;count:number;line:number;before:string;after:string;original:Buffer;bytes:Buffer};
 const MAX_FILE=16*1024*1024,MAX_FILES=50_000,MAX_CHANGED=256*1024*1024,SHOWN=100;
 
@@ -50,15 +52,14 @@ async function change(path:string,replace:ReturnType<typeof replacer>):Promise<C
   try{bytes=encodeText(result.text,encoding);}catch(error){throw new Error(path+': '+(error as Error).message+'. Nothing changed');}
   return {path,count:result.count,line:text.slice(0,result.first).split('\n').length,before:lineAt(text,result.first),after:lineAt(result.text,result.first),original,bytes};
 }
-async function write(item:Change) {
-  const {mode}=await stat(item.path);
-  await publishBytes(item.path,item.bytes,async()=>{
-    if(!(await readBounded(item.path,MAX_FILE,'File exceeds 16 MiB')).equals(item.original))throw new Error('File changed since it was read');
-  });
-  if(process.platform!=='win32')await chmod(item.path,mode);
+/** Looks at all results together. A wrong one stops the write, and a preview already names it. */
+async function look(changes:Change[],{apply,allow_broken}:ReplaceOptions) {
+  const {problems,warnings,unchecked}=await review(changes.map(({path,original,bytes})=>({path,before:decodeText(original).text,after:decodeText(bytes).text})),false);
+  if(apply&&problems.length&&!allow_broken)throw new Error(problems.slice(0,20).join('\n')+'\nallow_broken=true writes it anyway. No file was touched: nothing changed');
+  return notes([...problems,...warnings].slice(0,20),unchecked);
 }
 /** Replaces the same text in many files. Every result is worked out before the first file is written. */
-export async function replaceInFiles(o:ReplaceOptions) {
+export async function replaceInFiles(o:ReplaceOptions,client='agent') {
   if(typeof o.old_text!=='string'||!o.old_text||typeof o.new_text!=='string')throw new Error('old_text and new_text required');
   if(o.include!==undefined&&(!Array.isArray(o.include)||o.include.length>20||o.include.some(item=>typeof item!=='string'||!item||item.length>200)))throw new Error('Invalid include');
   if(o.apply&&!Number.isSafeInteger(o.expected_replacements))throw new Error('apply needs expected_replacements: the count from a preview');
@@ -86,11 +87,9 @@ export async function replaceInFiles(o:ReplaceOptions) {
   await flush();
   const summary={path:root,files_scanned:scanned,files_skipped:skipped,files_matched:changes.length,replacements:total,
     files:changes.slice(0,SHOWN).map(({path,count,line,before,after})=>({path,count,line,before,after})),files_omitted:Math.max(0,changes.length-SHOWN),decisions:0};
-  if(!o.apply)return {status:'preview',...summary};
+  if(!o.apply)return {status:'preview',...summary,...await look(changes,o)};
   if(total!==o.expected_replacements)throw new Error('Found '+total+' replacements in '+changes.length+' files, expected '+o.expected_replacements+'; nothing changed');
-  for(const [done,item] of changes.entries()){
-    try{await write(item);}
-    catch(error){return {status:'partial',...summary,files_written:done,failed_path:item.path,error:(error as Error).message,not_written:changes.slice(done,done+SHOWN).map(change=>change.path)};}
-  }
-  return {status:'done',...summary,files_written:changes.length};
+  const found=await look(changes,o);
+  const change_id=changes.length?await writeItems(changes.map(({path,original,bytes})=>({path,before:original,after:bytes})),client,o.store):undefined;
+  return {status:'done',change_id,...summary,...found,files_written:changes.length};
 }

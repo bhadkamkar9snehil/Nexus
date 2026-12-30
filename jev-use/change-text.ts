@@ -5,16 +5,68 @@ const short=(text:string)=>JSON.stringify(text.length>160?text.slice(0,160)+'...
 const flat=(line:string)=>line.trim().replace(/\s+/g,' ');
 const linesOf=(text:string)=>text.split(/\r?\n/);
 
+export const mostlyWindows=(text:string)=>(text.match(/\r\n/g)?.length??0)*2>(text.match(/\n/g)?.length??0);
+const finder=(text:string)=>new RegExp(text.replaceAll('\r\n','\n').replace(/[\\^$.*+?()[\]{}|]/g,'\\$&').replaceAll('\n','\\r?\\n'),'g');
 /** Matches across line ends, so text copied from a Windows file as plain lines still fits. Every changed place keeps the line ends the file has there. */
-export function replaceText(text:string,from:string,to:string):{text:string;at:number[]} {
-  const pattern=from.replaceAll('\r\n','\n').replace(/[\\^$.*+?()[\]{}|]/g,'\\$&').replaceAll('\n','\\r?\\n'),plain=to.replaceAll('\r\n','\n');
-  const windows=(text.match(/\r\n/g)?.length??0)*2>(text.match(/\n/g)?.length??0),at:number[]=[];
-  const result=text.replace(new RegExp(pattern,'g'),(found,index:number)=>{
+export function replaceText(text:string,from:string,to:string,firstOnly=false):{text:string;at:number[]} {
+  const plain=to.replaceAll('\r\n','\n'),windows=mostlyWindows(text),at:number[]=[];
+  const result=text.replace(finder(from),(found,index:number)=>{
+    if(firstOnly&&at.length)return found;
     at.push(index);
     const crlf=found.includes('\n')?found.includes('\r\n'):windows;
     return crlf?plain.replaceAll('\n','\r\n'):plain;
   });
   return {text:result,at};
+}
+/** Where the text after the only occurrence of an anchor between two offsets begins. */
+export function endOf(text:string,anchor:string,from=0,to=text.length) {
+  const found=[...text.matchAll(finder(anchor))].filter(one=>one.index>=from&&one.index+one[0].length<=to);
+  if(found.length!==1)throw new Error(`after found ${found.length} times, expected 1${found.length?` (lines ${linesAt(text,found.map(one=>one.index)).join(', ')})`:': '+whyMissing(text,anchor,'')}`);
+  return found[0]!.index+found[0]![0].length;
+}
+const indentOf=(line:string)=>/^[ \t]*/.exec(line)![0];
+/** How each indentation of the wanted text is written in the file, or undefined when one of them has two readings. */
+function indents(wanted:string[],place:string[]) {
+  const map=new Map<string,string>();
+  for(const [index,line] of wanted.entries()){
+    if(!line.trim())continue;
+    const mine=indentOf(line),theirs=indentOf(place[index]!);
+    if((map.get(mine)??theirs)!==theirs)return undefined;
+    map.set(mine,theirs);
+  }
+  return map;
+}
+function indented(line:string,map:Map<string,string>) {
+  if(!line.trim())return line.trim();
+  const mine=indentOf(line),known=[...map.keys()].filter(key=>mine.startsWith(key)).sort((a,b)=>b.length-a.length)[0];
+  if(known===undefined)return undefined;
+  const deeper=mine.slice(known.length),result=map.get(known)!+deeper;
+  return deeper&&result.includes(' ')&&result.includes('\t')?undefined:result+line.slice(mine.length);
+}
+const END=/\r?\n$/;
+/** The line numbers, from 0, where the wanted lines stand in any indentation. */
+function placesOf(file:string[],from:string) {
+  const wanted=linesOf(from.replace(END,'')).map(line=>line.trim()),places:number[]=[];
+  if(wanted.join('').length<8||!wanted[0])return places;
+  const bare=file.map(line=>line.trim());
+  for(let i=bare.indexOf(wanted[0]);i>=0;i=bare.indexOf(wanted[0],i+1))if(wanted.every((line,offset)=>line===bare[i+offset]))places.push(i);
+  return places;
+}
+/** For whole lines that differ from the file only in indentation: replaces them in the file's own indentation.
+ * Undefined unless exactly one place fits and every new line has one clear indentation there. */
+export function replaceIndented(text:string,from:string,to:string):{text:string;at:number[]}|undefined {
+  const closed=END.test(from);
+  if(text.length>4_000_000||closed&&to&&!END.test(to))return undefined;
+  const wanted=linesOf(from.replace(END,'')),fresh=linesOf(closed?to.replace(END,''):to),file=text.split('\n'),places=placesOf(file,from);
+  if(places.length!==1)return undefined;
+  const start=places[0]!,old=file.slice(start,start+wanted.length),map=indents(wanted,old);
+  const lines=map&&fresh.map(line=>indented(line,map));
+  if(!lines||lines.includes(undefined))return undefined;
+  const windows=old[0]!.endsWith('\r'),last=start+wanted.length===file.length;
+  const written=closed&&!to?[]:lines.map((line,index)=>line+(windows&&!(last&&index===lines.length-1)?'\r':''));
+  const at=file.slice(0,start).reduce((sum,line)=>sum+line.length+1,0);
+  file.splice(start,wanted.length,...written);
+  return {text:file.join('\n'),at:[at]};
 }
 export const linesAt=(text:string,at:number[])=>at.slice(0,10).map(index=>lineOf(text,index));
 
@@ -40,7 +92,8 @@ function likeliest(file:string[],wanted:string[]) {
 export function whyMissing(text:string,from:string,to:string) {
   if(to.trim().length>7&&replaceText(text,to,to).at.length)return `new_text is already there at line ${linesAt(text,replaceText(text,to,to).at)[0]}, so this edit may have been made before`;
   if(text.length>4_000_000)return 'the file is too large to look for a similar place';
-  const raw=linesOf(text),file=raw.map(flat),wanted=linesOf(from),lines=wanted.map(flat);
+  const raw=linesOf(text),file=raw.map(flat),wanted=linesOf(from),lines=wanted.map(flat),places=placesOf(raw,from);
+  if(places.length>1)return `it stands in another indentation at lines ${places.slice(0,10).map(line=>line+1).join(', ')}; copy one of them exactly, or name a text above it in after`;
   const start=bestStart(file,lines)??likeliest(file,lines);
   if(start===undefined)return 'nothing similar is in the file';
   const different=lines.findIndex((line,index)=>line!==file[start+index]);
@@ -84,14 +137,25 @@ function changedBlocks(a:string[],b:string[]) {
   }
   return found.sort((x,y)=>x.from-y.from||x.at-y.at);
 }
-/** Unified diff with two lines around each change. */
-export function difference(path:string,before:string|null,after:string|null) {
+/** Takes the step from base to theirs in a text that went from base to mine. Gives the line of mine where both changed the same or neighbouring lines. */
+export function mergeLines(base:string,mine:string,theirs:string):{text:string}|{line:number} {
+  const from=base.split('\n'),steps=(text:string)=>{const lines=text.split('\n');return changedBlocks(from,lines).map(block=>({...block,lines:lines.slice(block.at,block.end)}));};
+  const own=steps(mine),wanted=steps(theirs).filter(step=>!own.some(other=>other.from===step.from&&other.to===step.to&&other.lines.join('\n')===step.lines.join('\n')));
+  for(const step of wanted){const clash=own.find(other=>other.from<=step.to&&step.from<=other.to);if(clash)return {line:clash.at+1};}
+  const out:string[]=[];
+  let at=0;
+  for(const step of [...own,...wanted].sort((a,b)=>a.from-b.from)){out.push(...from.slice(at,step.from),...step.lines);at=step.to;}
+  return {text:[...out,...from.slice(at)].join('\n')};
+}
+/** Unified diff with two lines around each change. hide leaves out the text of files that hold secrets. */
+export function difference(path:string,before:string|null,after:string|null,hide=false) {
   const split=(text:string|null)=>text?text.replace(/\n$/,'').split('\n'):[],a=split(before),b=split(after),blocks=changedBlocks(a,b);
   const added=blocks.reduce((sum,block)=>sum+block.end-block.at,0),removed=blocks.reduce((sum,block)=>sum+block.to-block.from,0);
   const groups:Block[][]=[];
   for(const block of blocks){const last=groups.at(-1);if(last&&block.from-last.at(-1)!.to<=4)last.push(block);else groups.push([block]);}
   const out=[`--- ${before===null?'(new file)':path}`,`+++ ${after===null?'(deleted)':path}`];
-  for(const group of groups){
+  if(hide)out.push('(text not shown: this file can hold secrets)');
+  else for(const group of groups){
     const first=group[0]!,last=group.at(-1)!,lead=Math.min(2,first.from),tail=Math.min(2,a.length-last.to);
     out.push(`@@ -${first.from-lead+1},${last.to-first.from+lead+tail} +${first.at-lead+1},${last.end-first.at+lead+tail} @@`);
     let from=first.from-lead;

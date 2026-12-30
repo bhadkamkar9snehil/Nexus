@@ -2,6 +2,8 @@ export type ToolInvocation = {
   traceId?: string;
   client?: string;
   connection?: string;
+  /** Set when this call waits for the end of a command beyond the usual limit. */
+  wait?: import('./terminal-sessions.js').LongWait;
   spanId?: string;
   name: string;
   args: Record<string, any>;

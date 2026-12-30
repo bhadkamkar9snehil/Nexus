@@ -2,6 +2,7 @@
 // The first match wins, so the narrower causes come first. agent-advice.mjs says what to do about each.
 const CODES:[RegExp,string][]=[
   [/_OUTBOUND|opt-in|disabled|not enabled|turned off|switched off/i,'switched_off'],
+  [/the result has a syntax error|stands for code that was left out/i,'broken_result'],
   [/found \d+ times/i,'conflict'],
   [/ENOENT|not found|does not exist|must be an existing/i,'not_found'],
   [/outside allowed roots|Protected (?:file path|search root)/i,'path_not_allowed'],

@@ -1,6 +1,6 @@
 import {createReadStream,type Stats} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
-import {open,link,rename,unlink,lstat,stat,mkdir,copyFile} from 'node:fs/promises';
+import {open,link,rename,unlink,lstat,stat,mkdir,copyFile,type FileHandle} from 'node:fs/promises';
 import {constants} from 'node:fs';
 import {dirname} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -63,31 +63,55 @@ export async function markOfFile(path:string) {
   const file=await open(path,'r');
   try{const head=Buffer.alloc(3);await file.read(head,0,3,0);return (markOf(head)??'utf-8').replace('-bom','');}finally{await file.close();}
 }
+async function readOpen(file: FileHandle, max: number, sizeError: string) {
+  const info = await file.stat();
+  if (!info.isFile()) throw new Error('Path is not a regular file');
+  if (info.size > max) throw new Error(sizeError);
+  const bytes = Buffer.alloc(info.size);
+  let offset = 0;
+  while (offset < bytes.length) {
+    const {bytesRead} = await file.read(bytes, offset, bytes.length-offset, offset);
+    if (!bytesRead) throw new Error('File changed while reading');
+    offset += bytesRead;
+  }
+  const after = await file.stat();
+  if (after.size !== info.size || after.mtimeMs !== info.mtimeMs) throw new Error('File changed while reading');
+  return bytes;
+}
 export async function readBounded(path: string, max: number, sizeError: string) {
-  const file = await open(path, 'r');
+  const file = await whileBusy(() => open(path, 'r'), ['EBUSY']); // Another change may be writing it for a moment.
+  try { return await readOpen(file, max, sizeError); } finally { await file.close(); }
+}
+// On Windows nobody else can open the file while it is written, so no other program reads half of it. Measured: they wait under 1 ms.
+const ALONE = process.platform === 'win32' ? constants.O_RDWR | 0x10000000 : undefined;
+/** A program that keeps the file open all the time does not stop the write; it may then see it in between. */
+async function openToWrite(path: string) {
+  if (ALONE !== undefined) for (const until = performance.now() + 500; performance.now() < until;) {
+    try { return await open(path, ALONE); }
+    catch (error) { if (code(error) !== 'EBUSY') break; await pause(1 + Math.random() * 10); }
+  }
+  return whileBusy(() => open(path, 'r+'));
+}
+/** Writes new contents into the same file, so its access rights, dates, attributes, streams and hard links stay. Refuses when it no longer holds `now`.
+ * A crash can leave it half written: only the change store calls this, because it keeps both versions until the write has ended. */
+export async function rewrite(path: string, bytes: Buffer, now: Buffer) {
+  const file = await openToWrite(path), size = 'File changed since it was read';
   try {
-    const info = await file.stat();
-    if (!info.isFile()) throw new Error('Path is not a regular file');
-    if (info.size > max) throw new Error(sizeError);
-    const bytes = Buffer.alloc(info.size);
-    let offset = 0;
-    while (offset < bytes.length) {
-      const {bytesRead} = await file.read(bytes, offset, bytes.length-offset, offset);
-      if (!bytesRead) throw new Error('File changed while reading');
-      offset += bytesRead;
-    }
-    const after = await file.stat();
-    if (after.size !== info.size || after.mtimeMs !== info.mtimeMs) throw new Error('File changed while reading');
-    return bytes;
+    if (!(await readOpen(file, now.length, size)).equals(now)) throw new Error(size);
+    for (let at = 0; at < bytes.length;) at += (await file.write(bytes, at, bytes.length-at, at)).bytesWritten;
+    if (bytes.length < now.length) await file.truncate(bytes.length);
+    if (!(await readOpen(file, bytes.length, 'The file does not hold what was written')).equals(bytes)) throw new Error('The file does not hold what was written');
   } finally { await file.close(); }
+  const written = await whileBusy(() => open(path, 'r+')); // Waiting for the disk needs no lock.
+  try { await written.sync(); } finally { await written.close(); }
 }
 
 const code=(error:unknown)=>String((error as NodeJS.ErrnoException).code);
 /** Virus scanners and indexers hold a new file for a moment. Repeats only a rename that did not happen. */
-async function whileBusy(action:()=>Promise<void>) {
+async function whileBusy<T>(action:()=>Promise<T>,codes=['EPERM','EACCES','EBUSY']):Promise<T> {
   for(let attempt=0;;attempt++){
     try{return await action();}
-    catch(error){if(attempt>=6||!['EPERM','EACCES','EBUSY'].includes(code(error)))throw error;await pause(25*2**attempt);}
+    catch(error){if(attempt>=6||!codes.includes(code(error)))throw error;await pause(25*2**attempt);}
   }
 }
 /** Publishes without ever replacing a file. Network shares and exFAT drives have no hard links, so they get an exclusive copy. */

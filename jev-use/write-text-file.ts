@@ -1,7 +1,10 @@
 import {guardPath} from './read-text-file.js';
 import {readBounded,missing,decodeText,encodeText,sha256,publishBytes,type TextEncoding} from './file-io.js';
+import {changeFiles,type ChangeOptions} from './change-files.js';
+import {writeItems} from './change-store.js';
+import {reviewed} from './edit-review.js';
 const MAX_BYTES=16*1024*1024;
-type Target={path:string;allowedRoots?:string[]};
+type Target={path:string;allowedRoots?:string[];store?:string;client?:string;allow_broken?:boolean};
 
 async function existing(path:string) {
   try { return await readBounded(path,MAX_BYTES,'File exceeds 16 MiB; use run_script'); }
@@ -16,14 +19,12 @@ function checkHash(current:Buffer|null,expected?:string) {
   if(!current)throw new Error('expected_sha256 given but the file does not exist');
   if(typeof expected!=='string'||sha256(decodeText(current).text)!==expected.toLowerCase())throw new Error('File changed since it was read (expected_sha256 mismatch)');
 }
-async function save(path:string,content:string,current:Buffer|null,encoding:TextEncoding='utf-8') {
+/** A file that is replaced can be undone with change_files; a new one has nothing to lose. */
+async function save({client,store,allow_broken}:Target,path:string,content:string,current:Buffer|null,encoding:TextEncoding='utf-8') {
   checkedContent(content);
-  const bytes=encodeText(content,encoding);
-  await publishBytes(path,bytes,current?async()=>{
-    const now=await existing(path);
-    if(!now?.equals(current))throw new Error('File changed since it was read');
-  }:undefined);
-  return {status:'done',path,created:!current,bytes:bytes.length,sha256:sha256(content),encoding,decisions:0};
+  const bytes=encodeText(content,encoding),found=await reviewed([{path,before:current&&decodeText(current).text,after:content}],allow_broken);
+  const change_id=current?current.equals(bytes)?undefined:await writeItems([{path,before:current,after:bytes}],client,store):void await publishBytes(path,bytes);
+  return {status:'done',change_id,path,created:!current,bytes:bytes.length,sha256:sha256(content),encoding,...found,decisions:0};
 }
 
 export async function writeTextFile(options:Target&{content:string;overwrite?:boolean;expected_sha256?:string}) {
@@ -33,7 +34,7 @@ export async function writeTextFile(options:Target&{content:string;overwrite?:bo
   // Keeps the byte order mark that Windows PowerShell needs; an ANSI file becomes UTF-8.
   const encoding=current?decodeText(current).encoding:'utf-8';
   checkHash(current,options.expected_sha256);
-  return save(resolved,options.content,current,encoding==='windows-1252'?'utf-8':encoding);
+  return save(options,resolved,options.content,current,encoding==='windows-1252'?'utf-8':encoding);
 }
 export async function appendTextFile(options:Target&{content:string;expected_sha256:string}) {
   const resolved=await guardPath(options.path,options.allowedRoots,'NEXUS_WRITE_ROOTS');
@@ -41,19 +42,12 @@ export async function appendTextFile(options:Target&{content:string;expected_sha
   if(!current||typeof options.expected_sha256!=='string')throw new Error('Existing file and expected_sha256 required');
   checkHash(current,options.expected_sha256);
   const {text,encoding}=decodeText(current);
-  return save(resolved,text+checkedContent(options.content),current,encoding);
+  return save(options,resolved,text+checkedContent(options.content),current,encoding);
 }
-export async function editTextFile(options:Target&{old_text:string;new_text:string;expected_replacements?:number}) {
-  const {old_text,new_text,expected_replacements:expected=1}=options;
-  if(typeof old_text!=='string'||!old_text||typeof new_text!=='string')throw new Error('old_text and new_text required');
-  if(!Number.isSafeInteger(expected)||expected<1||expected>1000)throw new Error('Invalid expected_replacements');
-  const resolved=await guardPath(options.path,options.allowedRoots,'NEXUS_WRITE_ROOTS');
-  const current=await existing(resolved);
-  if(!current)throw new Error('File does not exist');
-  const {text,encoding}=decodeText(current),parts=text.split(old_text),found=parts.length-1;
-  if(found!==expected)throw new Error('old_text found '+found+' times, expected '+expected+'; nothing changed');
-  const updated=parts.join(new_text);
-  if(Buffer.byteLength(updated)>MAX_BYTES)throw new Error('Result exceeds 16 MiB');
-  const {created,...result}=await save(resolved,updated,current,encoding);
-  return {...result,replacements:found};
+type Swap={old_text?:string;new_text:string;symbol?:string;place?:string;after?:string;regex?:boolean;replace_all?:boolean;expected_replacements?:number;expected_sha256?:string};
+/** One edit of change_files, with the answer of a single file. */
+export async function editTextFile({path,allowedRoots,store,client,allow_broken,...edit}:Target&Swap) {
+  if(typeof edit.old_text!=='string'&&edit.symbol===undefined||typeof edit.new_text!=='string')throw new Error('new_text required, with old_text or symbol');
+  const {files,...answer}=await changeFiles({edits:[{path,...edit}],allow_broken,allowedRoots,store} as ChangeOptions,client) as Record<string,any>;
+  return {...answer,...files?.[0]} as Record<string,any>;
 }

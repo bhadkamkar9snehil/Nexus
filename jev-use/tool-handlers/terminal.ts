@@ -1,4 +1,4 @@
-import { startProcess, readProcessOutput, interactWithProcess, listSessions, forceTerminate, listProcesses, killProcess } from '../terminal-sessions.js';
+import { startProcess, readProcessOutput, interactWithProcess, listSessions, forceTerminate, listProcesses, killProcess, waitForEnd, WAIT_CAP } from '../terminal-sessions.js';
 import { restartApplication, restartStatus } from '../restart-application.js';
 import { runScript, runs } from '../script-runs.js';
 import type { ToolRegistry } from '../tool-registry.js';
@@ -10,16 +10,19 @@ export function registerTerminalTools(registry: ToolRegistry<ToolInvocation>) {
     output = JSON.stringify(await startProcess({ command: args.command as string, shell: args.shell as string | undefined, cwd: args.cwd as string | undefined, timeout_ms: args.timeout_ms as number | undefined, until_exit: args.until_exit === true }));
     return output;
   });
-  registry.bind('run_script', async ({ args, traceId, client }) => JSON.stringify(await runScript(args, { client: client ?? 'Unknown', traceId })));
+  registry.bind('run_script', async ({ args, traceId, client, wait }) => JSON.stringify(await runScript(args, { client: client ?? 'Unknown', traceId }, wait)));
   registry.bind('list_runs', async ({ args }) => JSON.stringify(await runs(args)));
-  registry.bind('run_long_task',async ({args,required,traceId,client})=>{
+  registry.bind('run_long_task',async ({args,required,traceId,client,wait})=>{
    const key=required('idempotency_key',128);
    if(!/^[A-Za-z0-9_.:-]{16,128}$/.test(key))throw new Error('Invalid idempotency_key');
-   return JSON.stringify(await startProcess({command:required('command',16384),shell:args.shell,cwd:args.cwd,timeout_ms:0,task:{key,client:client??'Unknown',traceId}}));
+   const started=await startProcess({command:required('command',16384),shell:args.shell,cwd:args.cwd,timeout_ms:0,task:{key,client:client??'Unknown',traceId}});
+   if(args.until_exit!==true)return JSON.stringify(started);
+   await waitForEnd(started.session_id,wait?.ms??WAIT_CAP,wait);
+   return JSON.stringify(await readProcessOutput({session_id:started.session_id,offset:-40,timeout_ms:0}));
   });
-  registry.bind('read_process_output', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {
+  registry.bind('read_process_output', async ({ args, wait }) => {
     let output: string;
-    output = JSON.stringify(await readProcessOutput({ session_id: args.session_id as string | undefined, pid: args.pid as number | undefined, offset: args.offset as number | undefined, length: args.length as number | undefined, timeout_ms: args.timeout_ms as number | undefined, char_offset: args.char_offset as number | undefined, until_exit: args.until_exit === true }));
+    output = JSON.stringify(await readProcessOutput({ session_id: args.session_id as string | undefined, pid: args.pid as number | undefined, offset: args.offset as number | undefined, length: args.length as number | undefined, timeout_ms: args.timeout_ms as number | undefined, char_offset: args.char_offset as number | undefined, until_exit: args.until_exit === true }, wait));
     return output;
   });
   registry.bind('interact_with_process', async ({ name, args, required, limit, goal, addUsage, root, browserTask, desktopTask }) => {

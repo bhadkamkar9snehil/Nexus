@@ -26,6 +26,19 @@ test('local search includes large files and reports bounded results', async () =
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test('a search keeps indentation, gives the lines around a match, spans lines and reads older Windows files', async () => {
+  const dir = tempFolder('harness-search-'), file = join(dir, 'a.txt');
+  try {
+    await writeFile(file, 'top\r\n  if x:\r\n    Go()\r\nend\r\n');
+    await writeFile(join(dir, 'ansi.txt'), Buffer.from('caf\xe9 bar', 'latin1'));
+    const [one] = (await searchLocal({ root: file, pattern: 'go(', context: 1 })).matches;
+    assert.deepEqual([one!.line, one!.text, one!.context], [3, '    Go()', { line: 2, text: '  if x:\n    Go()\nend' }]);
+    assert.equal((await searchLocal({ root: dir, pattern: 'go(', case_sensitive: true })).matches.length, 0);
+    assert.equal((await searchLocal({ root: dir, pattern: 'if x:\n    Go()' })).matches[0]!.text, '  if x:\n    Go()');
+    assert.equal((await searchLocal({ root: dir, pattern: ' bar' })).matches[0]!.text, 'caf\u00e9 bar');
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test('network HTTP probe reports response status without reading a body', async () => {
   const server = createHttpServer((_request, response) => { response.writeHead(204); response.end(); });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));

@@ -57,6 +57,7 @@ try {
             Start-BuildStep 'Package check' (Join-Path $root 'Test-Package.ps1') $packageArgs
             Start-BuildStep 'Cua Driver contract' (Join-Path $root 'Test-Cua.ps1') @('-Root', $root)
             Start-BuildStep 'Packed libraries' 'node.exe' @((Join-Path $root 'jev-use/pack-modules.mjs'))
+            Start-BuildStep 'Compiled MCP server' 'node.exe' @((Join-Path $root 'jev-use/build-server.mjs')) # without it a release failed on code that had passed here
             Start-BuildStep 'Tests' 'node.exe' (@('--import', $loader, '--test', '--test-concurrency=4', '--test-reporter=junit', "--test-reporter-destination=$junitFile", '--test-reporter=dot', '--test-reporter-destination=stdout') + $files)
         ) } finally { Pop-Location }
     }
